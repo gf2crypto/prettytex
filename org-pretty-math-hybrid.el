@@ -134,6 +134,21 @@ Called without arguments in the source buffer.  Return nil for no template.")
        (lambda (s) (concat (substring s 0 -1) "*}")) value t t))
      (t value))))
 
+(defun org-pretty-math--run-compiler (command seconds)
+  "Run COMMAND in the preview worker, collecting output for up to SECONDS."
+  ;; The parent's watchdog stops the worker, not necessarily its compiler.
+  (let ((proc (make-process :name "opm-compiler" :command command
+                            :buffer (current-buffer) :connection-type 'pipe
+                            :noquery t :sentinel #'ignore)))
+    (unwind-protect
+        (progn
+          (with-timeout (seconds (error "LaTeX preview exceeded %s seconds" seconds))
+            (while (accept-process-output proc)))
+          (unless (and (eq (process-status proc) 'exit)
+                       (zerop (process-exit-status proc)))
+            (error "LaTeX preview failed")))
+      (when (process-live-p proc) (delete-process proc)))))
+
 (defun org-pretty-math--preview-worker ()
   "Run one Org preview job in a clean batch Emacs."
   (require 'ox-latex)
@@ -164,11 +179,12 @@ Called without arguments in the source buffer.  Return nil for no template.")
             (let ((input (expand-file-name name))
                   (default-directory (or (nth 4 data) default-directory)))
               (with-temp-buffer
-                (unless (zerop (apply #'call-process (car engine) nil t nil
-                                      "-no-shell-escape" "-halt-on-error" "-interaction=nonstopmode"
-                                      (concat "-output-directory=" temporary-file-directory)
-                                      (append (cddr engine) (list input))))
-                  (error "LaTeX preview failed"))
+                (org-pretty-math--run-compiler
+                 (append (list (car engine) "-no-shell-escape" "-halt-on-error"
+                               "-interaction=nonstopmode"
+                               (concat "-output-directory=" temporary-file-directory))
+                         (cddr engine) (list input))
+                 30)
                 (goto-char (point-min))
                 (when (re-search-forward (rx bol "OPM-digit=" (group (+ (in "0-9."))) "pt") nil t)
                   (setq digit-height (string-to-number (match-string 1))))))))

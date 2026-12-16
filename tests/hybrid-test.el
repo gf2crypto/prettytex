@@ -3,6 +3,21 @@
 (require 'math-test)
 (require 'check-hybrid)
 
+(ert-deftest opm-hybrid-compiler-deadline ()
+  (with-temp-buffer
+    (let ((emacs (expand-file-name invocation-name invocation-directory)))
+      (org-pretty-math--run-compiler
+       (list emacs "-Q" "--batch" "--eval" "(princ 42)") 10)
+      (should (equal (buffer-string) "42"))
+      (should-error
+       (org-pretty-math--run-compiler
+        (list emacs "-Q" "--batch" "--eval" "(kill-emacs 1)") 10))
+      (let ((err (should-error
+                  (org-pretty-math--run-compiler
+                   (list emacs "-Q" "--batch" "--eval" "(sleep-for 10)") 0.1))))
+        (should (string-match-p "exceeded" (error-message-string err)))
+        (should-not (get-buffer-process (current-buffer)))))))
+
 (defun opm-test-images ()
   (cl-remove-if-not (lambda (ov) (overlay-get ov 'org-pretty-math-hybrid))
                     (overlays-in 1 (point-max))))
