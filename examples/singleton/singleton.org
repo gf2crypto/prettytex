@@ -1,0 +1,31 @@
+#+title: The Singleton bound
+#+language: en
+#+options: toc:nil num:nil author:nil date:nil timestamp:nil
+#+latex_header: \usepackage{amsmath,amssymb,amsthm}
+#+latex_header: \newcommand{\Kbase}{\mathbb{F}_q}
+#+latex_header: \newcommand{\Code}[1]{\mathcal{#1}}
+#+latex_header: \newtheorem{theorem}{Theorem}
+
+* How many coordinates can we delete?
+:PROPERTIES:
+:CUSTOM_ID: puncturing
+:END:
+
+Let \(\Kbase\) be the field of order \(q\). If two words differ in
+at least \(d\) positions, deleting \(d-1\) coordinates leaves at least
+one difference. How does this restrict the size of a code?
+
+#+INCLUDE: "bound.org"
+
+* A code attaining the bound
+:PROPERTIES:
+:CUSTOM_ID: repetition
+:END:
+
+For \(n=3\), the repetition code consists of all words \((a,a,a)\)
+with \(a\in\Kbase\). It has \(d=3\) and dimension \(k=1\).
+Its generator matrix is
+\[
+  G_{\mathrm{rep}}=\begin{pmatrix}1&1&1\end{pmatrix}.
+\]
+Keeping any one coordinate recovers \(a\). Hence \(k=n-d+1\).

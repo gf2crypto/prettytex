@@ -1,0 +1,15 @@
+#+begin_theorem
+Let \(\Code{C}\subseteq\Kbase^n\) be a linear code of dimension
+\(k\geq 1\) and minimum Hamming distance \(d\). Then
+\[
+  k\leq n-d+1.
+\]
+#+end_theorem
+
+#+begin_proof
+Delete the last \(d-1\) coordinates of every codeword. Two words
+with the same image differ in at most \(d-1\) positions, so they
+are equal. The resulting linear map
+\(\pi:\Code{C}\to\Kbase^{n-d+1}\) is injective.
+Its image has dimension \(k\), at most \(n-d+1\).
+#+end_proof

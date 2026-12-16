@@ -1,0 +1,47 @@
+% Intended LaTeX compiler: pdflatex
+\documentclass[11pt]{article}
+
+\usepackage{amsmath,amssymb,amsthm}
+\newcommand{\Kbase}{\mathbb{F}_q}
+\newcommand{\Code}[1]{\mathcal{#1}}
+\newtheorem{theorem}{Theorem}
+\date{}
+\title{The Singleton bound}
+\begin{document}
+
+\maketitle
+\section*{How many coordinates can we delete?}
+\label{puncturing}
+Let \(\Kbase\) be the field of order \(q\). If two words differ in
+at least \(d\) positions, deleting \(d-1\) coordinates leaves at least
+one difference. How does this restrict the size of a code?
+
+\begin{theorem}
+Let \(\Code{C}\subseteq\Kbase^n\) be a linear code of dimension
+\(k\geq 1\) and minimum Hamming distance \(d\). Then
+\[
+  k\leq n-d+1.
+\]
+\end{theorem}
+
+\begin{proof}
+Delete the last \(d-1\) coordinates of every codeword. Two words
+with the same image differ in at most \(d-1\) positions, so they
+are equal. The resulting linear map
+\(\pi:\Code{C}\to\Kbase^{n-d+1}\) is injective.
+Its image has dimension \(k\), at most \(n-d+1\).
+\end{proof}
+\section*{A code attaining the bound}
+\label{repetition}
+For \(n=3\), the repetition code consists of all words \((a,a,a)\)
+with \(a\in\Kbase\). It has \(d=3\) and dimension \(k=1\).
+Its generator matrix is
+\[
+  G_{\mathrm{rep}}=\begin{pmatrix}1&1&1\end{pmatrix}.
+\]
+Keeping any one coordinate recovers \(a\). Hence \(k=n-d+1\).
+\end{document}
+
+% Local Variables:
+% TeX-master: t
+% End:
