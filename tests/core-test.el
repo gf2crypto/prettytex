@@ -71,5 +71,20 @@
       (should-not (memq #'prettytex--move post-command-hook))
       (should-not (featurep 'org)))))
 
+(ert-deftest prettytex-core-tex-candidate-boundaries ()
+  (let* ((body (concat "\\inputExtra{wrong}\\definitely\\ignore\\% \\RequirePackage{ok}\n"
+                       "\\\\input{escaped} \\\\% \\input{comment}\n"
+                       "\\verb|\\input{code}|\\begin{verbatim}\\input{literal}\\end{verbatim}\n"
+                       "Word \\(x_{24}\\in\\Kbench\\) \\{ \\}.\n"
+                       "\\begingroup\\input{actual}\\endgroup\n"
+                       "\\ifchoice\\input{conditional}\\fi\\LoadClassWithOptions{base}\n"
+                       "{\\def\\local{L}}\\newtheorem*{claim}{Claim}\n"))
+         (events (prettytex-tex-events body t)))
+    (should (equal (mapcar #'cadr events)
+                   '(file enter file leave file enter rule leave environment)))
+    (should (equal (mapcar #'caddr (seq-filter (lambda (ev) (eq (cadr ev) 'file)) events))
+                   '("ok" "actual" "base")))
+    (should (= (caar (last events)) (1+ (string-search "\\newtheorem" body))))))
+
 (provide 'core-test)
 ;;; core-test.el ends here

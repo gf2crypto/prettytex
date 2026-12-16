@@ -62,7 +62,9 @@
                                                     "comment" "filecontents" "alltt" "code")
                                                 (? "*")) "}")
                                     (seq (group "verb" (? "*")) (not (in "a-zA-Z\n")))
-                                    nonl)))) nil t)
+                                    ;; Consume escaped backslashes and percent
+                                    ;; signs, not every ordinary control word.
+                                    (any "\\%"))))) nil t)
     (let ((beg (match-beginning 0)))
       (cond
        ((match-string 1)
@@ -161,6 +163,29 @@
     (when (and name (string-match-p (rx string-start (+ (or alpha "*" digit "@" "-")) string-end) name))
       (cons name (or props '(:unsupported t))))))
 
+(defconst prettytex--tex-input-forms
+  '("input" "include" "usepackage" "RequirePackage"
+    "documentclass" "LoadClass" "LoadClassWithOptions"))
+(defconst prettytex--tex-environment-forms
+  '("newtheorem" "declaretheorem" "newenvironment" "renewenvironment"
+    "NewDocumentEnvironment" "RenewDocumentEnvironment" "DeclareDocumentEnvironment"))
+(defconst prettytex--tex-macro-forms
+  '("newcommand" "renewcommand" "providecommand" "def"
+    "DeclareMathOperator" "DeclareRobustCommand" "NewDocumentCommand"))
+(defconst prettytex--tex-event-candidate
+  (rx (or "{" "}"
+          (seq "\\" (group
+                     (or (any "\\{}") (seq "if" (* (in "a-zA-Z@")))
+                         ;; Put prefixes and longer names in the same trie:
+                         ;; begin must not consume the start of begingroup.
+                         (regexp
+                          (regexp-opt
+                           (append '("fi" "begin" "end" "begingroup" "endgroup"
+                                     "bgroup" "egroup" "SetKwFunction")
+                                   prettytex--tex-input-forms prettytex--tex-environment-forms
+                                   prettytex--tex-macro-forms))))))))
+  "Find possible declarations without allocating the names of math commands.")
+
 (defun prettytex-tex-events (source &optional located)
   "Extract ordered declarations and literal dependencies from SOURCE.
 With LOCATED, prefix events with their position and include scope markers.
@@ -170,12 +195,14 @@ Never interpret code in SOURCE."
     (let ((case-fold-search nil) (conditional 0) events)
       (prettytex--tex-mask-literals)
       (goto-char 1)
-      (while (re-search-forward (rx (or "{" "}" (seq "\\" (group (or (+ (in "a-zA-Z@")) nonl))))) nil t)
+      (while (re-search-forward prettytex--tex-event-candidate nil t)
         (let ((kind (match-string 1)) (pos (match-beginning 0)))
           (cond
            ((null kind)
             (cond
              ((eq (char-before) ?}) (when located (push (list pos 'leave "group") events)))
+             ;; Flat arguments such as subscripts need no string or recursion.
+             ((looking-at (rx (* (not (any "\\{}"))) "}")) (goto-char (match-end 0)))
              ((and located (looking-at-p
                             (rx (* space) "\\" (or "def" "newcommand" "renewcommand" "providecommand"
                                                     "input" "begingroup" "DeclareMathOperator" "newtheorem"
@@ -183,6 +210,8 @@ Never interpret code in SOURCE."
               (push (list pos 'enter "group") events))
              (t (backward-char) (prettytex--tex-group))))
            ((string-prefix-p "if" kind) (cl-incf conditional))
+           ;; A candidate may be just the prefix of a longer control word.
+           ((looking-at-p (rx (in "a-zA-Z@"))))
            ((equal kind "fi") (setq conditional (max 0 (1- conditional))))
            ((> conditional 0))
            ((and located (member kind '("begingroup" "endgroup" "bgroup" "egroup")))
@@ -192,9 +221,7 @@ Never interpret code in SOURCE."
               (if (and (equal env "document") (equal kind "end"))
                   (goto-char (point-max))
                 (push (list pos (if (equal kind "begin") 'enter 'leave) env) events))))
-           ((member kind '("newtheorem" "declaretheorem" "newenvironment" "renewenvironment"
-                           "NewDocumentEnvironment" "RenewDocumentEnvironment"
-                           "DeclareDocumentEnvironment"))
+           ((member kind prettytex--tex-environment-forms)
             (when-let* ((entry (prettytex--tex-environment kind)))
               (when located (push (list pos 'environment (car entry) (cdr entry)) events))))
            ((equal kind "SetKwFunction")
@@ -206,8 +233,7 @@ Never interpret code in SOURCE."
                          (string-match-p (rx string-start (+ (in "a-zA-Z")) string-end) key)
                          (string-match-p (rx string-start alpha (* (or alnum "-")) string-end) label))
                 (push (list pos 'rule key (list 'function-name label) nil) events))))
-           ((member kind '("input" "include" "usepackage" "RequirePackage"
-                           "documentclass" "LoadClass" "LoadClassWithOptions"))
+           ((member kind prettytex--tex-input-forms)
             (prettytex--tex-group t)
             (if-let* ((files (or (prettytex--tex-group)
                                    (and (equal kind "input")
@@ -219,8 +245,7 @@ Never interpret code in SOURCE."
                 (dolist (file (split-string files "," t "[ \t\n]+"))
                   (push (list pos 'file file ext) events)))
               (when located (push (list pos 'dynamic kind) events))))
-           ((member kind '("newcommand" "renewcommand" "providecommand" "def"
-                           "DeclareMathOperator" "DeclareRobustCommand" "NewDocumentCommand"))
+           ((member kind prettytex--tex-macro-forms)
             (skip-chars-forward "* \t\n\r")
             (let ((name (if (eq (char-after) ?{)
                             (prettytex--tex-group)

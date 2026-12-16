@@ -336,5 +336,32 @@
         (should-not (prettytex-test-markup 'cite))
         (should (equal (prettytex-test-markup 'ref) '("4")))))))
 
+(ert-deftest prettytex-structure-output-refresh-keeps-math ()
+  (prettytex-test-project
+    (prettytex-test--write "macros.tex" "\\newcommand{\\field}{A}\n")
+    (prettytex-test--write "main.tex"
+                           "\\documentclass{article}\n\\input{macros}\n\\begin{document}\nSee \\ref{x} and $\\field$.\n\\end{document}")
+    (prettytex-test--write "main.aux" "\\newlabel{x}{{1}{1}}\n")
+    (with-current-buffer (prettytex-test--open "main.tex")
+      (jit-lock-fontify-now)
+      (should (equal (prettytex-test-math) '("A")))
+      (cl-letf (((symbol-function 'prettytex--parse)
+                 (lambda (&rest _) (ert-fail "Unexpected math parse for unchanged input"))))
+        (prettytex-latex-appearance-mode 1)
+        (should (equal (prettytex-test-markup 'ref) '("1")))
+        (prettytex-test--write "main.aux" "\\newlabel{x}{{12}{1}}\n")
+        (prettytex--check-files (current-buffer))
+        (should (equal (prettytex-test-markup 'ref) '("12")))
+        (prettytex-latex-appearance-mode -1)
+        (jit-lock-fontify-now)
+        (should-not (prettytex-test-markers))
+        (should (equal (prettytex-test-math) '("A")))
+        (prettytex-latex-appearance-mode 1))
+      ;; Input changes still replace the notation snapshot.
+      (prettytex-test--write "macros.tex" "\\renewcommand{\\field}{B}\n")
+      (prettytex--check-files (current-buffer))
+      (jit-lock-fontify-now)
+      (should (equal (prettytex-test-math) '("B"))))))
+
 (provide 'structure-test)
 ;;; structure-test.el ends here

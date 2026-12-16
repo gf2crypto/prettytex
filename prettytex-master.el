@@ -22,8 +22,10 @@
 (defvar-local prettytex--master-timer nil)
 (defvar-local prettytex--environments nil)
 (defvar-local prettytex--master-dirty nil)
+(defvar-local prettytex--master-files nil
+  "Input versions used to compute the current notation, including this file.")
 (defvar-local prettytex--build-files-function nil
-  "Optional reader of build outputs.  Return additional files to watch.")
+  "Optional reader of build outputs given input versions.  Return files to watch.")
 
 (defun prettytex--master-input ()
   (let ((value (bound-and-true-p TeX-master)))
@@ -184,6 +186,25 @@
             (puthash key (append merged (list (hash-table-count prettytex--environments)))
                      prettytex--environments))))))
 
+(defun prettytex--master-watch ()
+  "Watch inputs and any additional outputs used by the structure mode."
+  (prettytex--watch
+   (append (when prettytex--build-files-function
+             (funcall prettytex--build-files-function prettytex--master-files))
+           (cl-remove buffer-file-name prettytex--master-files :key #'car :test #'equal))
+   (if prettytex--build-files-function #'prettytex--master-update-outputs
+     #'prettytex--master-rebuild)))
+
+(defun prettytex--master-update-outputs ()
+  "Refresh references without discarding math when only outputs changed."
+  (if (or prettytex--master-timer
+          (not (equal prettytex--last-master-input (prettytex--master-input)))
+          (prettytex--versions-changed-p prettytex--master-files))
+      (prettytex--master-rebuild)
+    (prettytex--master-watch)
+    (run-hooks 'prettytex--before-refresh-hook)
+    (save-restriction (widen) (jit-lock-refontify))))
+
 (defun prettytex--master-rebuild ()
   "Replace the snapshot for this buffer.  No file variables are evaluated."
   (when prettytex--master-timer (cancel-timer prettytex--master-timer))
@@ -195,6 +216,7 @@
         (let* ((input (prettytex--master-input))
                (graph (prettytex--master-resolve input)))
           (setq prettytex--last-master-input input
+                prettytex--master-files (prettytex--graph-files graph)
                 prettytex--environments (make-hash-table :test #'equal)
                 prettytex--master-paths (prettytex--graph-paths graph)
                 prettytex-build-diagnostics (prettytex--graph-problems graph))
@@ -209,11 +231,7 @@
                        (string-join prettytex-master-candidates ", ")))
              ((and (or (stringp (nth 2 input)) (cadr input)) prettytex-build-diagnostics)
               (message "PrettyTeX: %S" (car prettytex-build-diagnostics)))))
-          (prettytex--watch
-           (append (when prettytex--build-files-function
-                     (funcall prettytex--build-files-function graph))
-                   (cl-remove buffer-file-name (prettytex--graph-files graph) :key #'car :test #'equal))
-           #'prettytex--master-rebuild)
+          (prettytex--master-watch)
           (prettytex--reset-notation))))))
 
 (defun prettytex--master-queue ()
@@ -277,7 +295,7 @@
   (remove-hook 'kill-buffer-hook #'prettytex--master-stop t)
   (prettytex--unwatch)
   (when prettytex--master-timer (cancel-timer prettytex--master-timer))
-  (setq prettytex--master-timer nil prettytex--master-paths nil
+  (setq prettytex--master-timer nil prettytex--master-paths nil prettytex--master-files nil
         prettytex--environment-function nil prettytex--environments nil
         prettytex-current-master nil prettytex-master-candidates nil
         prettytex-build-diagnostics nil))

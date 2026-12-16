@@ -118,8 +118,8 @@
           (throw 'stale nil))
         nil))))
 
-(defun prettytex--read-references (graph)
-  "Build a complete snapshot for GRAPH.  Return versions to watch on failure too."
+(defun prettytex--read-references (inputs)
+  "Read outputs matching INPUTS.  Return versions to watch on failure too."
   (setq prettytex--references nil)
   (when (and prettytex-current-master (length= prettytex--master-paths 1))
     (let* ((base (file-name-sans-extension prettytex-current-master))
@@ -132,7 +132,7 @@
            latest stamp files)
       (ignore-errors
         (catch 'stale
-          (dolist (entry (prettytex--graph-files graph))
+          (dolist (entry inputs)
             (when-let* ((time (cadr entry)))
               (when (bufferp time) (throw 'stale nil))
               (when (or (not latest) (time-less-p latest time)) (setq latest time))))

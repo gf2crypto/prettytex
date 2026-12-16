@@ -408,7 +408,7 @@
     (add-hook 'post-command-hook #'prettytex--structure-move 85 t)
     (add-hook 'after-save-hook #'prettytex--master-queue nil t)
     (jit-lock-register #'prettytex--structure-fontify)
-    (prettytex--master-rebuild))
+    (prettytex--master-update-outputs))
    (prettytex--build-files-function
     (remove-hook 'before-change-functions #'prettytex--structure-before-change t)
     (setq prettytex-latex--pairs [])
@@ -420,7 +420,7 @@
     (jit-lock-unregister #'prettytex--structure-fontify)
     (setq prettytex--build-files-function nil prettytex--references nil)
     (prettytex--structure-clear)
-    (when (bound-and-true-p prettytex-latex-mode) (prettytex--master-rebuild)))))
+    (when (bound-and-true-p prettytex-latex-mode) (prettytex--master-update-outputs)))))
 
 (provide 'prettytex-latex-appearance)
 ;;; prettytex-latex-appearance.el ends here
