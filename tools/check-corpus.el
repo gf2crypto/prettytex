@@ -13,7 +13,7 @@
         (setq pos (match-end 0))
         (when name
           (cl-incf total)
-          (if (org-pretty-math--known-p name) (cl-incf known)
+          (if (prettytex--known-p name) (cl-incf known)
             (cl-incf (gethash name opm-corpus-missing 0))))))
     (list total known)))
 (let (command-line-args-left)
@@ -40,7 +40,7 @@
                 ((string-match-p "/article_hadamard[^/]*/" path) 'article))))
     (when (> n 0)
       (cl-labels ((draw (body)
-                    (let ((text (org-pretty-math--render (org-pretty-math--parse body))))
+                    (let ((text (prettytex--render (prettytex--parse body))))
                       (and text (not (string-empty-p text))))))
         (cl-loop for entry across formulas
                  for body = (aref entry 1)
@@ -50,7 +50,7 @@
                       (cl-incf known (cadr counts)))
                  do (condition-case nil
                         (progn
-                          (let ((org-pretty-math--rules builtin))
+                          (let ((prettytex--rules builtin))
                             (when (draw body) (cl-incf plain)))
                           (when (draw body) (cl-incf global))
                           (let ((org-pretty-math-preamble-profile profile))

@@ -9,6 +9,7 @@
 (require 'org-pretty-math-preamble)
 (require 'org-pretty-math-hybrid)
 (require 'filenotify)
+(require 'prettytex-tex)
 
 (defcustom org-pretty-math-auto-preamble t
   "Read simple math declarations and local dependencies when enabling the mode."
@@ -31,106 +32,6 @@
 (cl-defstruct (org-pretty-math--job (:constructor org-pretty-math--make-job))
               queue template class headers extras dependencies
               (rules (make-hash-table :test #'equal)))
-
-(defun org-pretty-math--tex-group (&optional bracket)
-  "Read a balanced brace or BRACKET group at point, including nested braces."
-  (skip-chars-forward " \t\n\r")
-  (when (eq (char-after) (if bracket ?\[ ?{))
-    (forward-char)
-    (let ((start (point)) (depth 0))
-      (catch 'done
-        (while (re-search-forward (rx (or "\\" "{" "}" "]")) nil t)
-          (pcase (char-before)
-            (?\\ (unless (eobp) (forward-char)))
-            (?{ (cl-incf depth))
-            (?} (when (< (cl-decf depth) 0)
-                  (throw 'done (unless bracket (buffer-substring-no-properties start (1- (point)))))))
-            (?\] (when (and bracket (zerop depth))
-                   (throw 'done (buffer-substring-no-properties start (1- (point))))))))
-        nil))))
-
-(defun org-pretty-math--tex-rule (kind)
-  "Read the arguments and replacement of a declaration of KIND."
-  (skip-chars-forward " \t\n\r")
-  (let ((arity 0) default body)
-    (pcase kind
-      ("def"
-       (while (looking-at (format "#%d" (1+ arity)))
-         (cl-incf arity) (goto-char (match-end 0))))
-      ("NewDocumentCommand"
-       (let ((spec (org-pretty-math--tex-group)))
-         (unless (and spec (string-match-p (rx string-start (* (any "m \t")) string-end) spec))
-           (throw 'invalid nil))
-         (setq arity (cl-count ?m spec))))
-      ("DeclareMathOperator")
-      (_ (when-let* ((n (org-pretty-math--tex-group t)))
-           (unless (string-match-p (rx string-start digit string-end) n)
-             (throw 'invalid nil))
-           (setq arity (string-to-number n)
-                 default (org-pretty-math--tex-group t)))))
-    (setq body (org-pretty-math--tex-group))
-    (unless (and body (not (string-blank-p body)) (<= arity 9)
-                 (or (not default) (and (> arity 0) (not (string-empty-p default))))
-                 (<= (length body) 4096))
-      (throw 'invalid nil))
-    (when (equal kind "DeclareMathOperator")
-      (setq body (concat "\\operatorname{" body "}")))
-    (list 'macro arity body default)))
-
-(defun org-pretty-math--tex-events (source)
-  "Extract ordered declarations and literal dependencies from SOURCE.
-Skip nested definitions, comments and conditional branches."
-  (with-temp-buffer
-    (insert source)
-    (goto-char (point-min))
-    (while (re-search-forward (rx (or (seq "\\" nonl) "%")) nil t)
-      (when (= (- (point) (match-beginning 0)) 1)
-        (delete-region (1- (point)) (line-end-position))))
-    (goto-char (point-min))
-    (let ((case-fold-search nil) (conditional 0) events)
-      (while (re-search-forward (rx (or "{" (seq "\\" (group (or (+ (in "a-zA-Z@")) nonl))))) nil t)
-        (let ((kind (match-string 1)))
-          (cond
-           ((null kind) (backward-char) (org-pretty-math--tex-group))
-           ((string-prefix-p "if" kind) (cl-incf conditional))
-           ((equal kind "fi") (setq conditional (max 0 (1- conditional))))
-           ((> conditional 0))
-           ((equal kind "SetKwFunction")
-            ;; algorithm2e defines a function name with an optional call
-            ;; argument.  Keep only literal names, never TeX in the label.
-            (let ((key (org-pretty-math--tex-group))
-                  (label (org-pretty-math--tex-group)))
-              (when (and key label
-                         (string-match-p (rx string-start (+ (in "a-zA-Z")) string-end) key)
-                         (string-match-p (rx string-start alpha (* (or alnum "-")) string-end) label))
-                (push (list 'rule key (list 'function-name label) nil) events))))
-           ((member kind '("input" "include" "usepackage" "RequirePackage"
-                           "documentclass" "LoadClass" "LoadClassWithOptions"))
-            (org-pretty-math--tex-group t)
-            (when-let* ((files (or (org-pretty-math--tex-group)
-                                   (and (equal kind "input")
-                                        (looking-at (rx (+ (in "a-zA-Z0-9_./-")) (or space buffer-end)))
-                                        (string-trim (match-string 0))))))
-              (let ((ext (cond ((member kind '("input" "include")) "tex")
-                               ((member kind '("usepackage" "RequirePackage")) "sty")
-                               (t "cls"))))
-                (dolist (file (split-string files "," t "[ \t\n]+"))
-                  (push (list 'file file ext) events)))))
-           ((member kind '("newcommand" "renewcommand" "providecommand" "def"
-                           "DeclareMathOperator" "DeclareRobustCommand" "NewDocumentCommand"))
-            (skip-chars-forward "* \t\n\r")
-            (let ((name (if (eq (char-after) ?{)
-                            (org-pretty-math--tex-group)
-                          (when (looking-at (rx "\\" (+ (in "a-zA-Z@"))))
-                            (goto-char (match-end 0)) (match-string 0)))))
-              (when (and name (string-match (rx string-start "\\" (group (+ (in "a-zA-Z")))
-                                                string-end) (string-trim name)))
-                (let* ((key (match-string 1 (string-trim name)))
-                       (rule (catch 'invalid (org-pretty-math--tex-rule kind))))
-                  (unless (eq (char-after) ?*)
-                    (push (list 'rule key (or rule '(unsupported))
-                                (equal kind "providecommand")) events)))))))))
-      (nreverse events))))
 
 (defun org-pretty-math--org-events ()
   "Read header directives without visiting files or running Org startup."
@@ -194,7 +95,7 @@ Skip nested definitions, comments and conditional branches."
       (let ((events (with-temp-buffer
                       (insert-file-contents file)
                       (if orgp (org-pretty-math--org-events)
-                        (org-pretty-math--tex-events (buffer-string))))))
+                        (prettytex-tex-events (buffer-string))))))
         (when (>= (hash-table-count org-pretty-math--file-cache) 256)
           (clrhash org-pretty-math--file-cache))
         (puthash file (cons stamp events) org-pretty-math--file-cache)
@@ -254,11 +155,11 @@ Skip nested definitions, comments and conditional branches."
          (clrhash org-pretty-math--header-cache))
        (org-pretty-math--enqueue
         job (cdr (or (gethash key org-pretty-math--header-cache)
-                     (puthash key (cons t (org-pretty-math--tex-events text))
+                     (puthash key (cons t (prettytex-tex-events text))
                               org-pretty-math--header-cache))) dir)))
     (`(,_ rule ,name ,rule ,provide)
      (let ((rules (org-pretty-math--job-rules job)))
-       (unless (and provide (or (gethash name rules) (org-pretty-math--known-p name)))
+       (unless (and provide (or (gethash name rules) (prettytex--known-p name)))
          (puthash name rule rules))))
     ('headers
      (let* ((class (or (org-pretty-math--job-class job) (bound-and-true-p org-latex-default-class)))
@@ -316,21 +217,21 @@ Skip nested definitions, comments and conditional branches."
 (defun org-pretty-math--commit-job (job)
   "Publish complete rules and dependency metadata in one step."
   (let* ((rules (org-pretty-math--job-rules job))
-         (profile (when org-pretty-math-auto-profile-function
+         (profile (when prettytex-auto-profile-function
                     ;; Never use the previous snapshot to build its replacement.
-                    (let ((org-pretty-math--auto-rules nil)
-                          (org-pretty-math-preamble-profile nil))
-                      (funcall org-pretty-math-auto-profile-function
+                    (let ((prettytex--auto-rules nil)
+                          (prettytex-preamble-profile nil))
+                      (funcall prettytex-auto-profile-function
                                (org-pretty-math--job-template job) rules))))
          (files (org-pretty-math--job-dependencies job))
          (changed (not (equal org-pretty-math--dependencies files)))
-         (old org-pretty-math--auto-rules))
+         (old prettytex--auto-rules))
     (when profile
       (maphash (lambda (key rule)
                  (when (and (eq (car key) profile) (not (gethash (cdr key) rules)))
                    (puthash (cdr key) rule rules)))
-               org-pretty-math--rules))
-    (setq org-pretty-math--auto-profile profile org-pretty-math--auto-rules rules
+               prettytex--rules))
+    (setq prettytex--auto-profile profile prettytex--auto-rules rules
           org-pretty-math--dependencies files org-pretty-math--preamble-job nil)
     (when changed
       (let ((print-length nil) (print-level nil))
@@ -343,7 +244,7 @@ Skip nested definitions, comments and conditional branches."
 (defun org-pretty-math--start-job ()
   (save-restriction
     (widen)
-    (let* ((org-pretty-math--auto-rules nil)
+    (let* ((prettytex--auto-rules nil)
            (template (when (and org-pretty-math-preview-template-function
                                 (not (file-remote-p default-directory)))
                        (ignore-errors (funcall org-pretty-math-preview-template-function))))
@@ -365,8 +266,8 @@ Skip nested definitions, comments and conditional branches."
                 (let* ((job (or org-pretty-math--preamble-job
                                 (setq org-pretty-math--preamble-job (org-pretty-math--start-job))))
                        (deadline (+ (float-time) 0.008)))
-                  (let ((org-pretty-math--auto-rules nil)
-                        (org-pretty-math-preamble-profile nil))
+                  (let ((prettytex--auto-rules nil)
+                        (prettytex-preamble-profile nil))
                     (while (and (org-pretty-math--job-queue job)
                                 (or sync (and (not (input-pending-p)) (< (float-time) deadline))))
                       (org-pretty-math--step job)))
@@ -408,7 +309,7 @@ Skip nested definitions, comments and conditional branches."
   (when org-pretty-math--check-timer (cancel-timer org-pretty-math--check-timer))
   (setq org-pretty-math--notation-active nil org-pretty-math--check-timer nil
         org-pretty-math--dependencies nil org-pretty-math--preview-dependency-key nil
-        org-pretty-math--auto-rules nil org-pretty-math--auto-profile nil)
+        prettytex--auto-rules nil prettytex--auto-profile nil)
   (remove-hook 'window-buffer-change-functions #'org-pretty-math--schedule-check t)
   (remove-hook 'after-set-visited-file-name-hook #'org-pretty-math--queue-preamble t)
   (remove-hook 'kill-buffer-hook #'org-pretty-math--auto-stop t)

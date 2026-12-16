@@ -248,7 +248,7 @@ Leave unspecified families alone, including those in the Minimal profile."
         (previous-ink org-pretty-math--page-foreground))
     (org-pretty-math--install-typography settings)
     (when org-pretty-math-mode
-      (org-pretty-math--refresh (and (equal previous-script org-pretty-math-mathscr-font)
+      (prettytex--refresh (and (equal previous-script org-pretty-math-mathscr-font)
                                      (equal previous-ink org-pretty-math--page-foreground))))))
 
 (defun org-pretty-math--install-typography (settings)
@@ -297,7 +297,7 @@ Leave unspecified families alone, including those in the Minimal profile."
   (org-pretty-math--restore)
   (setq org-pretty-math--settings nil org-pretty-math-profile 'minimal
         org-pretty-math--before-reading nil)
-  (when org-pretty-math-mode (org-pretty-math--refresh)))
+  (when org-pretty-math-mode (prettytex--refresh)))
 
 ;;;###autoload
 (define-minor-mode org-pretty-math-typography-mode
@@ -353,7 +353,7 @@ Leave unspecified families alone, including those in the Minimal profile."
     (dolist (key '(:preamble :display)) (cl-remf props key))
     (when working
       (setq props (append props (list :preamble (or org-pretty-math-preamble-profile
-                                                   (unless org-pretty-math--manual-default 'auto))
+                                                   (unless prettytex--manual-default 'auto))
                                      :display org-pretty-math-display))))
     (apply #'org-pretty-math-define-profile name props)
     (org-pretty-math-select-profile name)))

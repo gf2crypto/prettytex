@@ -71,7 +71,7 @@
               (org-pretty-math-set-display 'hybrid)
               ;; Realize frame faces before querying thousands of glyphs.
               (redisplay t)
-              (org-pretty-math--fontify (point-min) (point-max))
+              (prettytex--fontify (point-min) (point-max))
               (dolist (row rows)
                 (cl-incf (plist-get counts (opm-check-hybrid--result row))))
               (cl-assert (= tick (buffer-chars-modified-tick)))

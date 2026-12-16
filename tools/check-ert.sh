@@ -4,6 +4,9 @@ set -eu
 cd "$(dirname "$0")/.."
 mkdir -p .checks/ert/home .checks/ert/tmp
 export HOME="$PWD/.checks/ert/home" TMPDIR="$PWD/.checks/ert/tmp/"
+# Avoid masking a missing require with an already loaded adapter or alias.
+emacs -Q --batch -L . -l tests/core-test.el -f ert-run-tests-batch-and-exit
+emacs -Q --batch -L . -l tests/prettytex-org-test.el -f ert-run-tests-batch-and-exit
 exec emacs -Q --batch -L . -L tools -L tests "$@" \
     -l org-compat-test -l appearance-test -l workflow-test -l typography-test \
     -l hybrid-test -l singleton-test -l baseline-test -l auctex-compat-test \

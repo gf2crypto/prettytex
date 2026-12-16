@@ -1,0 +1,447 @@
+;;; prettytex-core.el --- Shared math display and editing -*- lexical-binding: t; -*-
+
+;;; Commentary:
+;; One buffer has one active adapter.  The adapter recognizes complete
+;; fragments, the core owns display, editing, invalidation and scheduling.
+
+;;; Code:
+(require 'jit-lock)
+(require 'prettytex-render)
+(require 'prettytex-tex)
+
+(cl-defstruct prettytex-fragment
+  "One complete fragment in the current buffer, with exclusive END.
+SOURCE includes delimiters, BODY is the parser input or nil for preview
+only.  CONTEXT identifies the notation in effect at BEG."
+  beg end kind source body context)
+
+(cl-defstruct prettytex-adapter
+  "Buffer syntax and optional services used by the math engine.
+REGEXP locates candidates.  REWIND may move point to an earlier opening
+delimiter at a JIT boundary.  FRAGMENT takes a candidate position at point
+and returns a `prettytex-fragment' or nil.  OFFER receives a fragment for
+Hybrid and marks pending images with PREVIEW-PROPERTY.
+CLEAR, MOVE and RESIZE maintain previews.  RESCAN queues a new
+notation scan after a change to registered rules."
+  regexp rewind fragment offer preview-property clear move resize rescan)
+
+(defvar-local prettytex--adapter nil)
+(defvar-local prettytex-display 'pretty)
+(defvar-local prettytex--cache nil)
+(defvar-local prettytex--current nil)
+(defvar-local prettytex--pending nil)
+(defvar-local prettytex--resume-timer nil)
+(defvar-local prettytex--scroll-timer nil)
+
+(defcustom prettytex-time-budget 0.008
+  "Seconds per rendering pass, checked between fragments.  Nil is unlimited."
+  :group 'prettytex :type '(choice (const nil) number))
+(defcustom prettytex-skip-hidden t
+  "Skip invisible fragments before asking the adapter to parse them."
+  :group 'prettytex :type 'boolean)
+(defcustom prettytex-center-display t
+  "Center display equations rendered as text on their own lines."
+  :group 'prettytex :type 'boolean)
+
+(defun prettytex--parse-cached (body)
+  ;; Record failed lookups too.  A newly defined macro can unblock them.
+  (car (or (gethash body prettytex--cache)
+           (let ((prettytex--record-names (list nil)))
+             (when (>= (hash-table-count prettytex--cache) 2048)
+               (clrhash prettytex--cache))
+             (setcar prettytex--record-names (prettytex--parse body))
+             (puthash body prettytex--record-names prettytex--cache)))))
+
+(defun prettytex--update-notation (old rules files-changed)
+  "Invalidate only cached trees that depend on changed names."
+  (let ((changes (make-hash-table :test #'equal)))
+    (unless (or prettytex-preamble-profile prettytex--manual-default)
+      (dolist (table (delq nil (list old rules)))
+        (maphash (lambda (name _)
+                   (unless (equal (and old (gethash name old)) (gethash name rules))
+                     (puthash name t changes)))
+                 table)))
+    (when (> (hash-table-count changes) 0)
+      (maphash (lambda (body entry)
+                 (when (cl-some (lambda (name) (gethash name changes)) (cdr entry))
+                   (remhash body prettytex--cache)))
+               prettytex--cache))
+    (when (or files-changed (> (hash-table-count changes) 0))
+      (prettytex--refresh))))
+
+(defun prettytex--center-space (half)
+  (propertize " " 'display (list 'space :align-to (list '- 'center (list half)))))
+
+(defun prettytex--layout-rows (ov lines center measure)
+  "Align LINES in pixels, keeping OV a single editing target."
+  (let* ((grid (get-text-property 0 'org-pretty-math-grid (car lines)))
+         (cells (mapcar (lambda (line) (get-text-property 0 'org-pretty-math-cells line))
+                        lines))
+         (layout (cond
+                  (grid (prettytex--grid-layout
+                         grid measure (funcall measure (propertize "0" 'face 'org-pretty-math-number-face))))
+                  ((car cells)
+                   (prettytex--column-layout
+                    cells measure (funcall measure (propertize "000" 'face 'org-pretty-math-number-face))))))
+         (rows (cdr layout))
+         (spacing 0)
+         parts)
+    ;; Emacs ignores replacing display specs inside a replacement string.
+    ;; Keep all spacers in the before-string, including those on the last row.
+    (dolist (line lines)
+      (let ((row (if layout (pop rows) (list (cons 0 line)))))
+        (when parts
+          (push (if grid (propertize "\n" 'line-spacing spacing 'face 'default) "\n") parts)
+          (setq spacing 0))
+        (when center
+          (let ((width (if layout (car layout) (funcall measure line))))
+            (push (prettytex--center-space (/ width 2)) parts)))
+        (dolist (cell row)
+          (when-let* ((pt (get-text-property 0 'org-pretty-math-row-space (cdr cell))))
+            ;; Scale a TeX point interval with the surrounding font.
+            (setq spacing (max spacing (/ pt 12.0))))
+          (when (> (car cell) 0)
+            (push (propertize " " 'display (list 'space :width (list (car cell)))) parts))
+          (push (cdr cell) parts))))
+    (overlay-put ov 'display (pop parts))
+    (overlay-put ov 'before-string (apply #'concat (nreverse parts)))))
+
+(defun prettytex--center (ov)
+  "Align OV relative to each window."
+  (let ((faces face-remapping-alist)
+        (center prettytex-center-display))
+    (with-temp-buffer
+      (setq-local face-remapping-alist faces
+                  display-line-numbers nil line-prefix nil wrap-prefix nil)
+      ;; The grid reuses each run when converting cell offsets to spacers.
+      ;; Cache by identity so equal text with different faces stays distinct.
+      (let ((widths (when (overlay-get ov 'org-pretty-math-lines)
+                      (make-hash-table :test #'eq))))
+        (cl-flet ((measure (text)
+                    (or (and widths (gethash text widths))
+                        (progn
+                          (erase-buffer)
+                          (insert text)
+                          (let ((width (car (buffer-text-pixel-size nil nil t))))
+                            (when widths (puthash text width widths))
+                            width)))))
+          (if-let* ((lines (overlay-get ov 'org-pretty-math-lines)))
+              (prettytex--layout-rows ov lines center #'measure)
+            (overlay-put ov 'before-string
+                         (prettytex--center-space
+                          (/ (measure (overlay-get ov 'display)) 2)))))))))
+
+(defun prettytex--recenter ()
+  "Refresh text alignment and image sizes after a buffer zoom."
+  (when-let* ((win (get-buffer-window nil t))
+              ((eq prettytex-display 'hybrid))
+              (resize (prettytex-adapter-resize prettytex--adapter)))
+    (funcall resize win))
+  (save-restriction
+    (widen)
+    (dolist (ov (overlays-in (point-min) (point-max)))
+      (when (and (overlay-get ov 'org-pretty-math) (overlay-get ov 'before-string))
+        (prettytex--center ov)))))
+
+(defun prettytex--standalone-p (fragment)
+  "Whether FRAGMENT is a display formula on its own lines."
+  (and (memq (prettytex-fragment-kind fragment) '(display environment))
+       (save-excursion
+         (goto-char (prettytex-fragment-beg fragment))
+         (skip-chars-backward " \t")
+         (and (bolp)
+              (progn (goto-char (prettytex-fragment-end fragment))
+                     (looking-at-p "[ \t]*$"))))))
+
+(defun prettytex--offer (fragment)
+  (when-let* (((eq prettytex-display 'hybrid))
+              (offer (prettytex-adapter-offer prettytex--adapter)))
+    (funcall offer fragment)))
+
+(defun prettytex--show (fragment)
+  "Choose one representation for FRAGMENT, leaving foreign overlays alone."
+  (let ((beg (prettytex-fragment-beg fragment))
+        (end (prettytex-fragment-end fragment)))
+    (unless (or (invisible-p beg)
+                (cl-some (lambda (ov) (overlay-get ov 'display))
+                         (overlays-in beg end)))
+      (if-let* ((body (prettytex-fragment-body fragment))
+                (tree (prettytex--parse-cached body))
+                (text (prettytex--render
+                       tree (display-graphic-p)
+                       (and (eq (caar tree) 'grid-expression)
+                            (not (prettytex--standalone-p fragment)))))
+                ((not (string-empty-p text))))
+          (let ((ov (make-overlay beg end nil t nil)))
+            ;; Keep the existing property for consumers of the Org package.
+            (overlay-put ov 'org-pretty-math t)
+            (overlay-put ov 'evaporate t)
+            (overlay-put ov 'display text)
+            (when (and (display-graphic-p) (prettytex--standalone-p fragment))
+              (when (memq (caar tree) '(rows grid-expression))
+                (overlay-put ov 'org-pretty-math-lines (split-string text "\n")))
+              (when (or prettytex-center-display (overlay-get ov 'org-pretty-math-lines))
+                (prettytex--center ov))))
+        (prettytex--offer fragment)))))
+
+(defun prettytex--schedule ()
+  (when (and prettytex--pending (not prettytex--resume-timer))
+    (setq prettytex--resume-timer
+          (run-at-time 0.01 nil #'prettytex--resume (current-buffer)))))
+
+(defun prettytex--queue-region (beg end)
+  "Recheck math in BEG..END independently of the JIT fontified flag."
+  (when (< beg end)
+    ;; Repeated edits to the same line can arrive before the timer runs.
+    (let ((next (car prettytex--pending)))
+      (unless (and next (<= (car next) beg) (<= end (cdr next)))
+        (push (cons (copy-marker beg) (copy-marker end t))
+              prettytex--pending)))
+    (prettytex--schedule)))
+
+(defun prettytex--resume (buffer)
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (setq prettytex--resume-timer nil)
+      (when (and prettytex--adapter prettytex--pending (not (input-pending-p)))
+        (let* ((range (pop prettytex--pending))
+               (beg (max (point-min) (car range)))
+               (end (min (point-max) (cdr range))))
+          (when (< beg end)
+            (if (or noninteractive
+                    (cl-some (lambda (w) (and (< beg (window-end w t))
+                                               (< (window-start w) end)))
+                             (get-buffer-window-list nil nil 'visible)))
+                (prettytex--fontify beg end t)
+              (jit-lock-refontify beg end)))))
+      (prettytex--schedule))))
+
+(defun prettytex--fontify (start end &optional continuing)
+  "Process lines from START to END, or resume at START if CONTINUING."
+  (when (and prettytex--adapter (memq prettytex-display '(pretty hybrid)))
+    (let ((cursor (point))
+          (preview (prettytex-adapter-preview-property prettytex--adapter))
+          (deadline (and prettytex-time-budget
+                         (+ (float-time) prettytex-time-budget))))
+      (save-match-data
+        (save-excursion
+          (goto-char end)
+          (setq end (line-end-position))
+          (goto-char start)
+          (unless continuing
+            (beginning-of-line)
+            ;; A JIT chunk or a newly exposed window can start in a formula
+            ;; whose opening delimiter is on the preceding line.
+            (unless (or (bobp) (and prettytex-skip-hidden (invisible-p (point))))
+              (when-let* ((rewind (prettytex-adapter-rewind prettytex--adapter)))
+                (funcall rewind))))
+          ;; An ordinary JIT pass usually gets here first.  Retire the
+          ;; covered request now and queue only the unfinished tail below.
+          (when-let* ((next (car prettytex--pending))
+                      ((<= (point) (car next) (cdr next) end)))
+            (pop prettytex--pending))
+          ;; A complete formula may also extend past the requested end.
+          (while (and (< (point) end)
+                      (re-search-forward (prettytex-adapter-regexp prettytex--adapter) end t))
+            (let* ((beg (match-beginning 0))
+                   (resume (point))
+                   ;; A revealed fragment has no overlay to update.  Recheck
+                   ;; its context on exit, not for each letter typed.
+                   (fragment (unless (or (get-char-property beg 'org-pretty-math)
+                                         (and preview (get-char-property beg preview))
+                                         (and prettytex-skip-hidden (invisible-p beg))
+                                         (and prettytex--current
+                                              (<= (car prettytex--current) beg)
+                                              (< beg (cdr prettytex--current))
+                                              (<= (car prettytex--current) cursor)
+                                              (< cursor (cdr prettytex--current))))
+                               (save-excursion
+                                 (goto-char beg)
+                                 (funcall (prettytex-adapter-fragment prettytex--adapter) beg)))))
+              (cond
+               ((null fragment) (goto-char resume))
+               ;; A non-math environment may contain inline math in Pretty.
+               ((null (prettytex-fragment-body fragment))
+                (prettytex--offer fragment)
+                (goto-char resume))
+               (t
+                (let ((finish (prettytex-fragment-end fragment)))
+                  (if (and (<= beg cursor) (< cursor finish))
+                      (setq prettytex--current (cons beg finish))
+                    (prettytex--show fragment))
+                  (goto-char finish))))
+              (when (and deadline (< (point) end) (> (float-time) deadline))
+                (prettytex--queue-region (point) end)
+                (goto-char end))))))))
+  nil)
+
+(defun prettytex--check-visible (buffer)
+  "Catch missing overlays on lines JIT already marked fontified in BUFFER."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (setq prettytex--scroll-timer nil)
+      (when (and prettytex--adapter (memq prettytex-display '(pretty hybrid)))
+        (dolist (win (get-buffer-window-list nil nil 'visible))
+          ;; Read the final viewport after redisplay.  The normal matcher
+          ;; skips existing overlays and respects point and the time budget.
+          (when-let* ((limit (window-end win t))
+                      (beg (max (point-min) (window-start win)))
+                      (end (min (point-max) limit))
+                      ((< beg end)))
+            ;; Window end is exclusive and fontify extends to end of line.
+            (prettytex--fontify beg (1- end))))))))
+
+(defun prettytex--scroll (&rest _)
+  "Coalesce scroll events without parsing during redisplay."
+  (when (and (memq prettytex-display '(pretty hybrid))
+             (not prettytex--scroll-timer))
+    (setq prettytex--scroll-timer
+          (run-with-idle-timer 0.1 nil #'prettytex--check-visible (current-buffer)))))
+
+(defun prettytex--move ()
+  "Reveal the fragment at point and restore the one just left."
+  (when-let* (((eq prettytex-display 'hybrid))
+              (move (prettytex-adapter-move prettytex--adapter)))
+    (funcall move))
+  (when (memq prettytex-display '(pretty hybrid))
+    (let ((old prettytex--current))
+      (when (and old (not (and (<= (car old) (point)) (< (point) (cdr old)))))
+        (setq prettytex--current nil)
+        (when (<= (point-min) (car old) (point-max))
+          (save-match-data
+            (save-excursion
+              (goto-char (car old))
+              (when-let* ((frag (funcall (prettytex-adapter-fragment prettytex--adapter) (point))))
+                (prettytex--show frag)))))))
+    (dolist (ov (overlays-at (point)))
+      (when (overlay-get ov 'org-pretty-math)
+        (setq prettytex--current (cons (overlay-start ov) (overlay-end ov)))
+        (delete-overlay ov)))))
+
+(defun prettytex--change (beg end old-length)
+  (when (memq prettytex-display '(pretty hybrid))
+    (let ((from (save-excursion (goto-char beg) (line-beginning-position)))
+          (to (save-excursion (goto-char end) (line-end-position)))
+          removed)
+      ;; Removing only the intersecting part can split a display overlay
+      ;; when a delimiter occupies a separate line.
+      (dolist (ov (overlays-in from to))
+        (when (overlay-get ov 'org-pretty-math)
+          (setq removed t
+                from (min from (overlay-start ov))
+                to (max to (overlay-end ov)))
+          (delete-overlay ov)))
+      (let ((old prettytex--current))
+        (setq prettytex--current
+              (when (and old (< (car old) beg)
+                         (< (+ beg old-length) (cdr old)))
+                (cons (car old) (+ (cdr old) (- end beg old-length))))))
+      (jit-lock-refontify from to)
+      ;; A delayed jit-lock-force-redisplay can mark the line fontified
+      ;; without running our matcher.  Keep the invalidated range until
+      ;; math has had a chance to run, even if ordinary font lock skips it.
+      (when removed (prettytex--queue-region from to)))))
+
+(defun prettytex--clear (&optional keep-previews)
+  (when-let* (((not keep-previews))
+              (clear (prettytex-adapter-clear prettytex--adapter)))
+    (funcall clear))
+  (when prettytex--scroll-timer (cancel-timer prettytex--scroll-timer))
+  (setq prettytex--scroll-timer nil)
+  (when prettytex--resume-timer (cancel-timer prettytex--resume-timer))
+  (setq prettytex--pending nil prettytex--resume-timer nil)
+  (setq prettytex--current nil)
+  (save-restriction
+    (widen)
+    (remove-overlays (point-min) (point-max) 'org-pretty-math t)))
+
+(defun prettytex--refresh (&optional keep-previews)
+  "Refresh visible math first.  KEEP-PREVIEWS retains compatible SVG jobs."
+  (prettytex--clear keep-previews)
+  (when (memq prettytex-display '(pretty hybrid))
+    (jit-lock-refontify)
+    ;; Resolve an actual glyph before char-displayable-p looks up fallback
+    ;; fonts.  On macOS querying the font name alone can leave faces unrealized.
+    (when (and (not noninteractive) (display-graphic-p)) (face-font 'default nil ?0))
+    ;; Redisplay may reuse fontified text.  Do not depend on a new JIT
+    ;; request for each line after tearing down the display overlays.
+    (let ((windows (get-buffer-window-list nil nil 'visible)))
+      (if (not windows)
+          (prettytex--fontify (point) (point))
+        (dolist (win windows)
+          (let* ((start (min (point-max) (max (point-min) (window-start win))))
+                 ;; A window not yet displayed can report the buffer end.
+                 (end (min (or (window-end win) (point-max))
+                           (save-excursion
+                             (goto-char start)
+                             (forward-line (window-body-height win))
+                             (point)))))
+            (when (< start end)
+              (prettytex--fontify start end))
+            (when-let* ((keep-previews)
+                        (resize (prettytex-adapter-resize prettytex--adapter))
+                        ((memq resize window-size-change-functions)))
+              (funcall resize win))))))))
+
+(defun prettytex--reset-notation ()
+  (when prettytex--adapter
+    (clrhash prettytex--cache)
+    (prettytex--refresh)))
+
+;;;###autoload
+(defun prettytex-set-fraction-style (style)
+  "Set STYLE locally.  Use `default' to follow the global setting.
+Nil selects source in Pretty and LaTeX in Hybrid."
+  (interactive
+   (list (pcase (completing-read "Fractions: "
+                                 '("compact" "linear" "latex" "default") nil t nil nil "default")
+           ("compact" 'compact) ("linear" 'linear) ("default" 'default) ("latex" nil))))
+  (pcase style
+    ('default (kill-local-variable 'prettytex-fraction-style))
+    ((or 'compact 'linear 'nil) (setq-local prettytex-fraction-style style))
+    (_ (user-error "Unknown fraction style")))
+  (when prettytex--adapter (prettytex--refresh)))
+
+(defun prettytex--rules-changed (profile)
+  (dolist (buffer (buffer-list))
+    (with-current-buffer buffer
+      (when (and prettytex--adapter
+                 (or (null profile) (eq profile prettytex-preamble-profile)
+                     (not prettytex-preamble-profile)))
+        (when-let* ((rescan (prettytex-adapter-rescan prettytex--adapter)))
+          (funcall rescan))
+        (prettytex--reset-notation)))))
+
+(add-hook 'prettytex--rules-changed-hook #'prettytex--rules-changed)
+
+(defun prettytex-core-stop ()
+  "Detach the current adapter and discard only this buffer's display state."
+  (when prettytex--adapter
+    (remove-hook 'text-scale-mode-hook #'prettytex--recenter t)
+    (remove-hook 'window-scroll-functions #'prettytex--scroll t)
+    (remove-hook 'prettytex--profile-changed-hook #'prettytex--reset-notation t)
+    (remove-hook 'post-command-hook #'prettytex--move t)
+    (remove-hook 'after-change-functions #'prettytex--change t)
+    (remove-hook 'change-major-mode-hook #'prettytex-core-stop t)
+    (remove-hook 'kill-buffer-hook #'prettytex-core-stop t)
+    (jit-lock-unregister #'prettytex--fontify)
+    (prettytex--clear)
+    (setq prettytex--cache nil prettytex--adapter nil)))
+
+(defun prettytex-core-start (adapter)
+  "Attach ADAPTER to the current buffer before the first rendering pass."
+  (when prettytex--adapter (error "PrettyTeX adapter already active"))
+  (setq prettytex--adapter adapter
+        prettytex--cache (make-hash-table :test #'equal))
+  (add-hook 'text-scale-mode-hook #'prettytex--recenter nil t)
+  (add-hook 'window-scroll-functions #'prettytex--scroll nil t)
+  (add-hook 'prettytex--profile-changed-hook #'prettytex--reset-notation nil t)
+  (add-hook 'post-command-hook #'prettytex--move nil t)
+  (add-hook 'after-change-functions #'prettytex--change nil t)
+  (add-hook 'change-major-mode-hook #'prettytex-core-stop nil t)
+  (add-hook 'kill-buffer-hook #'prettytex-core-stop nil t)
+  (jit-lock-register #'prettytex--fontify)
+  (prettytex--refresh))
+
+(provide 'prettytex-core)
+;;; prettytex-core.el ends here

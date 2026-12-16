@@ -5,7 +5,8 @@
 
 ;;; Code:
 (require 'org-element)
-(require 'org-pretty-math-parser)
+(require 'prettytex-parser)
+(require 'prettytex-tex)
 
 (defun org-pretty-math--unknown ()
   "Count unregistered control words in delimited math, most frequent first."
@@ -19,7 +20,7 @@
                                          (seq "\\" (or (group (+ (in "a-zA-Z"))) nonl)))) s pos)
               (let ((name (match-string 1 s)))
                 (setq pos (match-end 0))
-                (when (and name (not (org-pretty-math--known-p name)))
+                (when (and name (not (prettytex--known-p name)))
                   (cl-incf (gethash name counts 0))))))))
       nil nil '(comment-block src-block example-block export-block))
     (maphash (lambda (name n) (push (cons name n) rows)) counts)
@@ -39,12 +40,7 @@
       (when (called-interactively-p 'interactive)
         (let ((name (completing-read "Add literal rule (RET to skip): " rows nil t)))
           (unless (string-empty-p name)
-            (org-pretty-math-add-command (concat "\\" name) (read-string "Display: "))))))))
-
-(defconst org-pretty-math--declaration
-  (rx "\\" (group (or "newcommand" "renewcommand" "providecommand" "DeclareMathOperator"
-                      "def" "DeclareRobustCommand" "NewDocumentCommand"))
-      (? "*") (* blank) (? "{") (* blank) "\\" (group (+ (in "a-zA-Z@")))))
+            (prettytex-add-command (concat "\\" name) (read-string "Display: "))))))))
 
 (defun org-pretty-math--declarations ()
   "List declarations from the current Org headers, without evaluating them."
@@ -53,7 +49,7 @@
       (lambda (item)
         (when (member (org-element-property :key item) '("LATEX_HEADER" "LATEX_HEADER_EXTRA"))
           (let ((line (org-element-property :value item)) (pos 0))
-            (while (string-match org-pretty-math--declaration line pos)
+            (while (string-match prettytex-tex-declaration-regexp line pos)
               (let ((name (match-string 2 line)) (kind (match-string 1 line))
                     (start (match-beginning 0)))
                 (setq pos (match-end 0))

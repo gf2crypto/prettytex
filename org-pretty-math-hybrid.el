@@ -12,10 +12,10 @@
 (require 'ox)
 (eval-when-compile (require 'ox-latex))
 
-(defvar org-pretty-math-mode)
-(defvar org-pretty-math-display)
+(defvar prettytex-org-mode)
+(defvar prettytex-display)
 (defvar org-pretty-math-auto-preview)
-(defvar org-pretty-math-scale)
+(defvar prettytex-scale)
 (defcustom org-pretty-math-disk-cache t
   "Reuse and save Hybrid SVGs in `org-preview-latex-image-directory'.
 When nil, only cache background previews in the current buffer."
@@ -39,7 +39,7 @@ Called without arguments in the source buffer.  Return nil for no template.")
 (defconst org-pretty-math--worker-file (or load-file-name buffer-file-name))
 
 (defun org-pretty-math--preview-active-p ()
-  (and org-pretty-math-mode (eq org-pretty-math-display 'hybrid)
+  (and prettytex-org-mode (eq prettytex-display 'hybrid)
        org-pretty-math-auto-preview
        (display-graphic-p) (image-type-available-p 'svg)))
 
@@ -233,7 +233,7 @@ Called without arguments in the source buffer.  Return nil for no template.")
 (defun org-pretty-math--preview-digit (win)
   "Measure the same digit and face used by the text renderer in WIN."
   (when (and win (display-graphic-p (window-frame win)))
-    (let ((sample (propertize "1" 'face (list (list :height (float org-pretty-math-scale))
+    (let ((sample (propertize "1" 'face (list (list :height (float prettytex-scale))
                                                'org-pretty-math-number-face))))
       (when-let* ((font (font-at 0 win sample))
                   (glyph (aref (font-get-glyphs font 0 1 sample) 0))
@@ -505,7 +505,7 @@ Called without arguments in the source buffer.  Return nil for no template.")
 (defun org-pretty-math-refresh-previews ()
   "Reread the document preamble and bypass old SVGs after external edits."
   (interactive)
-  (unless (and org-pretty-math-mode (eq org-pretty-math-display 'hybrid))
+  (unless (and prettytex-org-mode (eq prettytex-display 'hybrid))
     (user-error "Select Hybrid first"))
   (org-pretty-math--preview-clear)
   (setq org-pretty-math--preview-refresh-time (current-time))
