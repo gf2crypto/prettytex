@@ -286,6 +286,8 @@
 
 (ert-deftest opm-auto-reparse-only-dependent-formulas ()
   (opm-test-with-registry
+    ;; Compare complete passes.  Idle continuation is tested separately.
+    (setq-local org-pretty-math-time-budget nil)
     (insert "#+LATEX_HEADER: \\newcommand{\\wrap}{\\letter}\n\n\\(\\wrap\\) \\(x_2\\)\n")
     (org-pretty-math-mode 1)
     (jit-lock-fontify-now)
