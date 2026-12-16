@@ -34,9 +34,9 @@
                (ov (and (= 1 (length ovs)) (= beg (overlay-start (car ovs)))
                         (= end (overlay-end (car ovs))) (car ovs))))
     (when (and ov (overlay-get ov 'org-pretty-math-hybrid))
-      (org-pretty-math--preview-start ov)
-      (while org-pretty-math--preview-process
-        (accept-process-output org-pretty-math--preview-process 0.1)))
+      (prettytex--preview-start ov)
+      (while prettytex--preview-process
+        (accept-process-output prettytex--preview-process 0.1)))
     (let ((value (and ov (overlay-get ov 'display))))
       (cond
        ((and (stringp value) (> (length value) 0)
@@ -50,9 +50,11 @@
         kind)
        (t :failed)))))
 
-(defun opm-check-hybrid (file)
-  "Measure previews for trusted FILE without visiting or editing it."
-  (interactive "fTrusted Org file: ")
+(defun opm-check-hybrid (file &optional trusted)
+  "Measure previews for FILE only with explicit consent TRUSTED."
+  (interactive (let ((file (read-file-name "Org file: ")))
+                 (list file (yes-or-no-p (format "Trust %s and its TeX dependencies? " file)))))
+  (unless trusted (user-error "This test runs TeX and requires a trusted file"))
   (unless (display-graphic-p) (user-error "A graphical frame is required"))
   (let ((org-mode-hook nil) (org-inhibit-startup t)
         (org-pretty-math-disk-cache nil) ; Audit actual generation without writing to FILE's project.
@@ -69,6 +71,8 @@
         (unwind-protect
             (progn
               (org-pretty-math-set-display 'hybrid)
+              (prettytex-refresh-preamble)
+              (prettytex-trust-build)
               ;; Realize frame faces before querying thousands of glyphs.
               (redisplay t)
               (prettytex--fontify (point-min) (point-max))

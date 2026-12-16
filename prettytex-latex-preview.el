@@ -1,0 +1,200 @@
+;;; prettytex-latex-preview.el --- AUCTeX backend for Hybrid -*- lexical-binding: t; -*-
+
+;;; Commentary:
+;; Keep preview-latex's region, command buffer and temporary overlays out
+;; of the user's document.  Only the resulting PNG crosses back to Emacs.
+
+;;; Code:
+(require 'prettytex-hybrid)
+(require 'prettytex-master)
+
+(defconst prettytex-latex--worker-file (or load-file-name buffer-file-name))
+(defvar-local prettytex-latex--header nil)
+
+(defun prettytex-latex--preview-build ()
+  (when (and prettytex-current-master
+             (not (file-remote-p prettytex-current-master))
+             (length= prettytex--master-paths 1)
+             (equal prettytex--last-master-input (prettytex--master-input)))
+    prettytex-current-master))
+
+(defun prettytex-latex--read-header ()
+  "Read only the selected preamble, without visiting a file or running hooks."
+  (let* ((file prettytex-current-master)
+         (source
+          (if (equal file buffer-file-name)
+              (save-restriction
+                (widen)
+                (buffer-substring-no-properties (point-min) (point-max)))
+            (with-temp-buffer
+              (let ((coding-system-for-read 'utf-8)
+                    (format-alist nil) (after-insert-file-functions nil))
+                (insert-file-contents file))
+              (buffer-string))))
+         (start (cl-find-if (lambda (ev) (equal (cdr ev) '(enter "document")))
+                            (prettytex-tex-events source t))))
+    (when start
+      (let* ((header (substring source 0 (1- (car start))))
+             (node (cons file (prettytex-tex-events header t)))
+             (prettytex-preamble-profile nil)
+             (prettytex--auto-rules nil)
+             (bindings (prettytex--walk-tex (make-prettytex--graph) node
+                                            (file-name-directory file) nil)))
+        (cons header bindings)))))
+
+(defun prettytex-latex--preview-prepare (raw)
+  "Prepare a single complete fragment for the fixed DVI backend."
+  (let* ((header (or prettytex-latex--header
+                     (setq prettytex-latex--header (or (prettytex-latex--read-header) 'failed))))
+         (points (cdar prettytex--master-paths)))
+    (when (and (consp header) points
+               ;; The isolated preamble cannot reproduce local redefinitions
+               ;; in the body or on the path from the master to this file.
+               (equal (cdr header) (cdr (aref points (prettytex--checkpoint points (point))))))
+      (list (car header) raw (file-name-directory prettytex-current-master)
+            (list prettytex-scale
+                  (cons (round (/ (* 25.4 (display-pixel-width)) (max 1 (display-mm-width))))
+                        (round (/ (* 25.4 (display-pixel-height)) (max 1 (display-mm-height)))))
+                  (vector (color-values (face-background 'default nil t))
+                          (color-values (face-foreground 'default nil t)) nil nil))))))
+
+(defun prettytex-latex--preview-command ()
+  (let ((preview (or (locate-library "preview") (error "preview-latex unavailable"))))
+    (list (expand-file-name invocation-name invocation-directory)
+          "-Q" "--batch" "-L" (file-name-directory preview)
+          "-L" (file-name-directory prettytex-latex--worker-file)
+          "-l" prettytex-latex--worker-file "-f" "prettytex-latex--preview-worker")))
+
+(defun prettytex-latex--preview-restore (ov key _file)
+  (when-let* ((image (gethash key prettytex--preview-cache)))
+    (prettytex--preview-put ov image)
+    t))
+
+(defun prettytex-latex--preview-ready (ov key path _destination)
+  (let* ((bytes (with-temp-buffer
+                  (set-buffer-multibyte nil)
+                  (insert-file-contents-literally path)
+                  (buffer-string)))
+         (image (create-image bytes 'png t :ascent 'center :scale 1.0))
+         (size (and image (image-size image t))))
+    (unless (and size (> (car size) 0) (> (cdr size) 0))
+      (error "Empty preview-latex result"))
+    (when (>= (hash-table-count prettytex--preview-cache) 128)
+      (clrhash prettytex--preview-cache))
+    (puthash key image prettytex--preview-cache)
+    (prettytex--preview-put ov image)))
+
+(defconst prettytex-latex--backend
+  (make-prettytex-backend
+   :type 'png :build #'prettytex-latex--preview-build
+   :busy (lambda () prettytex--master-timer)
+   :prepare #'prettytex-latex--preview-prepare
+   :command #'prettytex-latex--preview-command
+   :restore #'prettytex-latex--preview-restore
+   :ready #'prettytex-latex--preview-ready
+   :reset (lambda () (setq prettytex-latex--header nil))))
+
+;; The remaining code runs only in an isolated -Q worker.  No command
+;; strings, style hooks or project-local settings come from the parent.
+(declare-function LaTeX-mode "latex" ())
+(declare-function preview-region "preview" (begin end))
+(defvar preview-LaTeX-command)
+(defvar preview-LaTeX-command-replacements)
+(defvar preview-auto-cache-preamble)
+(defvar preview-preprocess-functions)
+(defvar preview-image-type)
+(defvar preview-nonready-icon)
+(defvar preview-icon)
+(defvar preview-error-icon)
+(defvar TeX-parse-self)
+(defvar TeX-auto-save)
+(defvar TeX-process-asynchronous)
+(defvar TeX-PDF-mode)
+
+(defconst prettytex-latex--compiler
+  '("latex" "-no-shell-escape" "-no-parse-first-line" "-interaction=nonstopmode" "_region_.tex"))
+
+(defun prettytex-latex--preview-worker ()
+  "Run preview-region in a temporary standalone document, returning one PNG."
+  (require 'tex)
+  (require 'latex)
+  (require 'preview)
+  (let* ((data (read (decode-coding-string (base64-decode-string (read-string "")) 'utf-8)))
+         (dir default-directory)
+         (temporary-file-directory dir)
+         (user-emacs-directory dir)
+         (enable-local-variables nil)
+         (enable-local-eval nil)
+         (enable-dir-local-variables nil)
+         (TeX-parse-self nil) (TeX-auto-save nil)
+         (TeX-process-asynchronous t) (TeX-PDF-mode nil)
+         (preview-LaTeX-command (list (string-join prettytex-latex--compiler " ")))
+         (preview-LaTeX-command-replacements nil)
+         (preview-auto-cache-preamble nil)
+         (preview-preprocess-functions nil)
+         (preview-image-type 'dvipng)
+         (preview-nonready-icon '(image :type png)) (preview-icon '(image :type png))
+         (preview-error-icon '(image :type png))
+         (output (expand-file-name "preview.png" dir))
+         (master (expand-file-name "snippet.tex" dir))
+         (header (concat (car data)
+                         "\n\\usepackage[active,tightpage,auctex]{preview}\n\\begin{document}\n"))
+         (region (concat "\\begin{preview}\n" (nth 1 data) "\n\\end{preview}"))
+         (begin (1+ (length header)))
+         compiler converter)
+    (setenv "TEXINPUTS" (concat (expand-file-name "latex" (file-name-directory (locate-library "preview")))
+                                ":" (nth 2 data) ":"))
+    (write-region (concat header region "\n\\end{document}\n") nil master nil 'silent)
+    (with-current-buffer (find-file-noselect master)
+      (unless (derived-mode-p 'LaTeX-mode) (LaTeX-mode))
+      (setq-local TeX-master t)
+      (goto-char 1)
+      ;; Keep AUCTeX's region writer, parser and DviPNG pipeline.  Supply
+      ;; frame geometry from the parent, and transport the completed icon
+      ;; as bytes instead of displaying it on the worker's terminal.
+      (cl-letf (((symbol-function 'preview-get-geometry) (lambda () (nth 3 data)))
+                ((symbol-function 'image-type-available-p) (lambda (type) (eq type 'png)))
+                ((symbol-function 'preview-create-icon)
+                 (lambda (path type &rest _)
+                   (unless (and (eq type 'png) (file-in-directory-p path dir)
+                                (not (file-symlink-p path)))
+                     (error "Unexpected preview output"))
+                   (copy-file path output)
+                   (list '(image :type png))))
+                ((symbol-function 'start-process)
+                 (lambda (name buffer _shell _switch command)
+                   ;; Never invoke a shell or the Ghostscript fallback.
+                   (let* ((args (split-string-and-unquote command))
+                          (tex (equal name "Preview-LaTeX")))
+                     (unless (if tex (and (not compiler) (equal args prettytex-latex--compiler))
+                               (and (equal name "Preview-DviPNG") (not converter)
+                                    (equal (car args) "dvipng")
+                                    (member "-noghostscript" args)))
+                       (error "Unexpected preview command: %s" command))
+                     (let ((proc (make-process
+                                  :name name :buffer buffer :connection-type 'pipe :noquery t
+                                  :command (prettytex--timed-command (if tex 30 8) args))))
+                       (if tex (setq compiler proc) (setq converter proc))
+                       proc)))))
+        (preview-region begin (+ begin (length region)))
+        (while (or (process-live-p compiler) (and converter (process-live-p converter)))
+          (accept-process-output nil 0.1))
+        ;; The preview package deliberately emits two TeX errors marking
+        ;; the snippet.  Reject partial output on any other TeX error.
+        (unless (and compiler (eq (process-status compiler) 'exit)
+                     (= (process-exit-status compiler) 1)
+                     (with-temp-buffer
+                       (insert-file-contents (expand-file-name "_region_.log" dir))
+                       (let (errors)
+                         (while (re-search-forward "^! .*" nil t)
+                           (push (match-string 0) errors))
+                         (and (length= errors 2)
+                              (string-prefix-p "! Preview: Snippet 1 ended." (car errors))
+                              (string-prefix-p "! Preview: Snippet 1 started." (cadr errors)))))
+                     converter (eq (process-status converter) 'exit)
+                     (zerop (process-exit-status converter))
+                     (file-regular-p output))
+          (error "No preview-latex image"))))))
+
+(provide 'prettytex-latex-preview)
+;;; prettytex-latex-preview.el ends here

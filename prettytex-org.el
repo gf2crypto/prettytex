@@ -10,11 +10,6 @@
 (defgroup org-pretty-math nil "Org integration for PrettyTeX." :group 'prettytex)
 (defvar org-fragtog-ignore-predicates)
 (defvar prettytex-org-mode)
-(defcustom org-pretty-math-auto-preview t
-  "Allow Hybrid to run LaTeX when Pretty cannot display a formula.
-Leave this off when editing untrusted documents."
-  :group 'org-pretty-math :type 'boolean)
-
 (defun prettytex-org--make-fragment (beg end kind body)
   (make-prettytex-fragment
    :beg beg :end end :kind kind :body body
@@ -123,16 +118,6 @@ HIDE and SPEC are the visibility flag and folding spec used by Org."
      (t (dolist (window (get-buffer-window-list nil nil 'visible))
           (jit-lock-refontify (window-start window) (window-end window t)))))))
 
-(defun org-pretty-math--theme-updated (&rest _)
-  (dolist (buffer (buffer-list))
-    (with-current-buffer buffer
-      (when (and prettytex-org-mode (eq prettytex-display 'hybrid))
-        (org-pretty-math--preview-clear)
-        (jit-lock-refontify)))))
-
-(add-hook 'enable-theme-functions #'org-pretty-math--theme-updated)
-(add-hook 'disable-theme-functions #'org-pretty-math--theme-updated)
-
 (defun org-pretty-math--ignore-preview ()
   "Avoid a second, synchronous org-fragtog job with a different header."
   prettytex-org-mode)
@@ -176,10 +161,9 @@ turn the intervening prose into verbatim text before Org fontifies LaTeX."
    :regexp (rx (or "\\(" "\\[" "$" (seq bol (* blank) "\\begin{")))
    :rewind #'prettytex-org--rewind :fragment #'prettytex-org--fragment
    :preview-property 'org-pretty-math-hybrid
-   :offer (lambda (fragment)
-            (org-pretty-math--preview-offer
-             (prettytex-fragment-beg fragment) (prettytex-fragment-end fragment)))
-   :clear #'org-pretty-math--preview-clear :move #'org-pretty-math--preview-move
+   :discard #'prettytex--preview-modified
+   :offer #'prettytex--preview-offer
+   :clear #'prettytex--preview-clear :move #'prettytex--preview-move
    :resize #'org-pretty-math--preview-resize :rescan #'org-pretty-math--queue-preamble))
 
 (defun prettytex-org--disable ()
@@ -187,14 +171,13 @@ turn the intervening prose into verbatim text before Org fontifies LaTeX."
   (font-lock-flush)
   (org-pretty-math--auto-stop)
   (remove-hook 'org-pretty-math--notation-updated-hook #'prettytex--update-notation t)
-  (remove-hook 'window-scroll-functions #'org-pretty-math--preview-schedule t)
   (remove-hook 'org-cycle-hook #'org-pretty-math--cycle t)
   (remove-hook 'before-change-functions #'org-pretty-math--preview-invalidate t)
   (remove-hook 'after-change-functions #'org-pretty-math--preview-invalidate t)
   (remove-hook 'change-major-mode-hook #'prettytex-org--disable t)
   (remove-hook 'org-fragtog-ignore-predicates #'org-pretty-math--ignore-preview t)
   (prettytex-core-stop)
-  (setq org-pretty-math--preview-cache nil))
+  (prettytex--preview-disable))
 
 ;;;###autoload
 (define-minor-mode prettytex-org-mode
@@ -210,10 +193,9 @@ turn the intervening prose into verbatim text before Org fontifies LaTeX."
     (setq prettytex-org-mode nil)
     (user-error "Another PrettyTeX adapter is active"))
    ((not prettytex--adapter)
-    (setq org-pretty-math--preview-cache (make-hash-table :test #'equal))
+    (prettytex--preview-enable prettytex-org--backend)
     (add-function :around (local 'font-lock-fontify-region-function)
                   #'org-pretty-math--font-lock)
-    (add-hook 'window-scroll-functions #'org-pretty-math--preview-schedule nil t)
     (add-hook 'before-change-functions #'org-pretty-math--preview-invalidate nil t)
     (add-hook 'after-change-functions #'org-pretty-math--preview-invalidate nil t)
     (add-hook 'org-cycle-hook #'org-pretty-math--cycle nil t)

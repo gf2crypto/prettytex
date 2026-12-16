@@ -8,6 +8,7 @@
 ;;; Code:
 (require 'prettytex)
 (require 'prettytex-master)
+(require 'prettytex-latex-preview)
 
 (declare-function TeX-escaped-p "tex" (&optional pos))
 (declare-function TeX-in-comment "tex" ())
@@ -321,7 +322,8 @@ names explicitly.  On ambiguity leave the remaining paragraph in source."
   "Remove complete PrettyTeX overlays when another package takes over."
   (when (bound-and-true-p prettytex-latex-mode)
     (dolist (ov (overlays-in beg end))
-      (when (overlay-get ov 'org-pretty-math) (delete-overlay ov)))))
+      (cond ((overlay-get ov 'org-pretty-math) (delete-overlay ov))
+            ((overlay-get ov 'org-pretty-math-hybrid) (prettytex--preview-modified ov))))))
 
 (defun prettytex-latex--unfold (overlays)
   (when (bound-and-true-p prettytex-latex-mode)
@@ -356,6 +358,10 @@ names explicitly.  On ambiguity leave the remaining paragraph in source."
 (defconst prettytex-latex--adapter
   (make-prettytex-adapter
    :regexp prettytex-latex--delimiter
+   :preview-property 'org-pretty-math-hybrid
+   :discard #'prettytex--preview-modified
+   :offer #'prettytex--preview-offer :move #'prettytex--preview-move
+   :clear #'prettytex--preview-clear
    :fragment #'prettytex-latex--fragment :rewind #'prettytex-latex--rewind
    :conflict #'prettytex-latex--conflict :change-region #'prettytex-latex--change-region
    :rescan #'prettytex--master-queue))
@@ -366,13 +372,14 @@ names explicitly.  On ambiguity leave the remaining paragraph in source."
   (remove-hook 'before-change-functions #'prettytex-latex--before-change t)
   (remove-hook 'change-major-mode-hook #'prettytex-latex--disable t)
   (prettytex-core-stop)
+  (prettytex--preview-disable)
   (setq prettytex-latex--excluded nil prettytex-latex--last nil
         prettytex-latex--through nil prettytex-latex--structure-changed nil))
 
 ;;;###autoload
 (define-minor-mode prettytex-latex-mode
   "Display math in AUCTeX using the current notation profile.
-Use `prettytex-set-display' to switch between Pretty and Source."
+Use `prettytex-set-display' to switch between Pretty, Hybrid and Source."
   :lighter " ∑"
   (cond
    ((not prettytex-latex-mode)
@@ -384,7 +391,7 @@ Use `prettytex-set-display' to switch between Pretty and Source."
     (setq prettytex-latex-mode nil)
     (user-error "Another PrettyTeX adapter is active"))
    ((not prettytex--adapter)
-    (unless (memq prettytex-display '(source pretty)) (setq prettytex-display 'pretty))
+    (prettytex--preview-enable prettytex-latex--backend)
     (add-function :after (local 'font-lock-fontify-region-function) #'prettytex-latex--fontified)
     (add-hook 'before-change-functions #'prettytex-latex--before-change nil t)
     (add-hook 'change-major-mode-hook #'prettytex-latex--disable nil t)

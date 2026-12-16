@@ -1,5 +1,10 @@
 #+title: org-pretty-math
 
+Это руководство к прежнему пакету. Для prettytex используйте
+[[file:README.org][новый пример подключения]] и [[file:README.org::#hybrid][правила запуска Hybrid]]. В prettytex нужен
+явный вызов =M-x prettytex-trust-build=, а автоматический предпросмотр
+для LuaLaTeX отключён.
+
 Пакет показывает простые формулы в Org средствами Emacs. При входе
 в формулу виден исходный LaTeX. Выйдите за закрывающий разделитель,
 чтобы увидеть результат правки. Содержимое файла остаётся прежним.
@@ -1032,7 +1037,7 @@ emacs -Q --batch -L . -L tests -l org-compat-test -l math-test \
 emacs -Q --batch -L . -l tests/performance.el
 #+end_src
 
-В [[file:ANALYSIS.org::*Итоговые измерения][отчёте]] приведены методика и результаты испытаний на 23 документах.
-До перехода на преамбулу документа отдельно [[file:ANALYSIS.org::*Проверка Pretty и Hybrid на d-codes][проверили d-codes]]. Из 6 666
+В [[file:ANALYSIS.org::#org-measurements][отчёте]] приведены методика и результаты испытаний на 23 документах.
+До перехода на преамбулу документа отдельно [[file:ANALYSIS.org::#org-hybrid-d-codes][проверили d-codes]]. Из 6 666
 фрагментов Pretty отобразил 6 609 без LaTeX. В Hybrid для оставшихся
 57 получены изображения. Этапы разработки отмечены в [[file:PLAN-org-pretty-math.org][плане]].

@@ -20,13 +20,14 @@ only.  CONTEXT identifies the notation in effect at BEG."
 REGEXP locates candidates.  REWIND may move point to an earlier opening
 delimiter at a JIT boundary.  FRAGMENT takes a candidate position at point
 and returns a `prettytex-fragment' or nil.  OFFER receives a fragment for
-Hybrid and marks pending images with PREVIEW-PROPERTY.
+Hybrid and marks pending images with PREVIEW-PROPERTY.  DISCARD releases
+a preview whose syntax was invalidated by an edit in its vicinity.
 CLEAR, MOVE and RESIZE maintain previews.  RESCAN queues a new
 notation scan after a change to registered rules.  CHANGE-REGION receives
 line bounds and edit bounds and can return wider syntax boundaries.
 CONFLICT checks for incompatible display properties on BEG through END."
   regexp rewind fragment offer preview-property clear move resize rescan
-  change-region conflict)
+  change-region conflict discard)
 
 (defvar-local prettytex--adapter nil)
 (defvar-local prettytex-display 'pretty)
@@ -337,12 +338,16 @@ CONFLICT checks for incompatible display properties on BEG through END."
       (when range (setq from (car range) to (cdr range)))
       ;; Removing only the intersecting part can split a display overlay
       ;; when a delimiter occupies a separate line.
-      (dolist (ov (overlays-in from to))
-        (when (overlay-get ov 'org-pretty-math)
-          (setq removed t
-                from (min from (overlay-start ov))
-                to (max to (overlay-end ov)))
-          (delete-overlay ov)))
+      (let ((preview (prettytex-adapter-preview-property prettytex--adapter))
+            (discard (prettytex-adapter-discard prettytex--adapter)))
+        (dolist (ov (overlays-in from to))
+          (when (or (overlay-get ov 'org-pretty-math)
+                    (and preview discard (overlay-get ov preview)))
+            (setq removed t
+                  from (min from (overlay-start ov))
+                  to (max to (overlay-end ov)))
+            (if (overlay-get ov 'org-pretty-math) (delete-overlay ov)
+              (funcall discard ov)))))
       (let ((old prettytex--current))
         (setq prettytex--current
               (when (and old (< (car old) beg)

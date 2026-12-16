@@ -116,7 +116,7 @@
            (export (org-export-as 'latex nil nil t))
            (org-pretty-math-time-budget nil))
       (org-pretty-math-select-preamble 'coding-slides)
-      (cl-letf (((symbol-function 'org-pretty-math--preview-offer)
+      (cl-letf (((symbol-function 'prettytex--preview-offer)
                  (lambda (&rest _) (ert-fail "Unexpected LaTeX fallback"))))
         (dolist (mode '(pretty hybrid))
           (org-pretty-math-set-display mode)

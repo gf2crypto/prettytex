@@ -154,7 +154,7 @@
               (when files (secure-hash 'sha256 (prin1-to-string files)))))
       (prettytex--watch files #'org-pretty-math--queue-preamble))
     (run-hook-with-args 'org-pretty-math--notation-updated-hook old rules changed)
-    (org-pretty-math--preview-schedule)))
+    (prettytex--preview-schedule)))
 
 (defun org-pretty-math--start-job ()
   (save-restriction
@@ -197,7 +197,7 @@
                       (org-pretty-math--commit-job job))))
               (error
                (setq org-pretty-math--preamble-job nil)
-               (org-pretty-math--preview-schedule)
+               (prettytex--preview-schedule)
                (if sync (signal (car err) (cdr err))
                  (message "Org math preamble: %s" (error-message-string err)))))))))))
 

@@ -35,8 +35,9 @@
               "\\\\$z$ and \\(\\unknown{x}\\) and $w$$v$.")
     (should (equal (prettytex-test-math)
                    '("x_{i_{j}}" "α" "a" "b" "c" "d" "x=1" "x=1\ny=2" "A=(1 2)" "z" "w" "v")))
-    (should-error (prettytex-set-display 'hybrid) :type 'user-error)
-    (should (eq prettytex-display 'pretty))
+    (prettytex-set-display 'hybrid)
+    (should (eq prettytex-display 'hybrid))
+    (should-not prettytex--preview-process)
     (prettytex-set-display 'source)
     (should-not (prettytex-test-math))))
 

@@ -4,7 +4,7 @@
 ;; Version: 0.2.0
 
 ;;; Code:
-(require 'prettytex-core)
+(require 'prettytex-hybrid)
 (autoload 'prettytex-org-mode "prettytex-org" nil t)
 (autoload 'prettytex-latex-mode "prettytex-latex" nil t)
 (autoload 'prettytex-select-master "prettytex-master" nil t)
@@ -24,14 +24,9 @@
 (defun prettytex-set-display (mode)
   "Select MODE, either ‘source’, ‘pretty’ or ‘hybrid’, in this buffer.
 Pretty and Hybrid render the same formulas as text.  For the rest,
-Pretty keeps the source and Hybrid can request a LaTeX preview in Org."
-  (interactive (list (intern (completing-read
-                              "Math: " (if (derived-mode-p 'LaTeX-mode)
-                                           '("source" "pretty")
-                                         '("source" "pretty" "hybrid")) nil t))))
+Pretty keeps the source.  Hybrid can request a preview for a trusted build."
+  (interactive (list (intern (completing-read "Math: " '("source" "pretty" "hybrid") nil t))))
   (unless (memq mode '(pretty source hybrid)) (user-error "Unknown display %s" mode))
-  (when (and (eq mode 'hybrid) (derived-mode-p 'LaTeX-mode))
-    (user-error "Hybrid is not available in LaTeX buffers"))
   (unless (or prettytex--adapter (derived-mode-p 'org-mode 'LaTeX-mode))
     (user-error "No PrettyTeX adapter for %s" major-mode))
   (setq prettytex-display mode)

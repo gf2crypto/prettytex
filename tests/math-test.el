@@ -77,7 +77,7 @@
           (insert "\n")))
       (setq expected (apply #'concat (nreverse expected)))
       (let ((source (buffer-string)))
-        (cl-letf (((symbol-function 'org-pretty-math--preview-offer)
+        (cl-letf (((symbol-function 'prettytex--preview-offer)
                    (lambda (&rest _) (ert-fail "Unexpected LaTeX fallback"))))
           (dolist (mode '(pretty hybrid))
             (org-pretty-math-set-display mode)
@@ -721,7 +721,7 @@
             "\\[\n\\tbinom n2\n\\]\n\n"
             "\\begin{equation*}\n\\dbinom{n+1}{k}\n\\end{equation*}\n\n")
     (let ((org-pretty-math-time-budget nil))
-      (cl-letf (((symbol-function 'org-pretty-math--preview-offer)
+      (cl-letf (((symbol-function 'prettytex--preview-offer)
                  (lambda (&rest _) (ert-fail "Unexpected LaTeX fallback"))))
         (dolist (mode '(pretty hybrid pretty))
           (org-pretty-math-set-display mode)
