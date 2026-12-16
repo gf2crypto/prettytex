@@ -1,0 +1,317 @@
+;;; latex-test.el --- Source and Pretty in AUCTeX -*- lexical-binding: t; -*-
+
+(require 'ert)
+(require 'prettytex)
+
+(defmacro prettytex-test-latex (text &rest body)
+  (declare (indent 1))
+  `(progn
+     (skip-unless (locate-library "tex"))
+     (require 'tex)
+     (require 'latex)
+     (with-temp-buffer
+       (insert ,text)
+       (LaTeX-mode)
+       (goto-char 1)
+       (let ((prettytex-time-budget nil))
+         (prettytex-latex-mode 1)
+         (jit-lock-fontify-now)
+         ,@body))))
+
+(defun prettytex-test-math ()
+  (mapcar (lambda (ov) (overlay-get ov 'display))
+          (sort (cl-remove-if-not (lambda (ov) (overlay-get ov 'org-pretty-math))
+                                  (overlays-in (point-min) (point-max)))
+                (lambda (a b) (< (overlay-start a) (overlay-start b))))))
+
+(ert-deftest prettytex-latex-delimiters ()
+  (prettytex-test-latex
+      (concat "Cost \\$5 and $x_{i_{j}}$ or $$\\alpha$$.\n"
+              "\\(a\\) \\[b\\] \\begin{math}c\\end{math}\n"
+              "\\begin{displaymath}d\\end{displaymath}\n"
+              "\\begin{equation*}x=1\\end{equation*}\n"
+              "\\begin{align*}x&=1\\\\y&=2\\end{align*}\n"
+              "\\[A=\\begin{pmatrix}1&2\\end{pmatrix}\\]\n"
+              "\\\\$z$ and \\(\\unknown{x}\\) and $w$$v$.")
+    (should (equal (prettytex-test-math)
+                   '("x_{i_{j}}" "α" "a" "b" "c" "d" "x=1" "x=1\ny=2" "A=(1 2)" "z" "w" "v")))
+    (should-error (prettytex-set-display 'hybrid) :type 'user-error)
+    (should (eq prettytex-display 'pretty))
+    (prettytex-set-display 'source)
+    (should-not (prettytex-test-math))))
+
+(ert-deftest prettytex-latex-literal-areas ()
+  (prettytex-test-latex
+      (concat "% \\begin{document}\n\\documentclass{article}\n\\title{$t$}\n"
+              "\\begin{document}\n% $x$ and $\n$a$ \\verb|$| $b$\n"
+              "\\begin{verbatim}\n\\(c\\)\n\\end{verbatim}\n"
+              "\\begin{minted}{text}\n\n$x$\n\\end{minted}\n"
+              "\\begin{lstlisting}\n$code$\n\\end{lstlisting}\n"
+              "\\newcommand{\\demo}[1][$u$]{\\textbf{\n$v$}}\n"
+              "\\renewcommand{\\demo}%\n[1]%\n{$v$}\n"
+              "\\def\\old#1{\\(p\\)} \\NewDocumentCommand{\\Y}{m}{$y$}\n"
+              "\\newenvironment{demo}{$u$}{$v$} \\verb*+$q$+\n"
+              "\\begin{proof}A $d$ here.\\end{proof}\n"
+              "\\end{document}\n$e$\n")
+    (should (equal (prettytex-test-math) '("a" "b" "d")))))
+
+(ert-deftest prettytex-latex-malformed ()
+  (prettytex-test-latex
+      (concat "A $x\n\nA $x and $y$\n\nB \\(y\\]\n\nC \\begin{align}z\\end{equation}\n\n"
+              "\\[\\begin{matrix}a\\end{pmatrix}\\]\n\n"
+              "\\[x% \\]\n+y\\]\n\nD $\\unknown$ E $z$ F $$incomplete")
+    (should (equal (prettytex-test-math) '("z")))))
+
+(ert-deftest prettytex-latex-edit-and-undo ()
+  (prettytex-test-latex "A $x_{i}$ and $y$. End."
+    (let ((source (buffer-string)) (kill-ring nil) (kill-ring-yank-pointer nil)
+          (interprogram-cut-function nil) (interprogram-paste-function nil))
+      (set-buffer-modified-p nil)
+      (buffer-enable-undo)
+      (search-forward "$x_{i}$")
+      (copy-region-as-kill (match-beginning 0) (point))
+      (should (equal (car kill-ring) "$x_{i}$"))
+      (backward-char 2)
+      (prettytex--move)
+      (should (equal (prettytex-test-math) '("y")))
+      (insert "j")
+      (undo-boundary)
+      (goto-char (point-max))
+      (prettytex--move)
+      (jit-lock-fontify-now)
+      (should (equal (prettytex-test-math) '("x_{ij}" "y")))
+      (undo-only)
+      (goto-char 1)
+      (prettytex--move)
+      (jit-lock-fontify-now)
+      (should (equal (prettytex-test-math) '("x_{i}" "y")))
+      (let ((history buffer-undo-list))
+        (prettytex-set-display 'source)
+        (prettytex-set-display 'pretty)
+        (prettytex-latex-mode -1)
+        (should-not (prettytex-test-math))
+        (should-not prettytex--adapter)
+        (should-not (memq #'prettytex-latex--before-change before-change-functions))
+        (should (eq history buffer-undo-list))
+        (should-not (buffer-modified-p))
+        (should (equal source (buffer-string)))))))
+
+(ert-deftest prettytex-latex-pairing-across-jit-boundaries ()
+  (prettytex-test-latex "Before\n\\[\nx^2\n\\]\nAfter.\n\nLast $y$."
+    (prettytex--clear)
+    (search-forward "x^2")
+    (let ((inside (point)))
+      (goto-char 1)
+      (prettytex--fontify inside (1+ inside))
+      (should (equal (prettytex-test-math) '("x^{2}"))))
+    (jit-lock-refontify)
+    (jit-lock-fontify-now)
+    (search-forward "\\]")
+    (delete-char -2)
+    (jit-lock-fontify-now)
+    (should (equal (prettytex-test-math) '("y")))
+    (insert "\\]")
+    (goto-char 1)
+    (jit-lock-fontify-now)
+    (should (equal (prettytex-test-math) '("x^{2}" "y")))))
+
+(ert-deftest prettytex-latex-foreign-display ()
+  (prettytex-test-latex "A $\\alpha$ B $z$."
+    (require 'tex-fold)
+    (TeX-fold-mode 1)
+    (TeX-fold-region 1 (point-max))
+    (let ((fold (seq-find (lambda (ov) (eq (overlay-get ov 'category) 'TeX-fold))
+                          (overlays-in 1 (point-max))))
+          (preview (make-overlay 15 16)))
+      (should fold)
+      (should (equal (prettytex-test-math) '("z")))
+      (TeX-fold-clearout-buffer)
+      (jit-lock-fontify-now)
+      (should (equal (prettytex-test-math) '("α" "z")))
+      (TeX-fold-region 1 (point-max))
+      (setq fold (seq-find (lambda (ov) (eq (overlay-get ov 'category) 'TeX-fold))
+                           (overlays-in 1 (point-max))))
+      (overlay-put preview 'preview-state 'inactive)
+      (prettytex--refresh)
+      (should-not (prettytex-test-math))
+      (prettytex-latex-mode -1)
+      (should (overlay-buffer fold))
+      (should (overlay-buffer preview)))))
+
+(ert-deftest prettytex-latex-source-edits-and-locality ()
+  (prettytex-test-latex "A $x_1$\nB $y$\n\nEnd."
+    (let ((other (seq-find (lambda (ov) (equal (overlay-get ov 'display) "y"))
+                           (overlays-in 1 (point-max)))))
+      (search-forward "1")
+      (insert "2")
+      (goto-char 1)
+      (jit-lock-fontify-now)
+      (should (overlay-buffer other)))
+    (prettytex-set-display 'source)
+    (goto-char 1)
+    (insert "\\begin{verbatim}\n")
+    (goto-char (point-max))
+    (insert "\n\\end{verbatim}\nC $z$.")
+    (prettytex-set-display 'pretty)
+    (jit-lock-fontify-now)
+    (should (equal (prettytex-test-math) '("z")))))
+
+(ert-deftest prettytex-latex-document-boundary-edit ()
+  (prettytex-test-latex "Title $x$\n\n\nBody $y$."
+    (should (equal (prettytex-test-math) '("x" "y")))
+    (forward-line 2)
+    (insert "\\begin{document}")
+    (jit-lock-fontify-now)
+    (should (equal (prettytex-test-math) '("y")))
+    (delete-region (line-beginning-position) (point))
+    (jit-lock-fontify-now)
+    (should (equal (prettytex-test-math) '("x" "y")))))
+
+(ert-deftest prettytex-latex-prettified-symbols ()
+  (prettytex-test-latex "A $\\alpha+x_i$ and $y_i$."
+    (setq-local prettify-symbols-alist '(("\\alpha" . ?α)))
+    (prettify-symbols-mode 1)
+    (font-lock-ensure)
+    (should (get-text-property 4 'composition))
+    (should (equal (prettytex-test-math) '("y_{i}")))
+    (prettytex-latex-mode -1)
+    (should (get-text-property 4 'composition))))
+
+(defconst prettytex-test-examples
+  (expand-file-name "../examples/" (file-name-directory (or load-file-name buffer-file-name))))
+
+(ert-deftest prettytex-latex-article-chapter ()
+  (prettytex-test-latex
+      (with-temp-buffer
+        (insert-file-contents (expand-file-name "singleton/chapters/general.tex"
+                                                prettytex-test-examples))
+        (buffer-string))
+    (should (equal (prettytex-test-math) '("q" "q")))
+    (let ((prettytex--rules (make-hash-table :test #'equal)))
+      (load (expand-file-name "prettytex-singleton.el" prettytex-test-examples) nil t)
+      (prettytex-singleton-setup)
+      (jit-lock-fontify-now)
+      (should (equal (prettytex-test-math) '("𝔽_{q}" "q" "𝔽_{q}" "q"))))))
+
+(defun prettytex-test-pair-buffer (orgp)
+  "Prepare a synthetic buffer, expanding the one known Org include in memory."
+  (setq default-directory (expand-file-name "singleton/" prettytex-test-examples))
+  (insert-file-contents (if orgp "singleton.org" "singleton.tex"))
+  (when orgp
+    (search-forward "#+INCLUDE: \"bound.org\"")
+    (replace-match "" t t)
+    (insert-file-contents "bound.org"))
+  (goto-char 1)
+  (if orgp (org-mode) (LaTeX-mode))
+  (font-lock-ensure)
+  (set-buffer-modified-p nil)
+  (buffer-enable-undo))
+
+(defun prettytex-test-pair-output ()
+  (let ((source (buffer-string))
+        (undo buffer-undo-list))
+    (prettytex-singleton-setup)
+    (jit-lock-fontify-now)
+    (redisplay t)
+    (prog1
+        (mapcar (lambda (ov)
+                  (list (overlay-get ov 'before-string) (overlay-get ov 'display)
+                        (when (display-graphic-p)
+                          ;; Measure just this formula, independent of wrapping
+                          ;; and the horizontal position of the surrounding prose.
+                          (save-restriction
+                            (narrow-to-region (overlay-start ov) (overlay-end ov))
+                            (window-text-pixel-size (get-buffer-window) nil nil 4096)))))
+                (sort (cl-remove-if-not (lambda (ov) (overlay-get ov 'org-pretty-math))
+                                        (overlays-in 1 (point-max)))
+                      (lambda (a b) (< (overlay-start a) (overlay-start b)))))
+      (should-not (buffer-modified-p))
+      (should (eq undo buffer-undo-list))
+      (should (equal source (buffer-string))))))
+
+(ert-deftest prettytex-latex-singleton-pair ()
+  "Compare both documents in neighboring windows, including rendering properties."
+  (skip-unless (locate-library "tex"))
+  (require 'org)
+  (require 'prettytex-org)
+  (require 'prettytex-latex)
+  (let ((prettytex--rules (make-hash-table :test #'equal))
+        (prettytex-time-budget nil)
+        (org-pretty-math-auto-preamble nil)
+        (native-comp-jit-compilation nil)
+        calls)
+    (load (expand-file-name "prettytex-singleton.el" prettytex-test-examples) nil t)
+    (save-window-excursion
+      (delete-other-windows)
+      ;; Centering spaces are relative to the window's pixel width.
+      (let ((bottom (split-window-below)))
+        (with-temp-buffer
+          (let ((org-buffer (current-buffer)))
+            (switch-to-buffer org-buffer)
+            (prettytex-test-pair-buffer t)
+            (with-temp-buffer
+              (let ((tex-buffer (current-buffer)))
+                (set-window-buffer bottom tex-buffer)
+                (prettytex-test-pair-buffer nil)
+                (cl-flet ((external (&rest args) (push (car args) calls) (error "External process")))
+                  (cl-letf (((symbol-function 'call-process) #'external)
+                            ((symbol-function 'make-process) #'external)
+                            ((symbol-function 'start-process) #'external))
+                    (let ((org (with-current-buffer org-buffer (prettytex-test-pair-output)))
+                          (tex (with-selected-window bottom (prettytex-test-pair-output))))
+                      (should-not calls)
+                      (should (length= org 21))
+                      (should (length= tex 21))
+                      (cl-mapc (lambda (a b)
+                                 (should (equal-including-properties (car a) (car b)))
+                                 (should (equal-including-properties (cadr a) (cadr b)))
+                                 (when (display-graphic-p)
+                                   (should (> (car (nth 2 a)) 0)))
+                                 (should (equal (nth 2 a) (nth 2 b))))
+                               org tex))))))))))))
+
+(ert-deftest prettytex-latex-window-edit ()
+  "Exercise the display lifecycle in a real window, including on graphical frames."
+  (save-window-excursion
+    (prettytex-test-latex "A $x_2"
+      (switch-to-buffer (current-buffer))
+      (redisplay t)
+      (should-not (prettytex-test-math))
+      (goto-char (point-max))
+      (insert "$")
+      (jit-lock-fontify-now)
+      (redisplay t)
+      (let ((shown (car (prettytex-test-math)))
+            (kill-ring nil) (kill-ring-yank-pointer nil) (interprogram-cut-function nil) (interprogram-paste-function nil))
+        (should shown)
+        (search-backward "$x_2$")
+        (copy-region-as-kill (point) (match-end 0))
+        (should (equal (car kill-ring) "$x_2$"))
+        (prettytex--move)
+        (should-not (prettytex-test-math))
+        (search-forward "2")
+        (buffer-enable-undo)
+        (set-buffer-modified-p nil)
+        (delete-char -1)
+        (insert "3")
+        (undo-boundary)
+        (goto-char (point-max))
+        (prettytex--move)
+        (jit-lock-fontify-now)
+        (redisplay t)
+        (should (string-match-p "3" (car (prettytex-test-math))))
+        (undo-only)
+        (goto-char 1)
+        (prettytex--move)
+        (jit-lock-fontify-now)
+        (should (equal-including-properties shown (car (prettytex-test-math))))
+        (should-not (buffer-modified-p))
+        (goto-char (point-max))
+        (delete-char -1)
+        (jit-lock-fontify-now)
+        (should-not (prettytex-test-math))
+        (prettytex-latex-mode -1)
+        (should (equal (buffer-string) "A $x_2"))))))
+
+(provide 'latex-test)
+;;; latex-test.el ends here

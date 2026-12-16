@@ -22,8 +22,11 @@ delimiter at a JIT boundary.  FRAGMENT takes a candidate position at point
 and returns a `prettytex-fragment' or nil.  OFFER receives a fragment for
 Hybrid and marks pending images with PREVIEW-PROPERTY.
 CLEAR, MOVE and RESIZE maintain previews.  RESCAN queues a new
-notation scan after a change to registered rules."
-  regexp rewind fragment offer preview-property clear move resize rescan)
+notation scan after a change to registered rules.  CHANGE-REGION receives
+line bounds and edit bounds and can return wider syntax boundaries.
+CONFLICT checks for incompatible display properties on BEG through END."
+  regexp rewind fragment offer preview-property clear move resize rescan
+  change-region conflict)
 
 (defvar-local prettytex--adapter nil)
 (defvar-local prettytex-display 'pretty)
@@ -163,6 +166,8 @@ notation scan after a change to registered rules."
   (let ((beg (prettytex-fragment-beg fragment))
         (end (prettytex-fragment-end fragment)))
     (unless (or (invisible-p beg)
+                (when-let* ((conflict (prettytex-adapter-conflict prettytex--adapter)))
+                  (funcall conflict beg end))
                 (cl-some (lambda (ov) (overlay-get ov 'display))
                          (overlays-in beg end)))
       (if-let* ((body (prettytex-fragment-body fragment))
@@ -320,9 +325,13 @@ notation scan after a change to registered rules."
 
 (defun prettytex--change (beg end old-length)
   (when (memq prettytex-display '(pretty hybrid))
-    (let ((from (save-excursion (goto-char beg) (line-beginning-position)))
-          (to (save-excursion (goto-char end) (line-end-position)))
-          removed)
+    (let* ((from (save-excursion (goto-char beg) (line-beginning-position)))
+           (to (save-excursion (goto-char end) (line-end-position)))
+           (extend (prettytex-adapter-change-region prettytex--adapter))
+           (range (and extend (save-excursion
+                                (save-match-data (funcall extend from to beg end)))))
+           removed)
+      (when range (setq from (car range) to (cdr range)))
       ;; Removing only the intersecting part can split a display overlay
       ;; when a delimiter occupies a separate line.
       (dolist (ov (overlays-in from to))
@@ -340,7 +349,7 @@ notation scan after a change to registered rules."
       ;; A delayed jit-lock-force-redisplay can mark the line fontified
       ;; without running our matcher.  Keep the invalidated range until
       ;; math has had a chance to run, even if ordinary font lock skips it.
-      (when removed (prettytex--queue-region from to)))))
+      (when (or removed range) (prettytex--queue-region from to)))))
 
 (defun prettytex--clear (&optional keep-previews)
   (when-let* (((not keep-previews))

@@ -7,9 +7,10 @@ prettytex — проект расширения Emacs для чтения и р�
 и типографические профили должны работать в обоих форматах.
 
 Репозиторий продолжает историю org-pretty-math с коммита =7ae0ad1=.
-Сейчас доступен =prettytex-org-mode= на общем движке. Сохранены команды
-из [[file:README-org-pretty-math.org][руководства org-pretty-math]]. Подключение AUCTeX предусмотрено
-на [[file:PLAN.org][следующем этапе]].
+Режимы =prettytex-org-mode= и =prettytex-latex-mode= используют один
+математический движок. Сохранены команды из [[file:README-org-pretty-math.org][руководства org-pretty-math]].
+В AUCTeX сейчас доступны Source и Pretty с явным выбором обозначений.
+Автоматический выбор сборки предусмотрен на [[file:PLAN.org][следующем этапе]].
 
 * Как проверить режим Org
 
@@ -37,6 +38,31 @@ emacs -Q -l "$PWD/examples/prettytex-init.el" "$PWD/examples/singleton/singleton
 в исходной записи. Для показа всего исходника выберите =M-x prettytex-set-display=
 и =source=. Команда =M-x prettytex-org-mode= отключает режим в текущем буфере.
 
+* Как проверить режим LaTeX
+
+Откройте самостоятельный документ в =LaTeX-mode= из AUCTeX и выполните
+=M-x prettytex-latex-mode=. Стандартные обозначения доступны сразу.
+Для своих команд загрузите файл правил через =M-x prettytex-reload-commands=
+и при необходимости выберите профиль через =M-x prettytex-select-preamble=.
+В этом режиме пакет пока не читает определения из преамбулы документа.
+Неизвестная команда оставляет всю формулу в исходной записи.
+
+Для [[file:examples/singleton/singleton.tex][экспорта статьи]] подготовлен [[file:examples/prettytex-singleton.el][профиль singleton]]. Следующая команда
+загружает его в чистом Emacs и включает Pretty. Укажите каталог
+установленной версии AUCTeX во втором аргументе =-L=.
+
+#+begin_src sh
+emacs -Q -L "$PWD" -L "$HOME/.emacs.d/elpa/auctex-14.1.0" \
+  -l "$PWD/examples/prettytex-singleton.el" \
+  "$PWD/examples/singleton/singleton.tex" -f prettytex-singleton-setup
+#+end_src
+
+В первой формуле =\Kbase= обозначает поле порядка q. Переведите курсор
+внутрь формулы и обратно. Чтобы увидеть исходник всего документа,
+выберите =M-x prettytex-set-display= и =source=. Для возврата выберите
+=pretty=. Обе команды меняют отображение только в текущем буфере.
+Профиль =singleton= задаёт обозначения статьи. Для конспекта он не подходит.
+
 * Как устроены контрольные документы
 
 Откройте рядом [[file:examples/singleton/singleton.org][статью в Org]] и [[file:examples/singleton/singleton.tex][её экспорт в LaTeX]]. В статье доказывается
@@ -47,5 +73,4 @@ emacs -Q -l "$PWD/examples/prettytex-init.el" "$PWD/examples/singleton/singleton
 и команды для воспроизведения экспорта и проверки сборок. Все материалы
 примера синтетические. Для их экспорта достаточно Emacs с Org.
 
-В [[file:ANALYSIS.org][отчёте]] сохранены условия и результаты прежних проверок Org. Они
-не измеряют качество отображения в AUCTeX.
+В [[file:ANALYSIS.org::#org-auctex-pair][отчёте]] описана сверка формул в двух окнах одного графического Emacs.

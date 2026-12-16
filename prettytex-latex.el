@@ -1,0 +1,394 @@
+;;; prettytex-latex.el --- Math fragments in AUCTeX buffers -*- lexical-binding: t; -*-
+
+;;; Commentary:
+;; Recognize delimiters in reading order, even when JIT starts at a closing
+;; dollar.  Keep long non-math regions separate from the local math scan.
+;; Loading PrettyTeX in Org does not load this file or AUCTeX.
+
+;;; Code:
+(require 'prettytex)
+
+(declare-function TeX-escaped-p "tex" (&optional pos))
+(declare-function TeX-in-comment "tex" ())
+(declare-function TeX-verbatim-p "tex" (&optional pos))
+(declare-function TeX-find-closing-brace "tex" (&optional depth limit))
+(declare-function LaTeX-verbatim-environments "latex" ())
+
+(defconst prettytex-latex--math-environments
+  (append '("math" "displaymath" "equation" "equation*" "eqnarray" "eqnarray*"
+            "align" "align*" "aligned" "split" "gather" "gather*" "gathered"
+            "multline" "multline*" "multlined" "alignat" "alignat*" "flalign" "flalign*")
+          prettytex--grid-names))
+
+(defconst prettytex-latex--delimiter
+  (rx (or "$$" "$" "\\(" "\\)" "\\[" "\\]"
+          (seq "\\" (group (or "begin" "end")) (* blank)
+               "{" (group (+ (in "a-zA-Z@*"))) "}"))))
+
+(defconst prettytex-latex--paragraph (rx "\n" (* blank) "\n"))
+(defconst prettytex-latex--structural
+  (rx "\\" (group (or "documentclass" "begin" "end" "verb" "lstinline" "mintinline"
+                       "newcommand" "renewcommand" "providecommand" "DeclareRobustCommand"
+                       "DeclareMathOperator" "NewDocumentCommand" "RenewDocumentCommand"
+                       "ProvideDocumentCommand" "DeclareDocumentCommand"
+                       "newenvironment" "renewenvironment" "NewDocumentEnvironment"
+                       "RenewDocumentEnvironment" "DeclareDocumentEnvironment"
+                       "def" "edef" "gdef" "xdef" "newtheorem" "label" "url" "path"))
+      (not (in "a-zA-Z@"))))
+
+(defvar-local prettytex-latex--excluded nil
+  "Sorted vector of marker pairs for definitions, code and document boundaries.")
+(defvar-local prettytex-latex--structure-changed nil)
+(defvar-local prettytex-latex--delimiter-changed nil)
+
+(defun prettytex-latex--skip-space ()
+  "Skip whitespace and TeX comments between declaration arguments."
+  (skip-chars-forward " \n\t\r")
+  (while (eq (char-after) ?%)
+    (forward-line)
+    (skip-chars-forward " \n\t\r")))
+
+(defun prettytex-latex--group ()
+  "Move over one braced argument or stop at the end of incomplete input."
+  (prettytex-latex--skip-space)
+  (when (eq (char-after) ?{)
+    (forward-char)
+    (goto-char (or (TeX-find-closing-brace) (point-max)))))
+
+(defun prettytex-latex--skip-command (name)
+  "Skip the arguments of a definition or literal command NAME."
+  (skip-chars-forward "* \t\n")
+  (cond
+   ((member name '("verb" "lstinline" "mintinline"))
+    (unless (equal name "verb") (prettytex--tex-group t))
+    (when (equal name "mintinline") (prettytex-latex--group))
+    (if (and (not (equal name "verb")) (eq (char-after) ?{))
+        (prettytex-latex--group)
+      (unless (eolp)
+        (let ((delim (string (char-after))))
+          (forward-char)
+          (unless (search-forward delim (line-end-position) t) (end-of-line))))))
+   ((member name '("def" "edef" "gdef" "xdef"))
+    (when (search-forward "{" nil t)
+      (backward-char)
+      (prettytex-latex--group)))
+   ((member name '("label" "url" "path")) (prettytex-latex--group))
+   (t
+    (unless (prettytex-latex--group)
+      (when (looking-at (rx "\\" (or (+ (in "a-zA-Z@")) nonl)))
+        (goto-char (match-end 0))))
+    (if (string-match-p "Document" name)
+        (prettytex-latex--group)
+      (dotimes (_ 2)
+        (prettytex-latex--skip-space)
+        (prettytex--tex-group t)))
+    (prettytex-latex--group)
+    (when (string-suffix-p "environment" (downcase name))
+      (prettytex-latex--group)))))
+
+(defun prettytex-latex--index ()
+  "Locate regions which may span many paragraphs, without parsing formulas."
+  (save-restriction
+    (widen)
+    (save-excursion
+      (goto-char (point-min))
+      (let ((case-fold-search nil)
+            (code (append (LaTeX-verbatim-environments)
+                          '("Verbatim" "Verbatim*" "lstlisting" "lstlisting*"
+                            "minted" "minted*" "comment" "alltt" "code")))
+            spans class body)
+        (while (re-search-forward prettytex-latex--structural nil t)
+          (let ((start (match-beginning 0)) (name (match-string-no-properties 1)))
+            (goto-char (match-end 1))
+            (unless (or (TeX-escaped-p start)
+                        (save-excursion (goto-char start) (TeX-in-comment)))
+              (cond
+               ((equal name "documentclass") (setq class t))
+               ((member name '("begin" "end"))
+                (let ((env (prettytex--tex-group)))
+                  (cond
+                   ((equal env "document")
+                    (if (equal name "begin")
+                        (setq body t spans (list (cons (point-min) (point))))
+                      (push (cons start (point-max)) spans)
+                      (goto-char (point-max))))
+                   ((and (equal name "begin") (member env code))
+                    (unless (re-search-forward
+                             (concat "\\\\end[ \t]*{" (regexp-quote env) "}") nil t)
+                      (goto-char (point-max)))
+                    (push (cons start (point)) spans)))))
+               (t (prettytex-latex--skip-command name)
+                  (push (cons start (point)) spans))))))
+        (when (and class (not body)) (setq spans (list (cons (point-min) (point-max)))))
+        (vconcat (mapcar (lambda (pair)
+                           (cons (copy-marker (car pair) t) (copy-marker (cdr pair))))
+                         (nreverse spans)))))))
+
+(defun prettytex-latex--excluded-end (pos)
+  "Return the end of a protected region containing POS."
+  (unless prettytex-latex--excluded
+    (setq prettytex-latex--excluded (prettytex-latex--index)))
+  (let ((lo 0) (hi (length prettytex-latex--excluded)))
+    (while (< lo hi)
+      (let ((mid (/ (+ lo hi) 2)))
+        (if (<= (car (aref prettytex-latex--excluded mid)) pos)
+            (setq lo (1+ mid))
+          (setq hi mid))))
+    (when (> lo 0)
+      (let ((end (cdr (aref prettytex-latex--excluded (1- lo)))))
+        (when (< pos end) (marker-position end))))))
+
+(defun prettytex-latex--protected-p (pos)
+  "Use AUCTeX syntax for ordinary comments, escaped and verbatim text."
+  (or (prettytex-latex--excluded-end pos)
+      (TeX-escaped-p pos)
+      (save-excursion
+        (goto-char pos)
+        (or (TeX-in-comment) (TeX-verbatim-p)))))
+
+;; Scan each paragraph from the left.  A dollar at a JIT boundary may
+;; close a formula, even when the previous overlay is currently revealed.
+(defvar-local prettytex-latex--through nil)
+(defvar-local prettytex-latex--through-bounds nil)
+(defvar-local prettytex-latex--limit nil)
+(defvar-local prettytex-latex--last nil)
+
+(defun prettytex-latex--start ()
+  (if (re-search-backward prettytex-latex--paragraph nil t)
+      (match-end 0)
+    (point-min)))
+
+(defun prettytex-latex--finish ()
+  (if (re-search-forward prettytex-latex--paragraph nil t)
+      (match-beginning 0)
+    (point-max)))
+
+(defun prettytex-latex--pair (beg opener env limit)
+  "Scan from just after OPENER at BEG through its mate before LIMIT.
+ENV is the outer environment name, or nil.  Track nested environment
+names explicitly.  On ambiguity leave the remaining paragraph in source."
+  (let ((inside (point))
+        (stack (and env (list env)))
+        (close (pcase opener ("\\(" "\\)") ("\\[" "\\]") (_ opener)))
+        done invalid)
+    (while (and (not done) (not invalid)
+                (re-search-forward prettytex-latex--delimiter limit t))
+      (let ((pos (match-beginning 0)) (token (match-string-no-properties 0))
+            (action (match-string 1)) (name (match-string-no-properties 2)))
+        (unless (prettytex-latex--protected-p pos)
+          (cond
+           ((equal action "begin") (push name stack))
+           ((equal action "end")
+            (if (not (equal (pop stack) name)) (setq invalid t)
+              (when (and env (null stack)) (setq done pos))))
+           ((and (not env) (null stack) (equal close "$") (equal token "$$"))
+            ;; Adjacent inline expressions share no delimiter: $a$$b$.
+            (backward-char)
+            (setq done pos))
+           ((and (equal token "$") (memq (char-before pos) '(?\s ?\t ?\n))
+                 (looking-at-p (rx (or alnum "\\" "{"))))
+            ;; While editing "$x and $y$", the second dollar might
+            ;; belong to the next formula.  Do not hide the prose.
+            (setq invalid t))
+           ((and (not env) (null stack) (equal token close)) (setq done pos))
+           (t (setq invalid t))))))
+    (if (not done) (progn (goto-char limit) nil)
+      (when (and (< inside done) (<= (- (point) beg) 4100))
+        (let* ((source (buffer-substring-no-properties beg (point)))
+               (wrapped (member env '("math" "displaymath")))
+               (kind (cond ((and env (not wrapped)) 'environment)
+                           ((or (equal env "math") (member opener '("$" "\\("))) 'inline)
+                           (t 'display))))
+          (make-prettytex-fragment
+           :beg beg :end (point) :kind kind :source source
+           :body (if (eq kind 'environment) source
+                   (buffer-substring-no-properties inside done))
+           :context prettytex-preamble-profile))))))
+
+(defun prettytex-latex--scan-to (pos)
+  "Scan up to POS and finish the pair containing it, if any."
+  (let ((case-fold-search nil))
+    (unless (and prettytex-latex--through
+                 (<= prettytex-latex--through pos)
+                 (<= pos prettytex-latex--limit))
+      (goto-char pos)
+      (setq prettytex-latex--limit (save-excursion (prettytex-latex--finish))
+            prettytex-latex--through (prettytex-latex--start)
+            prettytex-latex--through-bounds (cons (point-min) (point-max))
+            prettytex-latex--last nil))
+    (goto-char prettytex-latex--through)
+    (while (and (<= (point) pos)
+                (re-search-forward (rx (any "$\\")) (min (point-max) (1+ pos)) t))
+      (let ((beg (1- (point))))
+        (goto-char beg)
+        (if (not (looking-at prettytex-latex--delimiter))
+            (forward-char)
+          (let ((token (match-string-no-properties 0))
+                (name (match-string-no-properties 2)) (action (match-string 1)))
+            (goto-char (match-end 0))
+            (when (and (or (and (equal action "begin")
+                                (member name prettytex-latex--math-environments))
+                           (member token '("$" "$$" "\\(" "\\[")))
+                       (not (prettytex-latex--protected-p beg)))
+              (setq prettytex-latex--last
+                    (prettytex-latex--pair beg token name prettytex-latex--limit)))))))
+    (setq prettytex-latex--through (point))))
+
+(defun prettytex-latex--cached (pos)
+  (when (and prettytex-latex--last
+             (<= (prettytex-fragment-beg prettytex-latex--last) pos)
+             (< pos (prettytex-fragment-end prettytex-latex--last)))
+    prettytex-latex--last))
+
+(defun prettytex-latex--at (pos)
+  "Return the whole math fragment containing POS, if any."
+  (unless (and (equal (car prettytex-latex--through-bounds) (point-min))
+               (equal (cdr prettytex-latex--through-bounds) (point-max)))
+    (setq prettytex-latex--through nil prettytex-latex--last nil))
+  (or (prettytex-latex--cached pos)
+      (progn (save-excursion (prettytex-latex--scan-to pos))
+             (prettytex-latex--cached pos))))
+
+(defun prettytex-latex--fragment (beg)
+  (when-let* ((item (prettytex-latex--at beg))
+              ((= beg (prettytex-fragment-beg item))))
+    item))
+
+(defun prettytex-latex--rewind ()
+  (unless (looking-at-p (rx (* blank) eol))
+    (when-let* ((item (prettytex-latex--at (point))))
+      (goto-char (prettytex-fragment-beg item)))))
+
+(defun prettytex-latex--structural-edit-p (from to)
+  (goto-char from)
+  (let ((case-fold-search nil))
+    (or (and (save-excursion
+               (re-search-forward
+                (rx "\\" (or "documentclass" (seq "begin" (* blank) "{document}"))) to t))
+             'preamble)
+        (and prettytex-latex--excluded (prettytex-latex--excluded-end from))
+        (catch 'changed
+          (while (re-search-forward prettytex-latex--structural to t)
+            (unless (and (member (match-string 1) '("begin" "end"))
+                         (save-excursion
+                           (goto-char (match-end 1))
+                           (member (prettytex--tex-group) prettytex-latex--math-environments)))
+              (throw 'changed t)))))))
+
+(defun prettytex-latex--delimiter-edit-p (beg end)
+  (goto-char beg)
+  (or (eq (char-before) ?\\)
+      (re-search-forward (rx (any "$%\\\n")) end t)))
+
+(defun prettytex-latex--before-change (beg end)
+  (save-excursion
+    (save-match-data
+      (setq prettytex-latex--through nil prettytex-latex--last nil
+            prettytex-latex--delimiter-changed (prettytex-latex--delimiter-edit-p beg end)
+            prettytex-latex--structure-changed
+            (prettytex-latex--structural-edit-p
+             (progn (goto-char beg) (line-beginning-position))
+             (progn (goto-char end) (line-end-position))))
+      (when (eq prettytex-display 'source) (setq prettytex-latex--excluded nil)))))
+
+(defun prettytex-latex--change-region (from to beg end)
+  "Repair delimiter pairing across lines, including a deleted closing marker."
+  (let* ((new (prettytex-latex--structural-edit-p from to))
+         (structural (or new prettytex-latex--structure-changed)))
+    (when structural (setq prettytex-latex--excluded nil))
+    (when (or structural prettytex-latex--delimiter-changed
+              (prettytex-latex--delimiter-edit-p beg end))
+      (cons (if (or (eq new 'preamble) (eq prettytex-latex--structure-changed 'preamble))
+                (point-min)
+              (goto-char from)
+              (prettytex-latex--start))
+            (if structural (point-max)
+              (goto-char to)
+              (prettytex-latex--finish))))))
+
+(defun prettytex-latex--conflict (beg end)
+  "Keep folds, preview-latex and composed symbols in control of their text."
+  (or (text-property-not-all beg end 'composition nil)
+      (cl-some (lambda (ov)
+                 (or (eq (overlay-get ov 'category) 'TeX-fold)
+                     (overlay-get ov 'preview-state)))
+               (overlays-in beg end))))
+
+(defun prettytex-latex--yield (beg end &rest _)
+  "Remove complete PrettyTeX overlays when another package takes over."
+  (when (bound-and-true-p prettytex-latex-mode)
+    (dolist (ov (overlays-in beg end))
+      (when (overlay-get ov 'org-pretty-math) (delete-overlay ov)))))
+
+(defun prettytex-latex--unfold (overlays)
+  (when (bound-and-true-p prettytex-latex-mode)
+    (dolist (ov overlays)
+      (when (and (eq (overlay-get ov 'category) 'TeX-fold) (overlay-buffer ov))
+        (jit-lock-refontify (overlay-start ov) (overlay-end ov))))))
+
+;; TeX-fold creates overlays without editing or refontifying the underlying
+;; text.  Its commands can run after we have already rendered the formula.
+(with-eval-after-load 'tex-fold
+  (advice-add 'TeX-fold-make-overlay :after #'prettytex-latex--yield)
+  (advice-add 'TeX-fold-remove-overlays :before #'prettytex-latex--unfold))
+
+(defun prettytex-latex--preview-changed (ov &rest _)
+  (when (and (bound-and-true-p prettytex-latex-mode)
+             (eq (overlay-buffer ov) (current-buffer)))
+    (prettytex-latex--yield (overlay-start ov) (overlay-end ov))
+    (jit-lock-refontify (overlay-start ov) (overlay-end ov))))
+
+(with-eval-after-load 'preview
+  (advice-add 'preview-toggle :after #'prettytex-latex--preview-changed)
+  (advice-add 'preview-delete :before #'prettytex-latex--preview-changed))
+
+(defun prettytex-latex--fontified (beg end &rest _)
+  (when (and (bound-and-true-p prettify-symbols-mode)
+             (text-property-not-all beg end 'composition nil))
+    (dolist (ov (overlays-in beg end))
+      (when (and (overlay-get ov 'org-pretty-math)
+                 (text-property-not-all (overlay-start ov) (overlay-end ov) 'composition nil))
+        (delete-overlay ov)))))
+
+(defconst prettytex-latex--adapter
+  (make-prettytex-adapter
+   :regexp prettytex-latex--delimiter
+   :fragment #'prettytex-latex--fragment :rewind #'prettytex-latex--rewind
+   :conflict #'prettytex-latex--conflict :change-region #'prettytex-latex--change-region))
+
+(defun prettytex-latex--disable ()
+  (remove-function (local 'font-lock-fontify-region-function) #'prettytex-latex--fontified)
+  (remove-hook 'before-change-functions #'prettytex-latex--before-change t)
+  (remove-hook 'change-major-mode-hook #'prettytex-latex--disable t)
+  (prettytex-core-stop)
+  (setq prettytex-latex--excluded nil prettytex-latex--last nil
+        prettytex-latex--through nil prettytex-latex--structure-changed nil))
+
+;;;###autoload
+(define-minor-mode prettytex-latex-mode
+  "Display math in AUCTeX using the current notation profile.
+Use `prettytex-set-display' to switch between Pretty and Source."
+  :lighter " ∑"
+  (cond
+   ((not prettytex-latex-mode)
+    (when (eq prettytex--adapter prettytex-latex--adapter) (prettytex-latex--disable)))
+   ((not (and (derived-mode-p 'LaTeX-mode) (featurep 'latex)))
+    (setq prettytex-latex-mode nil)
+    (user-error "This mode requires AUCTeX LaTeX-mode"))
+   ((and prettytex--adapter (not (eq prettytex--adapter prettytex-latex--adapter)))
+    (setq prettytex-latex-mode nil)
+    (user-error "Another PrettyTeX adapter is active"))
+   ((not prettytex--adapter)
+    (unless (memq prettytex-display '(source pretty)) (setq prettytex-display 'pretty))
+    (add-function :after (local 'font-lock-fontify-region-function) #'prettytex-latex--fontified)
+    (add-hook 'before-change-functions #'prettytex-latex--before-change nil t)
+    (add-hook 'change-major-mode-hook #'prettytex-latex--disable nil t)
+    (condition-case err
+        (prettytex-core-start prettytex-latex--adapter)
+      ((error quit)
+       (setq prettytex-latex-mode nil)
+       (prettytex-latex--disable)
+       (signal (car err) (cdr err)))))))
+
+(provide 'prettytex-latex)
+;;; prettytex-latex.el ends here

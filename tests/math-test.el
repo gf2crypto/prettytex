@@ -941,11 +941,15 @@
 (ert-deftest opm-skip-hidden-and-cache ()
   (with-temp-buffer
     (org-mode)
+    ;; Check both occurrences before revealing the middle line.  A timed
+    ;; pass may still have the second x queued when assertions run.
+    (setq-local prettytex-time-budget nil)
     (insert "A \\(x\\)\nB \\(y\\)\nC \\(x\\)\n")
     (let ((cover (make-overlay 9 16)))
       (overlay-put cover 'invisible t)
       (org-pretty-math-mode 1)
       (prettytex--fontify 1 (point-max))
+      (should (equal (opm-test-strings) '("x" "x")))
       (should (= (hash-table-count prettytex--cache) 1))
       (delete-overlay cover)
       (prettytex--fontify 9 16)
