@@ -53,24 +53,61 @@
       (setq body (concat "\\operatorname{" body "}")))
     (list 'macro arity body default)))
 
-(defun prettytex-tex-events (source)
+(defun prettytex--tex-mask-literals ()
+  "Blank comments and code without moving subsequent source positions."
+  (goto-char 1)
+  (while (re-search-forward
+          (rx (or "%" (seq "\\" (or (seq "begin" (* blank) "{"
+                                         (group (or "verbatim" "Verbatim" "lstlisting" "minted"
+                                                    "comment" "filecontents" "alltt" "code")
+                                                (? "*")) "}")
+                                    (seq (group "verb" (? "*")) (not (in "a-zA-Z\n")))
+                                    nonl)))) nil t)
+    (let ((beg (match-beginning 0)))
+      (cond
+       ((match-string 1)
+        (unless (search-forward (concat "\\end{" (match-string 1) "}") nil t)
+          (goto-char (point-max))))
+       ((match-string 2)
+        (unless (search-forward (string (char-before)) (line-end-position) t)
+          (end-of-line)))
+       ((eq (char-after beg) ?%) (end-of-line))
+       (t (setq beg nil)))
+      (when beg
+        (let ((n (- (point) beg)))
+          (delete-region beg (point))
+          (insert (make-string n ?\s)))))))
+
+(defun prettytex-tex-events (source &optional located)
   "Extract ordered declarations and literal dependencies from SOURCE.
-Skip nested definitions, comments and conditional branches."
+With LOCATED, prefix events with their position and include scope markers.
+Never interpret code in SOURCE."
   (with-temp-buffer
     (insert source)
-    (goto-char (point-min))
-    (while (re-search-forward (rx (or (seq "\\" nonl) "%")) nil t)
-      (when (= (- (point) (match-beginning 0)) 1)
-        (delete-region (1- (point)) (line-end-position))))
-    (goto-char (point-min))
     (let ((case-fold-search nil) (conditional 0) events)
-      (while (re-search-forward (rx (or "{" (seq "\\" (group (or (+ (in "a-zA-Z@")) nonl))))) nil t)
-        (let ((kind (match-string 1)))
+      (prettytex--tex-mask-literals)
+      (goto-char 1)
+      (while (re-search-forward (rx (or "{" "}" (seq "\\" (group (or (+ (in "a-zA-Z@")) nonl))))) nil t)
+        (let ((kind (match-string 1)) (pos (match-beginning 0)))
           (cond
-           ((null kind) (backward-char) (prettytex--tex-group))
+           ((null kind)
+            (cond
+             ((eq (char-before) ?}) (when located (push (list pos 'leave "group") events)))
+             ((and located (looking-at-p
+                            (rx (* space) "\\" (or "def" "newcommand" "renewcommand" "providecommand"
+                                                    "input" "begingroup" "DeclareMathOperator"))))
+              (push (list pos 'enter "group") events))
+             (t (backward-char) (prettytex--tex-group))))
            ((string-prefix-p "if" kind) (cl-incf conditional))
            ((equal kind "fi") (setq conditional (max 0 (1- conditional))))
            ((> conditional 0))
+           ((and located (member kind '("begingroup" "endgroup" "bgroup" "egroup")))
+            (push (list pos (if (string-prefix-p "b" kind) 'enter 'leave) "group") events))
+           ((and located (member kind '("begin" "end")))
+            (when-let* ((env (prettytex--tex-group)))
+              (if (and (equal env "document") (equal kind "end"))
+                  (goto-char (point-max))
+                (push (list pos (if (equal kind "begin") 'enter 'leave) env) events))))
            ((equal kind "SetKwFunction")
             ;; algorithm2e defines a function name with an optional call
             ;; argument.  Keep only literal names, never TeX in the label.
@@ -79,11 +116,11 @@ Skip nested definitions, comments and conditional branches."
               (when (and key label
                          (string-match-p (rx string-start (+ (in "a-zA-Z")) string-end) key)
                          (string-match-p (rx string-start alpha (* (or alnum "-")) string-end) label))
-                (push (list 'rule key (list 'function-name label) nil) events))))
+                (push (list pos 'rule key (list 'function-name label) nil) events))))
            ((member kind '("input" "include" "usepackage" "RequirePackage"
                            "documentclass" "LoadClass" "LoadClassWithOptions"))
             (prettytex--tex-group t)
-            (when-let* ((files (or (prettytex--tex-group)
+            (if-let* ((files (or (prettytex--tex-group)
                                    (and (equal kind "input")
                                         (looking-at (rx (+ (in "a-zA-Z0-9_./-")) (or space buffer-end)))
                                         (string-trim (match-string 0))))))
@@ -91,7 +128,8 @@ Skip nested definitions, comments and conditional branches."
                                ((member kind '("usepackage" "RequirePackage")) "sty")
                                (t "cls"))))
                 (dolist (file (split-string files "," t "[ \t\n]+"))
-                  (push (list 'file file ext) events)))))
+                  (push (list pos 'file file ext) events)))
+              (when located (push (list pos 'dynamic kind) events))))
            ((member kind '("newcommand" "renewcommand" "providecommand" "def"
                            "DeclareMathOperator" "DeclareRobustCommand" "NewDocumentCommand"))
             (skip-chars-forward "* \t\n\r")
@@ -104,9 +142,10 @@ Skip nested definitions, comments and conditional branches."
                 (let* ((key (match-string 1 (string-trim name)))
                        (rule (catch 'invalid (prettytex--tex-rule kind))))
                   (unless (eq (char-after) ?*)
-                    (push (list 'rule key (or rule '(unsupported))
+                    (push (list pos 'rule key (or rule '(unsupported))
                                 (equal kind "providecommand")) events)))))))))
-      (nreverse events))))
+      (setq events (nreverse events))
+      (if located events (mapcar #'cdr events)))))
 
 (provide 'prettytex-tex)
 ;;; prettytex-tex.el ends here

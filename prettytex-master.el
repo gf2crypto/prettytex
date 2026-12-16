@@ -1,0 +1,328 @@
+;;; prettytex-master.el --- Resolve local TeX builds at point -*- lexical-binding: t; -*-
+
+;;; Commentary:
+;; Never call TeX-master-file: even without prompting it can change
+;; TeX-master.  Explicit and AUCTeX choices belong to this buffer alone.
+;; With no choice, retain all verified inclusion paths.  Only rules
+;; common to every path can be used without further disambiguation.
+
+;;; Code:
+(require 'prettytex-deps)
+(require 'prettytex-core)
+
+(defvar TeX-master)
+(defvar TeX-transient-master)
+(defvar-local prettytex-current-master nil
+  "Absolute main file selected for display, or nil if unresolved.")
+(defvar-local prettytex-master-candidates nil
+  "Main files found to include this buffer.")
+(defvar-local prettytex--master-choice nil)
+(defvar-local prettytex--last-master-input nil)
+(defvar-local prettytex--master-paths nil)
+(defvar-local prettytex--master-timer nil)
+(defvar-local prettytex--environments nil)
+(defvar-local prettytex--master-dirty nil)
+
+(defun prettytex--master-input ()
+  (let ((value (bound-and-true-p TeX-master)))
+    (list buffer-file-name prettytex--master-choice
+          (if (and (memq value '(nil shared)) (bound-and-true-p TeX-transient-master))
+              TeX-transient-master
+            value))))
+
+(defun prettytex--master-name (name)
+  (when (and (stringp name) (not (string-empty-p name))
+             (not (file-remote-p name)))
+    (expand-file-name (if (file-name-extension name) name (concat name ".tex"))
+                      (if buffer-file-name (file-name-directory buffer-file-name)
+                        default-directory))))
+
+(defun prettytex--master-document-p (node)
+  (cl-some (lambda (ev)
+             (or (equal (cdr ev) '(enter "document"))
+                 (and (eq (cadr ev) 'file) (equal (nth 3 ev) "cls"))))
+           (cdr node)))
+
+(defun prettytex--master-neighbors (target)
+  "Search locally, without running a project backend or walking subtrees."
+  (let ((dir (file-name-directory target)) files)
+    (dotimes (_ 4)
+      (when (and dir (not (equal dir (expand-file-name "~/")))
+                 (not (equal dir "/")) (<= (length files) 64))
+        (let ((siblings (ignore-errors (directory-files dir t "\\.tex\\'" nil 66))))
+          (dolist (buffer (buffer-list))
+            (when-let* ((file (buffer-file-name buffer))
+                        ((equal dir (file-name-directory file)))
+                        ((string-suffix-p ".tex" file)))
+              (cl-pushnew file siblings :test #'equal)))
+          (dolist (file (sort siblings #'string<))
+            (unless (or (equal file target) (> (length files) 64))
+              (push file files))))
+        (setq dir (unless (file-exists-p (expand-file-name ".git" dir))
+                    (file-name-directory (directory-file-name dir))))))
+    (nreverse files)))
+
+(defun prettytex--master-visit (graph node)
+  (prettytex--walk-tex graph node
+                       (if (stringp (car node)) (file-name-directory (car node))
+                         default-directory)
+                       nil))
+
+(defun prettytex--master-discover (graph file)
+  "Keep only verified paths to FILE, with a shared budget for all candidates."
+  (let ((neighbors (prettytex--master-neighbors file)) candidates)
+    (when (> (length neighbors) 64)
+      (prettytex--problem graph 'limit file)
+      (setq neighbors (butlast neighbors)))
+    (catch 'limit
+      (dolist (candidate neighbors)
+        (let* ((trial (make-prettytex--graph
+                       :target file :visits (prettytex--graph-visits graph)
+                       :bytes (prettytex--graph-bytes graph) :steps (prettytex--graph-steps graph)))
+               (node (prettytex--load-node trial candidate nil)))
+          (when (prettytex--master-document-p node)
+            (prettytex--master-visit trial node))
+          (setf (prettytex--graph-visits graph) (prettytex--graph-visits trial)
+                (prettytex--graph-bytes graph) (prettytex--graph-bytes trial)
+                (prettytex--graph-steps graph) (prettytex--graph-steps trial))
+          (when-let* ((issue (assq 'limit (prettytex--graph-problems trial))))
+            (push issue (prettytex--graph-problems graph))
+            (throw 'limit nil))
+          (when (prettytex--graph-paths trial)
+            (push candidate candidates)
+            (dolist (entry (prettytex--graph-files trial))
+              (cl-pushnew entry (prettytex--graph-files graph) :test #'equal))
+            (dolist (issue (prettytex--graph-problems trial))
+              (cl-pushnew issue (prettytex--graph-problems graph) :test #'equal))
+            (setf (prettytex--graph-paths graph)
+                  (append (prettytex--graph-paths trial) (prettytex--graph-paths graph)))))))
+    candidates))
+
+(defun prettytex--master-resolve (input)
+  "Find builds for INPUT, returning dependency versions and notation paths."
+  (let* ((file (car input))
+         (target (or file :buffer))
+         (request (or (cadr input) (nth 2 input)))
+         (root (if (eq request t) file (prettytex--master-name request)))
+         (graph (make-prettytex--graph :target target))
+         (prettytex--auto-rules nil)
+         (prettytex-preamble-profile nil)
+         candidates)
+    (cond
+     ((or (and file (file-remote-p file)) (file-remote-p default-directory))
+      (prettytex--problem graph 'nonlocal file))
+     ((and (stringp request) (not root))
+      (prettytex--problem graph 'invalid-master request))
+     (root
+      (when-let* ((node (prettytex--load-node graph root nil)))
+        (prettytex--master-visit graph node)
+        (if (prettytex--graph-paths graph) (push root candidates)
+          (prettytex--problem graph 'not-included file))))
+     (t
+      (let ((self (if file (prettytex--load-node graph file nil)
+                    (save-restriction
+                      (widen)
+                      (cons target (prettytex-tex-events
+                                    (buffer-substring-no-properties (point-min) (point-max)) t))))))
+        (cond
+         ((not self))
+         ((or (not file) (prettytex--master-document-p self))
+          (when file (push file candidates))
+          (prettytex--master-visit graph self))
+         (t
+          (setq candidates (prettytex--master-discover graph file))
+          (unless candidates
+            (prettytex--problem graph 'unknown-master file)
+            (prettytex--master-visit graph self)))))))
+    ;; Never infer a unique build from an incomplete search.
+    (when (assq 'limit (prettytex--graph-problems graph))
+      (setf (prettytex--graph-paths graph) nil))
+    (setq candidates (sort candidates #'string<)
+          prettytex-master-candidates candidates
+          prettytex-current-master (when (and (prettytex--graph-paths graph)
+                                              (length= candidates 1)) (car candidates)))
+    (when (cdr candidates)
+      (prettytex--problem graph 'ambiguous prettytex-master-candidates))
+    graph))
+
+(defun prettytex--checkpoint (points pos)
+  "Find the last position in POINTS that does not exceed POS."
+  (let ((lo 0) (hi (length points)))
+    (while (> (- hi lo) 1)
+      (let ((mid (/ (+ lo hi) 2)))
+        (if (<= (car (aref points mid)) pos) (setq lo mid) (setq hi mid))))
+    lo))
+
+(defun prettytex--merge-notation (first other)
+  "Keep identical rules, blocking absent or conflicting ones even on expansion."
+  (let ((rules (car first)) (origins (cadr first)))
+    (dolist (table (list rules (car other)))
+      (maphash
+       (lambda (name _)
+         (unless (equal (gethash name rules) (gethash name (car other)))
+           (puthash name '(unsupported) rules)
+           (puthash name (list "ambiguous inclusion") origins)))
+       table))
+    first))
+
+(defun prettytex--master-environment (pos)
+  "Memoize a rule table per combination of inclusion sites at POS."
+  (when prettytex--master-paths
+    (let ((key (mapcar (lambda (path) (prettytex--checkpoint (cdr path) pos))
+                       prettytex--master-paths)))
+      (or (gethash key prettytex--environments)
+          (let (merged)
+            (cl-mapc
+             (lambda (visit index)
+               (let* ((master (caar visit))
+                      (env (prettytex--materialize (cdr (aref (cdr visit) index))
+                                                  (when (stringp master) master))))
+                 (if merged (prettytex--merge-notation merged env) (setq merged env))))
+             prettytex--master-paths key)
+            (puthash key (append merged (list (hash-table-count prettytex--environments)))
+                     prettytex--environments))))))
+
+(defun prettytex--master-rebuild ()
+  "Replace the snapshot for this buffer.  No file variables are evaluated."
+  (when prettytex--master-timer (cancel-timer prettytex--master-timer))
+  (setq prettytex--master-timer nil)
+  (save-excursion
+    (save-match-data
+      (save-restriction
+        (widen)
+        (let* ((input (prettytex--master-input))
+               (graph (prettytex--master-resolve input)))
+          (setq prettytex--last-master-input input
+                prettytex--environments (make-hash-table :test #'equal)
+                prettytex--master-paths (prettytex--graph-paths graph)
+                prettytex-build-diagnostics (prettytex--graph-problems graph))
+          ;; Ordinary edits move later checkpoints without rescanning the file.
+          (dolist (visit prettytex--master-paths)
+            (cl-loop for entry across (cdr visit)
+                     do (setcar entry (copy-marker (car entry) t))))
+          (when (and (not noninteractive) (not prettytex-current-master))
+            (cond
+             ((cdr prettytex-master-candidates)
+              (message "Choose a build with M-x prettytex-select-master: %s"
+                       (string-join prettytex-master-candidates ", ")))
+             ((and (or (stringp (nth 2 input)) (cadr input)) prettytex-build-diagnostics)
+              (message "PrettyTeX: %S" (car prettytex-build-diagnostics)))))
+          (prettytex--watch
+           (cl-remove buffer-file-name (prettytex--graph-files graph) :key #'car :test #'equal)
+           #'prettytex--master-rebuild)
+          (prettytex--reset-notation))))))
+
+(defun prettytex--master-queue ()
+  (when prettytex--master-timer (cancel-timer prettytex--master-timer))
+  (setq prettytex--master-timer
+        (run-at-time 0.15 nil
+                     (lambda (buffer)
+                       (when (buffer-live-p buffer)
+                         (with-current-buffer buffer
+                           (when (eq prettytex--environment-function #'prettytex--master-environment)
+                             (prettytex--master-rebuild)))))
+                     (current-buffer))))
+
+(defun prettytex--master-check-choice ()
+  (unless (equal prettytex--last-master-input (prettytex--master-input))
+    (prettytex--master-rebuild)))
+
+(defconst prettytex--master-directive
+  (rx "\\" (or "input" "include" "usepackage" "RequirePackage" "documentclass"
+               "LoadClass" "newcommand" "providecommand" "renewcommand" "def"
+               "DeclareMathOperator" "NewDocumentCommand" "DeclareRobustCommand"
+               "begingroup" "endgroup" "begin" "end" "SetKwFunction")))
+
+(defun prettytex--master-directive-p (beg end)
+  (save-excursion
+    (save-match-data
+      (let ((limit (progn (goto-char end) (line-end-position)))
+            (case-fold-search nil))
+        (goto-char beg)
+        (beginning-of-line)
+        (re-search-forward prettytex--master-directive limit t)))))
+
+(defun prettytex--master-before (beg end)
+  (setq prettytex--master-dirty (prettytex--master-directive-p beg end)))
+
+(defun prettytex--master-after (beg end _old)
+  (when (or prettytex--master-dirty (prettytex--master-directive-p beg end))
+    (prettytex--master-queue)))
+
+(defun prettytex--master-start ()
+  (setq prettytex--environment-function #'prettytex--master-environment)
+  (prettytex--master-rebuild)
+  (add-hook 'before-change-functions #'prettytex--master-before nil t)
+  (add-hook 'after-change-functions #'prettytex--master-after nil t)
+  (add-hook 'post-command-hook #'prettytex--master-check-choice nil t)
+  (add-hook 'hack-local-variables-hook #'prettytex--master-check-choice nil t)
+  ;; AUCTeX can resolve 'shared in its own find-file hook, after mode setup.
+  (add-hook 'find-file-hook #'prettytex--master-check-choice 90 t)
+  (add-hook 'after-set-visited-file-name-hook #'prettytex--master-check-choice nil t)
+  (add-hook 'kill-buffer-hook #'prettytex--master-stop nil t))
+
+(defun prettytex--master-stop ()
+  (remove-hook 'before-change-functions #'prettytex--master-before t)
+  (remove-hook 'after-change-functions #'prettytex--master-after t)
+  (remove-hook 'post-command-hook #'prettytex--master-check-choice t)
+  (remove-hook 'hack-local-variables-hook #'prettytex--master-check-choice t)
+  (remove-hook 'find-file-hook #'prettytex--master-check-choice t)
+  (remove-hook 'after-set-visited-file-name-hook #'prettytex--master-check-choice t)
+  (remove-hook 'kill-buffer-hook #'prettytex--master-stop t)
+  (prettytex--unwatch)
+  (when prettytex--master-timer (cancel-timer prettytex--master-timer))
+  (setq prettytex--master-timer nil prettytex--master-paths nil
+        prettytex--environment-function nil prettytex--environments nil
+        prettytex-current-master nil prettytex-master-candidates nil
+        prettytex-build-diagnostics nil))
+
+(defun prettytex--read-master ()
+  "Include alternatives even when AUCTeX has already chosen a main file."
+  (unless (bound-and-true-p prettytex-latex-mode)
+    (user-error "Enable prettytex-latex-mode first"))
+  (let ((options prettytex-master-candidates)
+        (prettytex-master-candidates nil)
+        (prettytex-current-master nil))
+    (when buffer-file-name
+      (prettytex--master-resolve (list buffer-file-name nil nil))
+      (setq options (delete-dups (append prettytex-master-candidates options))))
+    (if options (completing-read "Main file for display: " options nil nil)
+      (read-file-name "Main file for display: " nil nil t))))
+
+;;;###autoload
+(defun prettytex-select-master (file)
+  "Use FILE as this buffer's main file.
+With a prefix, or with nil for FILE, return to automatic selection."
+  (interactive (list (unless current-prefix-arg (prettytex--read-master))))
+  (unless (bound-and-true-p prettytex-latex-mode)
+    (user-error "Enable prettytex-latex-mode first"))
+  (setq prettytex--master-choice (when file (or (prettytex--master-name file)
+                                                (user-error "Expected a local TeX file"))))
+  (prettytex--master-rebuild)
+  (if prettytex-current-master
+      (message "PrettyTeX main file: %s" prettytex-current-master)
+    (when (called-interactively-p 'interactive) (prettytex-describe-build))))
+
+;;;###autoload
+(defun prettytex-describe-build ()
+  "Report main file, inclusion paths and unresolved dependencies."
+  (interactive)
+  (let ((main (or prettytex-current-master
+                  (if (bound-and-true-p prettytex-latex-mode)
+                      "No unique main file" (or buffer-file-name "current buffer"))))
+        (paths prettytex--master-paths)
+        (profile (or prettytex-preamble-profile
+                     (if prettytex--manual-default "global" "automatic")))
+        (problems prettytex-build-diagnostics))
+    (with-output-to-temp-buffer "*PrettyTeX build*"
+      (princ (format "Main file: %s\nNotation: %s\n" main profile))
+      (dolist (visit paths)
+        (princ (format "\n%s\n" (mapconcat (lambda (path) (format "%s" path))
+                                         (car visit) " → "))))
+      (when problems
+        (princ "\nDependency diagnostics\n")
+        (dolist (entry problems)
+          (princ (format "  %-14s %s\n" (car entry) (cdr entry))))))))
+
+(provide 'prettytex-master)
+;;; prettytex-master.el ends here

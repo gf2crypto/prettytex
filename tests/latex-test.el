@@ -207,10 +207,14 @@
   (set-buffer-modified-p nil)
   (buffer-enable-undo))
 
-(defun prettytex-test-pair-output ()
+(defun prettytex-test-pair-output (auto)
   (let ((source (buffer-string))
         (undo buffer-undo-list))
-    (prettytex-singleton-setup)
+    (if auto
+        (progn
+          (prettytex-set-display 'pretty)
+          (when (derived-mode-p 'org-mode) (prettytex-refresh-preamble)))
+      (prettytex-singleton-setup))
     (jit-lock-fontify-now)
     (redisplay t)
     (prog1
@@ -232,15 +236,26 @@
 (ert-deftest prettytex-latex-singleton-pair ()
   "Compare both documents in neighboring windows, including rendering properties."
   (skip-unless (locate-library "tex"))
+  (prettytex-test-compare-pair nil))
+
+(ert-deftest prettytex-master-singleton-pair ()
+  "Compare the same pair using only the definitions in each document."
+  (skip-unless (locate-library "tex"))
+  (prettytex-test-compare-pair t))
+
+(defun prettytex-test-compare-pair (auto)
   (require 'org)
+  (require 'tex)
+  (require 'latex)
   (require 'prettytex-org)
   (require 'prettytex-latex)
   (let ((prettytex--rules (make-hash-table :test #'equal))
         (prettytex-time-budget nil)
-        (org-pretty-math-auto-preamble nil)
+        (org-pretty-math-auto-preamble auto)
+        (prettytex-auto-profile-function nil)
         (native-comp-jit-compilation nil)
         calls)
-    (load (expand-file-name "prettytex-singleton.el" prettytex-test-examples) nil t)
+    (unless auto (load (expand-file-name "prettytex-singleton.el" prettytex-test-examples) nil t))
     (save-window-excursion
       (delete-other-windows)
       ;; Centering spaces are relative to the window's pixel width.
@@ -257,8 +272,8 @@
                   (cl-letf (((symbol-function 'call-process) #'external)
                             ((symbol-function 'make-process) #'external)
                             ((symbol-function 'start-process) #'external))
-                    (let ((org (with-current-buffer org-buffer (prettytex-test-pair-output)))
-                          (tex (with-selected-window bottom (prettytex-test-pair-output))))
+                    (let ((org (with-current-buffer org-buffer (prettytex-test-pair-output auto)))
+                          (tex (with-selected-window bottom (prettytex-test-pair-output auto))))
                       (should-not calls)
                       (should (length= org 21))
                       (should (length= tex 21))

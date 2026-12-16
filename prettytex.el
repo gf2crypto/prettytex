@@ -7,6 +7,18 @@
 (require 'prettytex-core)
 (autoload 'prettytex-org-mode "prettytex-org" nil t)
 (autoload 'prettytex-latex-mode "prettytex-latex" nil t)
+(autoload 'prettytex-select-master "prettytex-master" nil t)
+(autoload 'prettytex-describe-build "prettytex-master" nil t)
+(declare-function prettytex--master-rebuild "prettytex-master" ())
+(declare-function org-pretty-math-refresh-preamble "org-pretty-math-auto" ())
+
+;;;###autoload
+(defun prettytex-refresh-preamble ()
+  "Refresh this buffer's dependencies and effective definitions now."
+  (interactive)
+  (cond ((bound-and-true-p prettytex-latex-mode) (prettytex--master-rebuild))
+        ((bound-and-true-p prettytex-org-mode) (org-pretty-math-refresh-preamble))
+        (t (user-error "Enable PrettyTeX in this buffer first"))))
 
 ;;;###autoload
 (defun prettytex-set-display (mode)

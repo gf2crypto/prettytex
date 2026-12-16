@@ -7,6 +7,7 @@
 
 ;;; Code:
 (require 'prettytex)
+(require 'prettytex-master)
 
 (declare-function TeX-escaped-p "tex" (&optional pos))
 (declare-function TeX-in-comment "tex" ())
@@ -289,6 +290,8 @@ names explicitly.  On ambiguity leave the remaining paragraph in source."
             (prettytex-latex--structural-edit-p
              (progn (goto-char beg) (line-beginning-position))
              (progn (goto-char end) (line-end-position))))
+      ;; The changed line can be the second line of a declaration.
+      (when prettytex-latex--structure-changed (setq prettytex--master-dirty t))
       (when (eq prettytex-display 'source) (setq prettytex-latex--excluded nil)))))
 
 (defun prettytex-latex--change-region (from to beg end)
@@ -354,9 +357,11 @@ names explicitly.  On ambiguity leave the remaining paragraph in source."
   (make-prettytex-adapter
    :regexp prettytex-latex--delimiter
    :fragment #'prettytex-latex--fragment :rewind #'prettytex-latex--rewind
-   :conflict #'prettytex-latex--conflict :change-region #'prettytex-latex--change-region))
+   :conflict #'prettytex-latex--conflict :change-region #'prettytex-latex--change-region
+   :rescan #'prettytex--master-queue))
 
 (defun prettytex-latex--disable ()
+  (prettytex--master-stop)
   (remove-function (local 'font-lock-fontify-region-function) #'prettytex-latex--fontified)
   (remove-hook 'before-change-functions #'prettytex-latex--before-change t)
   (remove-hook 'change-major-mode-hook #'prettytex-latex--disable t)
@@ -384,7 +389,9 @@ Use `prettytex-set-display' to switch between Pretty and Source."
     (add-hook 'before-change-functions #'prettytex-latex--before-change nil t)
     (add-hook 'change-major-mode-hook #'prettytex-latex--disable nil t)
     (condition-case err
-        (prettytex-core-start prettytex-latex--adapter)
+        (progn
+          (prettytex--master-start)
+          (prettytex-core-start prettytex-latex--adapter))
       ((error quit)
        (setq prettytex-latex-mode nil)
        (prettytex-latex--disable)

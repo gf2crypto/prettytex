@@ -1,0 +1,242 @@
+;;; prettytex-deps.el --- Local dependency graph for Org and TeX -*- lexical-binding: t; -*-
+
+;;; Commentary:
+;; Cache syntax per source version.  Replay it on every inclusion, using
+;; the build directory for TeX paths and the including file for Org paths.
+;; A binding is (NAME RULE FILE POSITION).  A list of bindings is immutable:
+;; a checkpoint in one chapter can share its tail with the next chapter.
+
+;;; Code:
+(require 'prettytex-tex)
+(require 'prettytex-parser)
+(require 'filenotify)
+
+(defvar prettytex--file-cache (make-hash-table :test #'equal))
+(defvar-local prettytex-build-diagnostics nil
+  "Problems encountered while reading the current build, without running TeX.")
+
+(cl-defstruct prettytex--graph
+  files problems (visits 0) (bytes 0) (steps 0) target paths)
+
+(defun prettytex--version (file)
+  "Prefer unsaved edits over the disk version of a local FILE."
+  (when (and file (not (file-remote-p file)))
+    (let ((buffer (get-file-buffer file)))
+      (cond
+       ((and buffer (buffer-modified-p buffer))
+        (with-current-buffer buffer
+          (save-restriction
+            (widen)
+            (list buffer (buffer-size) (buffer-chars-modified-tick)))))
+       ((and (file-regular-p file) (file-readable-p file))
+        (let ((attrs (file-attributes file 'integer)))
+          (list (file-attribute-modification-time attrs) (file-attribute-size attrs)
+                (file-attribute-inode-number attrs) (file-attribute-status-change-time attrs))))))))
+
+(defun prettytex--read-events (file version &optional org-reader)
+  "Read data only.  ORG-READER, when supplied, extracts Org directives."
+  (let* ((key (cons file org-reader))
+         (cached (gethash key prettytex--file-cache)))
+    (if (equal version (car cached)) (cdr cached)
+      (let ((events
+             (with-temp-buffer
+               (if (bufferp (car version))
+                   (insert (with-current-buffer (car version)
+                             (save-restriction
+                               (widen)
+                               (buffer-substring-no-properties (point-min) (point-max)))))
+                 ;; AUCTeX's latexenc coding detector can *visit* a master
+                 ;; while reading a chapter.  Bypass file-format converters,
+                 ;; coding callbacks and insert hooks for static input.
+                 (let ((coding-system-for-read 'utf-8)
+                       (file-name-handler-alist nil)
+                       (format-alist nil)
+                       (after-insert-file-functions nil))
+                   (insert-file-contents file)))
+               (if org-reader (funcall org-reader)
+                 (prettytex-tex-events (buffer-string) t)))))
+        (when (>= (hash-table-count prettytex--file-cache) 256)
+          (clrhash prettytex--file-cache))
+        (puthash key (cons version events) prettytex--file-cache)
+        events))))
+
+(defun prettytex--problem (graph kind file)
+  (cl-pushnew (cons kind file) (prettytex--graph-problems graph) :test #'equal)
+  nil)
+
+(defun prettytex--local-path (dir name ext)
+  "Resolve a literal dependency NAME relative to DIR, without a TeX lookup."
+  (when (and dir (not (file-remote-p dir)) (stringp name)
+             (not (string-empty-p name))
+             (not (string-match-p (rx (any ":\\{}#$%|\n\0")) name)))
+    (let ((path (if (or (equal ext "org") (string-suffix-p (concat "." ext) name)
+                        (and (equal ext "tex") (file-name-extension name)))
+                    name (concat name "." ext))))
+      (when (or (not (equal ext "org"))
+                (member (file-name-extension path) '("org" "setup" "inc")))
+        (ignore-errors (expand-file-name path dir))))))
+
+(defun prettytex--load-node (graph file ancestors &optional org-reader)
+  "Return (FILE . EVENTS) for one edge, bounding work even on acyclic graphs."
+  (cond
+   ((or (not file) (file-remote-p file)) (prettytex--problem graph 'nonlocal file))
+   ((member file ancestors) (prettytex--problem graph 'cycle file))
+   ((or (>= (length ancestors) 32) (> (cl-incf (prettytex--graph-visits graph)) 256))
+    (prettytex--problem graph 'limit file))
+   (t
+    (condition-case nil
+        (let ((version (prettytex--version file)))
+          (setf (alist-get file (prettytex--graph-files graph) nil nil #'equal) version)
+          (cond
+           ((not version)
+            ;; Bare classes and packages may belong to the system TeX tree.
+            (prettytex--problem graph (if (member (file-name-extension file) '("sty" "cls"))
+                                         'not-local 'missing) file))
+           ((or (> (cadr version) (* 4 1024 1024))
+                (> (cl-incf (prettytex--graph-bytes graph) (cadr version)) (* 16 1024 1024)))
+            (prettytex--problem graph 'limit file))
+           (t (cons file (prettytex--read-events file version org-reader)))))
+      (file-error (prettytex--problem graph 'unreadable file))))))
+
+(defun prettytex--walk-tex (graph node dir bindings &optional ancestors)
+  "Apply NODE to BINDINGS in order.  DIR stays fixed throughout the build.
+Capture every visit to GRAPH's target, including the path of inclusion.
+Each visit records only positions at which effective definitions change."
+  (let* ((file (car node))
+         (path (cons file ancestors))
+         (capture (and file (equal file (prettytex--graph-target graph))))
+         (points (when capture (list (cons 1 bindings))))
+         scopes)
+    (catch 'limit
+      (dolist (event (cdr node))
+        (when (> (cl-incf (prettytex--graph-steps graph)) 50000)
+          (prettytex--problem graph 'limit file)
+          (throw 'limit nil))
+        (let ((old bindings) (pos (car event)))
+          (pcase (cdr event)
+            (`(rule ,name ,rule ,provide)
+             (unless (and provide (or (assoc name bindings) (prettytex--known-p name)))
+               (push (list name rule file pos) bindings)))
+            (`(file ,name ,ext)
+             (if-let* ((child (prettytex--local-path dir name ext)))
+                 (when-let* ((data (prettytex--load-node graph child path)))
+                   (setq bindings (prettytex--walk-tex graph data dir bindings path)))
+               (prettytex--problem graph 'dynamic name)))
+            (`(dynamic ,name) (prettytex--problem graph 'dynamic name))
+            (`(enter ,env) (push (cons env bindings) scopes))
+            (`(leave ,env)
+             (if (equal (caar scopes) env) (setq bindings (cdr (pop scopes)))
+               (prettytex--problem graph 'unbalanced file))))
+          (when (and capture (not (eq bindings old)))
+            (push (cons pos bindings) points)))))
+    (when capture
+      (push (cons (reverse path) (vconcat (nreverse points))) (prettytex--graph-paths graph)))
+    bindings))
+
+(defun prettytex--materialize (bindings template)
+  "Apply the personal profile to one immutable environment of BINDINGS.
+Return (RULES SOURCES PROFILE).  A profile may replace a TeX convention."
+  (let ((rules (make-hash-table :test #'equal))
+        (sources (make-hash-table :test #'equal))
+        (prettytex--auto-rules nil)
+        (prettytex-preamble-profile nil))
+    (dolist (entry bindings)
+      (unless (gethash (car entry) rules)
+        (puthash (car entry) (cadr entry) rules)
+        (puthash (car entry) (cddr entry) sources)))
+    (let ((profile (when prettytex-auto-profile-function
+                     (funcall prettytex-auto-profile-function template rules))))
+      (maphash (lambda (key _)
+                 (unless (gethash key rules) (remhash key sources))) sources)
+      (when profile
+        (maphash (lambda (key rule)
+                   (when (and (eq (car key) profile) (not (gethash (cdr key) rules)))
+                     (puthash (cdr key) rule rules)))
+                 prettytex--rules))
+      (list rules sources profile))))
+
+;; Directory watches notice atomic saves.  Buffer hooks also notice changes
+;; that have not reached disk yet, including a subsequently opened dependency.
+(defvar-local prettytex--watched-files nil)
+(defvar-local prettytex--watch-callback nil)
+(defvar-local prettytex--watch-handles nil)
+(defvar-local prettytex--watch-timer nil)
+(defvar prettytex--consumers (make-hash-table :test #'equal))
+
+(defun prettytex--versions-changed-p (files)
+  (cl-some (lambda (entry)
+             (not (equal (cdr entry) (prettytex--version (car entry)))))
+           files))
+
+(defun prettytex--check-files (buffer)
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (when prettytex--watch-timer (cancel-timer prettytex--watch-timer))
+      (setq prettytex--watch-timer nil)
+      (when (and prettytex--watch-callback
+                 (prettytex--versions-changed-p prettytex--watched-files))
+        (funcall prettytex--watch-callback)))))
+
+(defun prettytex--schedule-check (&rest _)
+  (when (and prettytex--watch-callback (not prettytex--watch-timer))
+    (setq prettytex--watch-timer
+          (run-at-time 0.15 nil #'prettytex--check-files (current-buffer)))))
+
+(defun prettytex--notify-consumers (&rest _)
+  (dolist (buffer (gethash buffer-file-name prettytex--consumers))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer (prettytex--schedule-check)))))
+
+(defun prettytex--track-open-file ()
+  (when (gethash buffer-file-name prettytex--consumers)
+    (dolist (hook '(after-change-functions after-save-hook kill-buffer-hook))
+      (add-hook hook #'prettytex--notify-consumers nil t))))
+
+(defun prettytex--unwatch ()
+  (remove-hook 'window-buffer-change-functions #'prettytex--schedule-check t)
+  (remove-hook 'kill-buffer-hook #'prettytex--unwatch t)
+  (when prettytex--watch-timer (cancel-timer prettytex--watch-timer))
+  (mapc (lambda (w) (ignore-errors (file-notify-rm-watch w))) prettytex--watch-handles)
+  (dolist (entry prettytex--watched-files)
+    (let* ((file (car entry))
+           (rest (delq (current-buffer) (gethash file prettytex--consumers))))
+      (if rest (puthash file rest prettytex--consumers)
+        (remhash file prettytex--consumers)
+        (when-let* ((open (get-file-buffer file)))
+          (with-current-buffer open
+            (dolist (hook '(after-change-functions after-save-hook kill-buffer-hook))
+              (remove-hook hook #'prettytex--notify-consumers t)))))))
+  (when (zerop (hash-table-count prettytex--consumers))
+    (remove-hook 'find-file-hook #'prettytex--track-open-file))
+  (setq prettytex--watch-timer nil prettytex--watch-handles nil
+        prettytex--watched-files nil prettytex--watch-callback nil))
+
+(defun prettytex--watch (files callback)
+  "Notify CALLBACK only if a dependency of this buffer has changed."
+  (prettytex--unwatch)
+  (setq prettytex--watched-files files prettytex--watch-callback callback)
+  (add-hook 'window-buffer-change-functions #'prettytex--schedule-check nil t)
+  (add-hook 'kill-buffer-hook #'prettytex--unwatch nil t)
+  (when files (add-hook 'find-file-hook #'prettytex--track-open-file))
+  (dolist (entry files)
+    (cl-pushnew (current-buffer) (gethash (car entry) prettytex--consumers))
+    (when-let* ((open (get-file-buffer (car entry))))
+      (with-current-buffer open (prettytex--track-open-file))))
+  (unless noninteractive
+    (let ((buffer (current-buffer)))
+      (dolist (dir (delete-dups (mapcar (lambda (pair) (file-name-directory (car pair))) files)))
+        (when-let* (((file-directory-p dir))
+                    (watch
+                     (ignore-errors
+                       (file-notify-add-watch
+                        dir '(change attribute-change)
+                        (lambda (event)
+                          (when (and (buffer-live-p buffer) (not (eq (cadr event) 'stopped)))
+                            (with-current-buffer buffer
+                              (when (cl-some (lambda (path) (assoc path prettytex--watched-files))
+                                             (cddr event))
+                                (prettytex--schedule-check)))))))))
+          (push watch prettytex--watch-handles))))))
+
+(provide 'prettytex-deps)
+;;; prettytex-deps.el ends here

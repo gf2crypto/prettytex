@@ -46,14 +46,17 @@ CONFLICT checks for incompatible display properties on BEG through END."
   "Center display equations rendered as text on their own lines."
   :group 'prettytex :type 'boolean)
 
-(defun prettytex--parse-cached (body)
+(defun prettytex--parse-cached (body &optional pos)
   ;; Record failed lookups too.  A newly defined macro can unblock them.
-  (car (or (gethash body prettytex--cache)
-           (let ((prettytex--record-names (list nil)))
-             (when (>= (hash-table-count prettytex--cache) 2048)
-               (clrhash prettytex--cache))
-             (setcar prettytex--record-names (prettytex--parse body))
-             (puthash body prettytex--record-names prettytex--cache)))))
+  (let* ((env (prettytex--environment-at (or pos (point))))
+         (key (if env (cons (nth 3 env) body) body)))
+    (car (or (gethash key prettytex--cache)
+             (let ((prettytex--record-names (list nil))
+                   (prettytex--auto-rules (if env (car env) prettytex--auto-rules)))
+               (when (>= (hash-table-count prettytex--cache) 2048)
+                 (clrhash prettytex--cache))
+               (setcar prettytex--record-names (prettytex--parse body))
+               (puthash key prettytex--record-names prettytex--cache))))))
 
 (defun prettytex--update-notation (old rules files-changed)
   "Invalidate only cached trees that depend on changed names."
@@ -171,7 +174,7 @@ CONFLICT checks for incompatible display properties on BEG through END."
                 (cl-some (lambda (ov) (overlay-get ov 'display))
                          (overlays-in beg end)))
       (if-let* ((body (prettytex-fragment-body fragment))
-                (tree (prettytex--parse-cached body))
+                (tree (prettytex--parse-cached body beg))
                 (text (prettytex--render
                        tree (display-graphic-p)
                        (and (eq (caar tree) 'grid-expression)

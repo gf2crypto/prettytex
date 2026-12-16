@@ -9,8 +9,8 @@ prettytex — проект расширения Emacs для чтения и р�
 Репозиторий продолжает историю org-pretty-math с коммита =7ae0ad1=.
 Режимы =prettytex-org-mode= и =prettytex-latex-mode= используют один
 математический движок. Сохранены команды из [[file:README-org-pretty-math.org][руководства org-pretty-math]].
-В AUCTeX сейчас доступны Source и Pretty с явным выбором обозначений.
-Автоматический выбор сборки предусмотрен на [[file:PLAN.org][следующем этапе]].
+В AUCTeX доступны Source и Pretty. Обозначения зависят от главного
+файла и от определений, действующих в месте подключения главы.
 
 * Как проверить режим Org
 
@@ -40,28 +40,41 @@ emacs -Q -l "$PWD/examples/prettytex-init.el" "$PWD/examples/singleton/singleton
 
 * Как проверить режим LaTeX
 
-Откройте самостоятельный документ в =LaTeX-mode= из AUCTeX и выполните
-=M-x prettytex-latex-mode=. Стандартные обозначения доступны сразу.
-Для своих команд загрузите файл правил через =M-x prettytex-reload-commands=
-и при необходимости выберите профиль через =M-x prettytex-select-preamble=.
-В этом режиме пакет пока не читает определения из преамбулы документа.
-Неизвестная команда оставляет всю формулу в исходной записи.
-
-Для [[file:examples/singleton/singleton.tex][экспорта статьи]] подготовлен [[file:examples/prettytex-singleton.el][профиль singleton]]. Следующая команда
-загружает его в чистом Emacs и включает Pretty. Укажите каталог
-установленной версии AUCTeX во втором аргументе =-L=.
+Откройте [[file:examples/singleton/chapters/general.tex][главу статьи]] и [[file:examples/singleton/chapters/binary.tex][главу конспекта]] в отдельном Emacs.
+В аргументе =-L= укажите каталог установленной версии AUCTeX.
+[[file:examples/prettytex-init.el][Пример настройки]] включает Pretty при входе в =LaTeX-mode= и =org-mode=.
 
 #+begin_src sh
-emacs -Q -L "$PWD" -L "$HOME/.emacs.d/elpa/auctex-14.1.0" \
-  -l "$PWD/examples/prettytex-singleton.el" \
-  "$PWD/examples/singleton/singleton.tex" -f prettytex-singleton-setup
+emacs -Q -L "$HOME/.emacs.d/elpa/auctex-14.1.0" -l tex -l latex \
+  -l "$PWD/examples/prettytex-init.el" \
+  "$PWD/examples/singleton/chapters/general.tex" \
+  "$PWD/examples/singleton/chapters/binary.tex"
 #+end_src
 
-В первой формуле =\Kbase= обозначает поле порядка q. Переведите курсор
-внутрь формулы и обратно. Чтобы увидеть исходник всего документа,
-выберите =M-x prettytex-set-display= и =source=. Для возврата выберите
-=pretty=. Обе команды меняют отображение только в текущем буфере.
-Профиль =singleton= задаёт обозначения статьи. Для конспекта он не подходит.
+В статье у поля =\Kbase= нижний индекс q, в конспекте — 2. Главные
+файлы открывать заранее не нужно. Чтобы увидеть весь исходник, выберите
+=M-x prettytex-set-display= и =source=. Для возврата выберите =pretty=.
+
+* Как читать общее доказательство
+
+Откройте [[file:examples/singleton/shared/bound.tex][shared/bound.tex]]. Для =TeX-master: shared= сам AUCTeX
+может спросить, какой файл компилировать. Если выбрали =../article.tex=,
+PrettyTeX покажет обозначения статьи. Если выбор ещё не сделан и подходят
+обе сборки, формулы с =\Kbase= сохранят исходную запись.
+
+1. Выполните =M-x prettytex-select-master= и выберите =notes.tex=.
+   В доказательстве индекс поля станет равен 2. В статье он останется q.
+   Выбор для чтения не меняет =TeX-master= и не записывается в файл.
+2. Команда =M-x prettytex-describe-build= покажет путь от главного файла
+   к доказательству. Внутри формулы выполните =M-x prettytex-describe-command=
+   и введите =\Kbase=. Для конспекта определение берётся из =preamble/binary.tex=.
+3. Чтобы снова следовать выбору AUCTeX, выполните =C-u M-x prettytex-select-master=.
+   После изменения зависимостей можно немедленно повторить анализ командой
+   =M-x prettytex-refresh-preamble=.
+
+При явном выборе профиля через =M-x prettytex-select-preamble= действуют
+правила этого профиля. Выберите =auto= для чтения определений из файлов.
+[[file:ANALYSIS.org::#build-context][В отчёте]] приведены ограничения автоматического поиска и разбора TeX.
 
 * Как устроены контрольные документы
 

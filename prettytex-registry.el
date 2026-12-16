@@ -14,6 +14,14 @@
 (defvar-local prettytex--manual-default nil)
 (defvar-local prettytex--auto-rules nil)
 (defvar-local prettytex--auto-profile nil)
+(defvar-local prettytex--sources nil)
+(defvar-local prettytex--environment-function nil
+  "Return (RULES SOURCES PROFILE ID) effective at a buffer position.")
+
+(defun prettytex--environment-at (pos)
+  (when (and prettytex--environment-function
+             (not (or prettytex-preamble-profile prettytex--manual-default)))
+    (funcall prettytex--environment-function pos)))
 (defvar prettytex--record-names nil)
 (defvar prettytex-auto-profile-function nil
   "Optional function of the selected template and local declarations.
@@ -92,10 +100,22 @@ The first braced argument is a decimal number, the second is math."
   (run-hook-with-args 'prettytex--rules-changed-hook prettytex-preamble-profile))
 
 (defun prettytex-describe-command (name)
-  "Show the user rule for NAME."
+  "Show NAME and its source under the notation in effect at point."
   (interactive (list (read-string "Command: " "\\")))
-  (let ((rule (prettytex--lookup (string-remove-prefix "\\" name))))
-    (if rule (message "%s → %S" name rule) (message "No user rule for %s" name))))
+  (let* ((key (string-remove-prefix "\\" name))
+         (env (prettytex--environment-at (point)))
+         (prettytex--auto-rules (if env (car env) prettytex--auto-rules))
+         (sources (if env (cadr env) prettytex--sources))
+         (rule (prettytex--lookup key))
+         (origin (and rule sources prettytex--auto-rules
+                      (not (or prettytex-preamble-profile prettytex--manual-default))
+                      (eq rule (gethash key prettytex--auto-rules))
+                      (gethash key sources))))
+    (if rule
+        (message "%s → %S (%s)" name rule
+                 (or (car origin) prettytex-preamble-profile (nth 2 env)
+                     prettytex--auto-profile prettytex--config-file "user"))
+      (message "No user rule for %s" name))))
 
 (defun prettytex-list-commands ()
   "List all registered user rules and their profiles."
