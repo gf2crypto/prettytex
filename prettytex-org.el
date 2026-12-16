@@ -164,7 +164,7 @@ turn the intervening prose into verbatim text before Org fontifies LaTeX."
    :discard #'prettytex--preview-modified
    :offer #'prettytex--preview-offer
    :clear #'prettytex--preview-clear :move #'prettytex--preview-move
-   :resize #'org-pretty-math--preview-resize :rescan #'org-pretty-math--queue-preamble))
+   :resize #'prettytex--preview-resize :rescan #'org-pretty-math--queue-preamble))
 
 (defun prettytex-org--disable ()
   (remove-function (local 'font-lock-fontify-region-function) #'org-pretty-math--font-lock)

@@ -1,0 +1,480 @@
+;;; prettytex-typography.el --- Shared Org and LaTeX typography -*- lexical-binding: t; -*-
+
+;;; Commentary:
+;; Profiles are plain property lists.  A buffer owns its face remapping
+;; cookies and saved local variables independently of the math mode.
+
+;;; Code:
+(require 'prettytex)
+(require 'color)
+(require 'face-remap)
+(require 'seq)
+(declare-function olivetti-set-buffer-windows "olivetti")
+(declare-function org-pretty-math-appearance-mode "org-pretty-math-appearance" (&optional arg))
+(defvar org-pretty-math-appearance-mode)
+
+(defgroup prettytex-typography nil
+  "Local typography for Org and AUCTeX buffers."
+  :group 'prettytex)
+
+(defcustom prettytex-color-mode 'inherit
+  "Use theme faces, custom face attributes, or one foreground for math."
+  :type '(choice (const inherit) (const custom) (const monochrome)))
+(defcustom prettytex-custom-faces nil
+  "Face and attribute pairs to apply in custom color mode."
+  :type '(alist :key-type face :value-type plist))
+(defcustom prettytex-light-profiles '(paper book)
+  "Profiles that use a white page when the frame has a dark background.
+Set to nil to keep the theme everywhere.  Reselect the profile to apply."
+  :type '(repeat symbol))
+
+(defface org-pretty-math-metadata-face '((t :inherit shadow))
+  "Org metadata and technical directives.")
+(defface org-pretty-math-source-face '((t nil))
+  "Unrendered LaTeX fragments.")
+(defface org-pretty-math-code-face '((t nil)) "Program source text.")
+(defface org-pretty-math-table-face '((t nil)) "Table cells.")
+(defface org-pretty-math-tag-face '((t nil)) "Headline tags.")
+
+(defconst prettytex--builtin-profiles
+  '((minimal)
+    (classic :text-font "Victor Mono" :math-font "STIX Two Math"
+             :code-font "Victor Mono"
+             ;; Match the taller lowercase letters of Victor Mono.
+             :faces ((org-pretty-math-symbol-face :height 1.25)))
+    (paper :text-font "STIX Two Text"
+           :heading-font "Inter" :heading-weights (bold semi-bold)
+           :heading-heights (1.24 1.14 1.06 1.0)
+           :math-font "STIX Two Math" :math-variable-font "STIX Two Text"
+           :operator-font "STIX Two Text" :code-font "Victor Mono" :code-height 0.88
+           :script-scale 0.79 :script-minimum 0.65 :line-spacing 0.15 :body-width 85
+           :relation-space " " :muted t)
+    (book :text-font "STIX Two Text" :text-height 1.12
+          :heading-font "STIX Two Text" :heading-weights (bold)
+          :heading-heights (1.42 1.25 1.12 1.05)
+          :math-font "STIX Two Math" :math-variable-font "STIX Two Text"
+          :operator-font "STIX Two Text" :code-font "Victor Mono" :code-height 0.82
+          :script-scale 0.8 :script-minimum 0.67 :line-spacing 0.23 :body-width 74
+          :relation-space " " :muted t)
+    (reading :text-font "STIX Two Text" :text-height 1.15
+             :heading-font "STIX Two Text" :heading-weights (bold) :heading-base default
+             :heading-heights (1.24 1.12 1.04 1.0)
+             :math-font "STIX Two Math" :math-variable-font "STIX Two Text"
+             :operator-font "STIX Two Text" :code-font "Victor Mono" :code-height 0.84
+             :script-scale 0.8 :script-minimum 0.67 :line-spacing 0.16 :body-width 64
+             :relation-space " " :muted t :line-numbers nil :wrap t
+             :appearance-features (blocks stars tags emphasis preamble export metadata prose)
+             :faces ((default :weight normal))
+             :org-faces ((org-document-title :inherit default :weight bold :height 1.45)
+                         (org-document-info :inherit shadow :height 0.94)
+                         (org-link :underline nil))))
+  "Default typography profiles before user customizations.")
+
+(defvar prettytex-profiles (copy-tree prettytex--builtin-profiles)
+  "Named typography profiles.  Use ‘prettytex-define-profile’ to extend.")
+
+(defvar-local prettytex-profile 'minimal)
+(defvar-local prettytex--settings nil)
+(defvar-local prettytex--cookies nil)
+(defvar-local prettytex--locals nil)
+(defvar-local prettytex--appearance-was-on nil)
+(defvar-local prettytex--before-reading nil)
+(defvar prettytex-typography-mode)
+(defconst prettytex--demo-file
+  (expand-file-name "examples/typography-demo.org"
+                    (file-name-directory (or (locate-library "prettytex-typography.el")
+                                             load-file-name buffer-file-name))))
+(defconst prettytex--math-faces
+  '(org-pretty-math-symbol-face org-pretty-math-variable-face
+    org-pretty-math-operator-face org-pretty-math-number-face
+    org-pretty-math-script-face))
+
+(defun prettytex-define-profile (name &rest props)
+  "Define profile NAME from PROPS without changing any buffer.
+For :text-height and :code-height, floats are relative factors and
+integers are absolute heights in tenths of a point, as in Emacs faces."
+  (unless (and name (symbolp name) (plistp props))
+    (user-error "Expected a name and a property list"))
+  (dolist (key '(:math-scale :script-scale :script-minimum :text-height :code-height))
+    (when-let* ((value (plist-get props key)))
+      (unless (and (numberp value) (> value 0))
+        (user-error "%s must be positive" key))))
+  (setf (alist-get name prettytex-profiles) (copy-tree props))
+  name)
+
+(defun prettytex--bind (symbol value)
+  (push (list symbol (local-variable-p symbol) (and (boundp symbol) (symbol-value symbol)))
+        prettytex--locals)
+  (set (make-local-variable symbol) value))
+
+(defun prettytex--remap (face &rest specs)
+  (setq specs (delq nil specs))
+  (when (and (facep face) specs)
+    (push (apply #'face-remap-add-relative face specs)
+          prettytex--cookies)))
+
+(defun prettytex--width-update ()
+  (when (and (bound-and-true-p olivetti-mode) (fboundp 'olivetti-set-buffer-windows))
+    (olivetti-set-buffer-windows)))
+
+(defun prettytex--restore ()
+  (setq prettytex--page-foreground nil)
+  (mapc #'face-remap-remove-relative prettytex--cookies)
+  (dolist (entry prettytex--locals)
+    (if (cadr entry) (set (car entry) (nth 2 entry))
+      (kill-local-variable (car entry))))
+  (when (assq 'olivetti-body-width prettytex--locals)
+    (prettytex--width-update))
+  (when (assq 'org-pretty-math-appearance-features prettytex--locals)
+    (org-pretty-math-appearance-mode (if prettytex--appearance-was-on 1 -1)))
+  (setq prettytex--cookies nil prettytex--locals nil))
+
+(defun prettytex--font (family sample)
+  "Resolve FAMILY for SAMPLE, falling back to the frame's default family.
+Leave unspecified families alone, including those in the Minimal profile."
+  (when (and (display-graphic-p) family)
+    (let ((font (ignore-errors
+                  (when-let* ((entity (find-font (font-spec :family family))))
+                    (open-font entity 18)))))
+      (list :family
+            (if (and font (cl-every (lambda (c) (font-has-char-p font c)) sample))
+                family
+              (face-attribute 'default :family nil t))))))
+
+(defun prettytex--remap-spec (spec)
+  "Apply a user face SPEC without storing fallback values in the profile."
+  (let* ((attrs (cdr spec))
+         (family (plist-get attrs :family)))
+    (when (and (stringp family) (display-graphic-p))
+      (setq attrs (plist-put (copy-sequence attrs) :family
+                             (plist-get (prettytex--font family "") :family))))
+    (prettytex--remap (car spec) attrs)))
+
+(defun prettytex--page-color (color lightness)
+  "Keep COLOR's hue but limit saturation and set HSL LIGHTNESS."
+  (when-let* ((rgb (and (stringp color) (color-name-to-rgb color)))
+              (hsl (apply #'color-rgb-to-hsl rgb)))
+    (apply #'color-rgb-to-hex
+           (color-hsl-to-rgb (car hsl) (min 0.65 (cadr hsl)) lightness))))
+
+(defconst prettytex--org-roles
+  '((org-code . org-pretty-math-code-face)
+    (org-verbatim . org-pretty-math-code-face)
+    (org-block . org-pretty-math-code-face)
+    (org-latex-and-related . org-pretty-math-source-face)
+    (org-table . org-pretty-math-table-face)
+    (org-tag . org-pretty-math-tag-face)
+    (org-meta-line . org-pretty-math-metadata-face)
+    (org-block-begin-line . org-pretty-math-metadata-face)
+    (org-block-end-line . org-pretty-math-metadata-face)))
+
+(defconst prettytex--latex-roles
+  '((font-latex-verbatim-face . org-pretty-math-code-face)
+    (font-latex-math-face . org-pretty-math-source-face)
+    (font-latex-sedate-face . org-pretty-math-metadata-face)))
+
+(defun prettytex--heading-faces ()
+  "Return groups of faces, starting with the top level of an article."
+  (if (derived-mode-p 'org-mode)
+      '((org-level-1) (org-level-2) (org-level-3) (org-level-4)
+        (org-level-5) (org-level-6) (org-level-7) (org-level-8))
+    ;; AUCTeX uses 2 for section, and 5 for all paragraph levels.
+    '((font-latex-sectioning-0-face font-latex-sectioning-1-face
+       font-latex-sectioning-2-face font-latex-slide-title-face)
+      (font-latex-sectioning-3-face) (font-latex-sectioning-4-face)
+      (font-latex-sectioning-5-face))))
+
+(defun prettytex--light-page ()
+  "Make the document light without enabling a frame-wide theme."
+  (let* ((win (get-buffer-window nil t))
+         (frame (if win (window-frame win) (selected-frame))))
+    (setq prettytex--page-foreground
+          (and (memq prettytex-profile prettytex-light-profiles)
+               (display-graphic-p frame)
+               (eq (frame-parameter frame 'background-mode) 'dark)
+               (or (prettytex--page-color (face-background 'default frame t) 0.12)
+                   "black")))
+    (when-let* ((ink prettytex--page-foreground)
+                (muted (prettytex--page-color ink 0.40))
+                (tint (prettytex--page-color ink 0.96)))
+      (prettytex--remap 'default (list :background "white" :foreground ink))
+      (when (derived-mode-p 'org-mode)
+        (prettytex--remap 'org-hide '(:foreground "white"))
+        (dolist (face '(org-block-begin-line org-block-end-line))
+          (prettytex--remap face (list :background "white" :foreground muted)))
+        (dolist (face '(org-block org-modern-tag org-modern-done org-modern-date-active))
+          (prettytex--remap face (list :background tint :foreground ink)))
+        (dolist (face '(org-meta-line org-document-info-keyword org-tag
+                        org-special-keyword org-drawer org-property-value))
+          (prettytex--remap face (list :foreground muted))))
+      (dolist (face '(fringe olivetti-fringe line-number line-number-current-line))
+        (prettytex--remap face (list :background "white" :foreground muted)))
+      (prettytex--remap 'hl-line (list :background tint :foreground ink))
+      (dolist (face '(shadow font-lock-comment-face font-lock-comment-delimiter-face))
+        (prettytex--remap face (list :foreground muted)))
+      (dolist (face (append
+                     (apply #'append (prettytex--heading-faces))
+                     (if (derived-mode-p 'org-mode)
+                         '(org-document-title org-document-info org-link org-table org-code
+                           org-verbatim org-latex-and-related org-formula org-date org-todo
+                           org-done org-footnote org-cite)
+                       '(font-latex-math-face font-latex-verbatim-face font-latex-sedate-face))
+                     '(link success warning error font-lock-keyword-face font-lock-type-face
+                       font-lock-function-name-face font-lock-constant-face font-lock-string-face
+                       font-lock-variable-name-face font-lock-builtin-face font-lock-doc-face)))
+        (when (facep face)
+          (let ((color (face-foreground face frame t)))
+            (prettytex--remap
+             face (list :foreground (or (prettytex--page-color color 0.30) ink)))))))))
+
+(defun prettytex--faces (settings)
+  (let* ((body (prettytex--font (plist-get settings :text-font) "AaЯёж"))
+         (title (prettytex--font (plist-get settings :heading-font) "AaЯёж"))
+         (levels (plist-get settings :heading-heights))
+         (weights (plist-get settings :heading-weights))
+         (math (prettytex--font (plist-get settings :math-font) "α∈𝔽𝒙𝜶"))
+         (variables (prettytex--font (plist-get settings :math-variable-font) "Ax"))
+         (operators (prettytex--font (plist-get settings :operator-font) "log"))
+         (mono (prettytex--font (plist-get settings :code-font) "AaЯёж"))
+         (height (plist-get settings :text-height))
+         (small (plist-get settings :code-height))
+         (muted (plist-get settings :muted)))
+    (prettytex--remap 'default body (and height (list :height height)))
+    (cl-loop for group in (prettytex--heading-faces)
+             for index from 0
+             for scale = (or (nth index levels) (car (last levels)))
+             for weight = (or (nth index weights) (car (last weights)))
+             do (dolist (face group)
+                  (prettytex--remap face title (and scale (list :height scale))
+                                    (and weight (list :weight weight))
+                                    ;; The sectioning faces in font-latex inherit
+                                    ;; progressively larger sizes from each other.
+                                    (when scale
+                                      (list :inherit (or (plist-get settings :heading-base)
+                                                         'default))))))
+    (prettytex--remap 'org-pretty-math-symbol-face math)
+    (prettytex--remap 'org-pretty-math-variable-face variables)
+    (prettytex--remap 'org-pretty-math-operator-face operators)
+    (prettytex--remap 'org-pretty-math-number-face operators)
+    (when settings
+      (dolist (pair (if (derived-mode-p 'org-mode) prettytex--org-roles prettytex--latex-roles))
+        (prettytex--remap
+         (car pair) (and (or muted (not (eq (cdr pair) 'org-pretty-math-metadata-face)))
+                         (cdr pair))
+         (and muted (eq (car pair) 'org-tag) 'shadow)
+         mono (and small (list :height small)))))
+    (prettytex--light-page)
+    (pcase prettytex-color-mode
+      ('monochrome
+       (dolist (face prettytex--math-faces)
+         (prettytex--remap face (list :foreground (or prettytex--page-foreground
+                                                            (face-foreground 'default nil t))))))
+      ('custom
+       (dolist (spec prettytex-custom-faces)
+         (prettytex--remap-spec spec))))
+    (dolist (spec (append (plist-get settings :faces)
+                          (plist-get settings (if (derived-mode-p 'org-mode)
+                                                  :org-faces :latex-faces))))
+      (prettytex--remap-spec spec))))
+
+(defun prettytex--apply-typography (settings)
+  (let ((previous-scale prettytex-scale)
+        (previous-script prettytex-mathscr-font)
+        (previous-ink prettytex--page-foreground))
+    (prettytex--install-typography settings)
+    (when prettytex--adapter
+      (prettytex--refresh (and (= previous-scale prettytex-scale)
+                               (equal previous-script prettytex-mathscr-font)
+                               (equal previous-ink prettytex--page-foreground))))))
+
+(defun prettytex--install-typography (settings)
+  (prettytex--restore)
+  (setq prettytex--settings (copy-tree settings))
+  (dolist (pair '((:line-spacing . line-spacing)
+                  (:line-numbers . display-line-numbers)
+                  (:math-scale . prettytex-scale)
+                  (:mathscr-font . prettytex-mathscr-font)
+                  (:script-scale . prettytex-script-scale)
+                  (:script-minimum . prettytex-script-minimum)
+                  (:superscript-raise . prettytex-superscript-raise)
+                  (:subscript-lower . prettytex-subscript-lower)
+                  (:relation-space . prettytex-relation-space)
+                  (:color-mode . prettytex-color-mode)))
+    (when (plist-member settings (car pair))
+      (prettytex--bind (cdr pair) (plist-get settings (car pair)))))
+  (when (plist-get settings :wrap)
+    (prettytex--bind 'word-wrap t)
+    (prettytex--bind 'truncate-lines nil))
+  (when (and (derived-mode-p 'org-mode) (plist-member settings :appearance-features))
+    (require 'org-pretty-math-appearance)
+    (setq prettytex--appearance-was-on org-pretty-math-appearance-mode)
+    (prettytex--bind 'org-pretty-math-appearance-features
+                     (copy-sequence (plist-get settings :appearance-features)))
+    (org-pretty-math-appearance-mode 1))
+  (prettytex--faces settings)
+  (when (and (plist-get settings :body-width) (bound-and-true-p olivetti-mode))
+    (prettytex--bind 'olivetti-body-width (plist-get settings :body-width))
+    (prettytex--width-update)))
+
+(defun prettytex--theme-faces (&rest _)
+  ;; Both the fallback family and monochrome foreground can change.
+  (dolist (buf (buffer-list))
+    (with-current-buffer buf
+      (when prettytex-typography-mode
+        (mapc #'face-remap-remove-relative prettytex--cookies)
+        (setq prettytex--cookies nil)
+        (prettytex--faces prettytex--settings)))))
+
+(defun prettytex--typography-off ()
+  (remove-hook 'change-major-mode-hook #'prettytex--typography-off t)
+  ;; During a major mode change both minor modes are going away.
+  (when prettytex-typography-mode
+    (setq prettytex--appearance-was-on nil))
+  (prettytex--restore)
+  (setq prettytex--settings nil prettytex-profile 'minimal
+        prettytex--before-reading nil)
+  (when prettytex--adapter (prettytex--refresh)))
+
+;;;###autoload
+(define-minor-mode prettytex-typography-mode
+  "Apply a reversible visual profile in this Org or AUCTeX buffer."
+  :lighter nil
+  (if (not prettytex-typography-mode)
+      (prettytex--typography-off)
+    (unless (derived-mode-p 'org-mode 'LaTeX-mode)
+      (setq prettytex-typography-mode nil)
+      (user-error "This mode requires Org or AUCTeX"))
+    (add-hook 'change-major-mode-hook #'prettytex--typography-off nil t)
+    (prettytex--apply-typography
+     (alist-get prettytex-profile prettytex-profiles))))
+
+(defun prettytex--read-profile ()
+  (intern (completing-read "Profile: " prettytex-profiles nil t)))
+
+;;;###autoload
+(defun prettytex-select-profile (name)
+  "Apply NAME locally.  Only working profiles specify display and notation."
+  (interactive (list (prettytex--read-profile)))
+  (unless (assq name prettytex-profiles) (user-error "Unknown profile %s" name))
+  (unless (eq name prettytex-profile)
+    (setq prettytex--before-reading
+          (when (and (eq name 'reading) prettytex-typography-mode)
+            (cons prettytex-profile prettytex--settings))))
+  (setq prettytex-profile name)
+  (prettytex-typography-mode 1)
+  (when (plist-member prettytex--settings :preamble)
+    (prettytex-select-preamble (plist-get prettytex--settings :preamble)))
+  (when-let* ((mode (plist-get prettytex--settings :display)))
+    (prettytex-set-display mode)))
+
+;;;###autoload
+(defun prettytex-toggle-reading ()
+  "Switch between Reading and the previous local typography settings."
+  (interactive)
+  (cond
+   ((not (eq prettytex-profile 'reading))
+    (prettytex-select-profile 'reading))
+   (prettytex--before-reading
+    (let ((saved prettytex--before-reading))
+      (setq prettytex-profile (car saved)
+            prettytex--before-reading nil)
+      (prettytex--apply-typography (cdr saved))))
+   (t (prettytex-reset-typography))))
+
+(defun prettytex-create-profile (name &optional working)
+  "Copy settings to NAME.  With WORKING include notation and display."
+  (interactive (list (intern (read-string "New profile name: ")) current-prefix-arg))
+  (when (assq name prettytex-profiles) (user-error "Profile already exists"))
+  (let ((props (copy-tree prettytex--settings)))
+    (dolist (key '(:preamble :display)) (cl-remf props key))
+    (when working
+      (setq props (append props (list :preamble (or prettytex-preamble-profile
+                                                   (unless prettytex--manual-default 'auto))
+                                     :display prettytex-display))))
+    (apply #'prettytex-define-profile name props)
+    (prettytex-select-profile name)))
+
+(defun prettytex-edit-profile (props)
+  "Edit the active profile using PROPS, a Lisp property list."
+  (interactive (list (read-from-minibuffer "Settings: "
+                                           (prin1-to-string prettytex--settings)
+                                           read-expression-map t)))
+  (apply #'prettytex-define-profile prettytex-profile props)
+  (prettytex-select-profile prettytex-profile))
+
+(defun prettytex-save-profile (file)
+  "Save the current local profile as plain data in FILE."
+  (interactive (list (read-file-name "Save profile: " nil nil nil
+                                     (format "%s.opm" prettytex-profile))))
+  (when (and (called-interactively-p 'interactive) (file-exists-p file)
+             (not (yes-or-no-p (format "Replace %s? " file))))
+    (user-error "Cancelled"))
+  (let ((data (cons prettytex-profile prettytex--settings)))
+    (with-temp-file file
+      (insert (prin1-to-string data) "\n"))))
+
+(defun prettytex-load-profile (file)
+  "Import a saved profile from FILE and apply it locally."
+  (interactive "fProfile file: ")
+  (let ((form (with-temp-buffer (insert-file-contents file) (read (current-buffer)))))
+    (apply #'prettytex-define-profile form)
+    (prettytex-select-profile (car form))))
+
+(defun prettytex--adjust (key value)
+  (unless prettytex-typography-mode (prettytex-typography-mode 1))
+  (prettytex--apply-typography
+   (plist-put (copy-tree prettytex--settings) key value)))
+
+(defun prettytex--read-font ()
+  (unless (display-graphic-p) (user-error "Use a graphical frame to select fonts"))
+  (completing-read "Font family: " (font-family-list) nil t))
+
+(defmacro prettytex--font-command (command key)
+  `(defun ,command (family)
+     ,(format "Set %s to FAMILY in this buffer." key)
+     (interactive (list (prettytex--read-font)))
+     (prettytex--adjust ,key family)))
+
+(prettytex--font-command prettytex-set-text-font :text-font)
+(prettytex--font-command prettytex-set-heading-font :heading-font)
+(prettytex--font-command prettytex-set-math-font :math-font)
+(prettytex--font-command prettytex-set-code-font :code-font)
+
+(defun prettytex-increase-font-size (&optional steps)
+  "Increase body size by STEPS points.
+Use text scale steps for relative profiles on terminals without a point size."
+  (interactive "p")
+  (let* ((height (or (plist-get prettytex--settings :text-height) 1.0))
+         (base (face-attribute 'default :height nil t))
+         (steps (or steps 1))
+         (delta (* 10 steps)))
+    (prettytex--adjust
+     :text-height
+     (cond ((integerp height) (max 60 (+ height delta)))
+           ((<= base 1) (* height (expt text-scale-mode-step steps)))
+           (t (/ (max 60.0 (+ (* height base) delta)) base))))))
+
+(defun prettytex-decrease-font-size (&optional steps)
+  "Decrease body size by STEPS points."
+  (interactive "p")
+  (prettytex-increase-font-size (- (or steps 1))))
+
+(defun prettytex-reset-typography ()
+  "Restore the buffer's original typography."
+  (interactive)
+  (prettytex-typography-mode -1))
+
+(defun prettytex-preview-typography ()
+  "Show the bundled demonstration with the current typography."
+  (interactive)
+  (let ((profile prettytex-profile)
+        (settings prettytex--settings))
+    (find-file prettytex--demo-file)
+    (prettytex-org-mode 1)
+    (prettytex-select-profile profile)
+    (prettytex--apply-typography settings)))
+
+(add-hook 'enable-theme-functions #'prettytex--theme-faces)
+(add-hook 'disable-theme-functions #'prettytex--theme-faces)
+(provide 'prettytex-typography)
+;;; prettytex-typography.el ends here

@@ -21,6 +21,12 @@
     (should-not (featurep 'org))
     (should-not (featurep 'tex))))
 
+(ert-deftest prettytex-core-typography-dependencies ()
+  (prettytex-define-profile 'core-test :math-scale 1.2)
+  (should (featurep 'prettytex-typography))
+  (dolist (feature '(org org-element ox tex latex prettytex-org org-pretty-math))
+    (should-not (featurep feature))))
+
 (ert-deftest prettytex-core-tex-declarations ()
   (should
    (equal

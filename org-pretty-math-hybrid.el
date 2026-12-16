@@ -25,8 +25,6 @@ Called without arguments in the source buffer.  Return nil for no template.")
 (defvar-local org-pretty-math--preview-dependency-key nil)
 (defvar-local org-pretty-math--header-change-hook nil)
 (defvar org-pretty-math--preamble-timer)
-(defvar-local org-pretty-math--page-foreground nil
-  "Foreground of a local light page, or nil to follow the frame.")
 (defconst org-pretty-math--worker-file (or load-file-name buffer-file-name))
 
 (defun org-pretty-math--preview-header (header)
@@ -193,74 +191,14 @@ Called without arguments in the source buffer.  Return nil for no template.")
                       nil "preview.svg" t 'silent)))))
 
 (defun org-pretty-math--preview-options ()
-  (let ((fg (or org-pretty-math--page-foreground (plist-get org-format-latex-options :foreground)))
-        (bg (unless org-pretty-math--page-foreground (plist-get org-format-latex-options :background))))
+  (let ((fg (or prettytex--page-foreground (plist-get org-format-latex-options :foreground)))
+        (bg (unless prettytex--page-foreground (plist-get org-format-latex-options :background))))
     (list :foreground (org-latex-color-format
                        (if (stringp fg) fg (face-foreground 'default nil t)))
           :background (if (and (stringp bg) (not (equal bg "Transparent")))
                           (org-latex-color-format bg) "Transparent")
           :scale (* (or (plist-get org-format-latex-options :scale) 1.0)
                     (/ (org--get-display-dpi) 140.0)))))
-
-(defun org-pretty-math--preview-width ()
-  "Return the pixel budget shared by all windows showing this buffer."
-  ;; With visual-line-mode an oversized image can stall Emacs 30 redisplay.
-  ;; Body width includes line numbers.  Leave room for continuation glyphs.
-  (cl-loop for win in (get-buffer-window-list nil nil t)
-           when (display-graphic-p (window-frame win))
-           minimize (with-selected-window win
-                      (max 1 (- (window-body-width win t)
-                                (line-number-display-width t)
-                                (* 2 (frame-char-width)))))))
-
-(defun org-pretty-math--preview-digit (win)
-  "Measure the same digit and face used by the text renderer in WIN."
-  (when (and win (display-graphic-p (window-frame win)))
-    (let ((sample (propertize "1" 'face (list (list :height (float prettytex-scale))
-                                               'org-pretty-math-number-face))))
-      (when-let* ((font (font-at 0 win sample))
-                  (glyph (aref (font-get-glyphs font 0 1 sample) 0))
-                  (height (aref glyph 7))
-                  ((> height 0)))
-        height))))
-
-(defun org-pretty-math--preview-fit (image width digit)
-  "Match IMAGE to DIGIT and cap its width without changing the cache."
-  (let* ((props (and (eq (car-safe image) 'image) (cdr image)))
-         (reference (plist-get props :opm-digit))
-         (scale (and reference digit (/ (float digit) reference))))
-    (if (and props (or (and width (not (eql width (plist-get props :max-width))))
-                       (and scale (not (eql scale (plist-get props :scale))))))
-        (let ((copy (copy-sequence props)))
-          (when width (setq copy (plist-put copy :max-width width)))
-          (when scale (setq copy (plist-put copy :scale scale)))
-          (cons 'image copy))
-      image)))
-
-(defun org-pretty-math--preview-resize (win)
-  "Refit ready previews after WIN or its margins change."
-  (with-current-buffer (window-buffer win)
-    (save-restriction
-      (widen)
-      (let ((width (org-pretty-math--preview-width))
-            (digit (org-pretty-math--preview-digit win)))
-        (dolist (ov (overlays-in (point-min) (point-max)))
-          (when-let* ((image (overlay-get ov 'prettytex-image))
-                      (fitted (org-pretty-math--preview-fit image width digit))
-                      ((not (eq fitted image))))
-            (overlay-put ov 'prettytex-image fitted)
-            ;; Keep the source visible while editing the fragment.
-            (when (eq image (overlay-get ov 'display))
-              (overlay-put ov 'display fitted))))))))
-
-(defun org-pretty-math--preview-put (ov image)
-  ;; Run after margin adjustments by modes such as Olivetti.
-  (add-hook 'window-size-change-functions #'org-pretty-math--preview-resize 95 t)
-  (setq image (org-pretty-math--preview-fit
-               image (org-pretty-math--preview-width)
-               (and (eq (car-safe image) 'image) (plist-get (cdr image) :opm-digit)
-                    (org-pretty-math--preview-digit (get-buffer-window nil t)))))
-  (prettytex--preview-put ov image))
 
 (defun org-pretty-math--preview-directory ()
   (when (and org-pretty-math-disk-cache buffer-file-name
@@ -317,12 +255,12 @@ Called without arguments in the source buffer.  Return nil for no template.")
     (when (>= (hash-table-count prettytex--preview-cache) 128)
       (clrhash prettytex--preview-cache))
     (puthash key image prettytex--preview-cache)
-    (org-pretty-math--preview-put ov image)
+    (prettytex--preview-put ov image)
     t))
 
 (defun org-pretty-math--preview-restore (ov key file)
   (if-let* ((image (gethash key prettytex--preview-cache)))
-      (progn (org-pretty-math--preview-put ov image) t)
+      (progn (prettytex--preview-put ov image) t)
     (and file
          (condition-case nil
              (and (file-regular-p file) (not (file-symlink-p file))
@@ -361,8 +299,7 @@ Called without arguments in the source buffer.  Return nil for no template.")
         "-l" org-pretty-math--worker-file "-f" "org-pretty-math--preview-worker"))
 
 (defun org-pretty-math--preview-reset ()
-  (setq org-pretty-math--preview-preamble nil)
-  (remove-hook 'window-size-change-functions #'org-pretty-math--preview-resize t))
+  (setq org-pretty-math--preview-preamble nil))
 
 (defconst prettytex-org--backend
   (make-prettytex-backend

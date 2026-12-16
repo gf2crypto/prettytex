@@ -52,11 +52,14 @@
                ;; in the body or on the path from the master to this file.
                (equal (cdr header) (cdr (aref points (prettytex--checkpoint points (point))))))
       (list (car header) raw (file-name-directory prettytex-current-master)
-            (list prettytex-scale
+            ;; Rasterize at higher resolution, then fit to the actual body font.
+            (list (* 3.0 prettytex-scale)
                   (cons (round (/ (* 25.4 (display-pixel-width)) (max 1 (display-mm-width))))
                         (round (/ (* 25.4 (display-pixel-height)) (max 1 (display-mm-height)))))
-                  (vector (color-values (face-background 'default nil t))
-                          (color-values (face-foreground 'default nil t)) nil nil))))))
+                  (vector (color-values (if prettytex--page-foreground "white"
+                                          (face-background 'default nil t)))
+                          (color-values (or prettytex--page-foreground
+                                          (face-foreground 'default nil t))) nil nil))))))
 
 (defun prettytex-latex--preview-command ()
   (let ((preview (or (locate-library "preview") (error "preview-latex unavailable"))))
@@ -75,7 +78,13 @@
                   (set-buffer-multibyte nil)
                   (insert-file-contents-literally path)
                   (buffer-string)))
-         (image (create-image bytes 'png t :ascent 'center :scale 1.0))
+         (reference (with-temp-buffer
+                      (insert-file-contents-literally
+                       (expand-file-name "digit" (file-name-directory path)))
+                      (string-to-number (buffer-string))))
+         (image (and (> reference 0)
+                     (create-image bytes 'png t :ascent 'center :scale 1.0
+                                   :opm-digit reference)))
          (size (and image (image-size image t))))
     (unless (and size (> (car size) 0) (> (cdr size) 0))
       (error "Empty preview-latex result"))
@@ -103,6 +112,7 @@
 (defvar preview-auto-cache-preamble)
 (defvar preview-preprocess-functions)
 (defvar preview-image-type)
+(defvar preview-dvipng-command)
 (defvar preview-nonready-icon)
 (defvar preview-icon)
 (defvar preview-error-icon)
@@ -133,15 +143,20 @@
          (preview-auto-cache-preamble nil)
          (preview-preprocess-functions nil)
          (preview-image-type 'dvipng)
+         ;; Match dvisvgm's ink bounds without TeX page margins.
+         (preview-dvipng-command "dvipng -picky -noghostscript -T tight %d -o %m/prev%%03d.png")
          (preview-nonready-icon '(image :type png)) (preview-icon '(image :type png))
          (preview-error-icon '(image :type png))
          (output (expand-file-name "preview.png" dir))
          (master (expand-file-name "snippet.tex" dir))
          (header (concat (car data)
-                         "\n\\usepackage[active,tightpage,auctex]{preview}\n\\begin{document}\n"))
+                         "\n\\usepackage[active,auctex]{preview}\n"
+                         "\\AtBeginDocument{\\begingroup\\setbox0=\\hbox{$1$}"
+                         "\\typeout{PrettyTeX-digit=\\the\\ht0}\\endgroup}\n"
+                         "\\begin{document}\n"))
          (region (concat "\\begin{preview}\n" (nth 1 data) "\n\\end{preview}"))
          (begin (1+ (length header)))
-         compiler converter)
+         compiler converter dpi digit)
     (setenv "TEXINPUTS" (concat (expand-file-name "latex" (file-name-directory (locate-library "preview")))
                                 ":" (nth 2 data) ":"))
     (write-region (concat header region "\n\\end{document}\n") nil master nil 'silent)
@@ -171,6 +186,9 @@
                                     (equal (car args) "dvipng")
                                     (member "-noghostscript" args)))
                        (error "Unexpected preview command: %s" command))
+                     (unless tex
+                       (let ((option (seq-find (lambda (arg) (string-prefix-p "-D" arg)) args)))
+                         (setq dpi (string-to-number (substring option 2)))))
                      (let ((proc (make-process
                                   :name name :buffer buffer :connection-type 'pipe :noquery t
                                   :command (prettytex--timed-command (if tex 30 8) args))))
@@ -185,6 +203,9 @@
                      (= (process-exit-status compiler) 1)
                      (with-temp-buffer
                        (insert-file-contents (expand-file-name "_region_.log" dir))
+                       (when (re-search-forward (rx bol "PrettyTeX-digit=" (group (+ (in "0-9."))) "pt") nil t)
+                         (setq digit (string-to-number (match-string 1))))
+                       (goto-char (point-min))
                        (let (errors)
                          (while (re-search-forward "^! .*" nil t)
                            (push (match-string 0) errors))
@@ -193,8 +214,11 @@
                               (string-prefix-p "! Preview: Snippet 1 started." (cadr errors)))))
                      converter (eq (process-status converter) 'exit)
                      (zerop (process-exit-status converter))
-                     (file-regular-p output))
-          (error "No preview-latex image"))))))
+                     (file-regular-p output) digit dpi (> digit 0) (> dpi 0))
+          (error "No preview-latex image"))
+        ;; TeX points to pixels at the resolution chosen by preview-latex.
+        (write-region (number-to-string (/ (* digit dpi) 72.27)) nil
+                      (expand-file-name "digit" dir) nil 'silent)))))
 
 (provide 'prettytex-latex-preview)
 ;;; prettytex-latex-preview.el ends here

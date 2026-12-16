@@ -361,7 +361,7 @@ names explicitly.  On ambiguity leave the remaining paragraph in source."
    :preview-property 'org-pretty-math-hybrid
    :discard #'prettytex--preview-modified
    :offer #'prettytex--preview-offer :move #'prettytex--preview-move
-   :clear #'prettytex--preview-clear
+   :clear #'prettytex--preview-clear :resize #'prettytex--preview-resize
    :fragment #'prettytex-latex--fragment :rewind #'prettytex-latex--rewind
    :conflict #'prettytex-latex--conflict :change-region #'prettytex-latex--change-region
    :rescan #'prettytex--master-queue))

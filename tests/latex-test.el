@@ -208,6 +208,32 @@
   (set-buffer-modified-p nil)
   (buffer-enable-undo))
 
+(defun prettytex-test-formula-size (ov)
+  "Measure OV without moving point or counting the surrounding block border."
+  (save-excursion
+    (save-restriction
+      (narrow-to-region (overlay-start ov) (overlay-end ov))
+      ;; Narrowing makes inline math the first text on a synthetic line.
+      ;; Exclude the line prefix that Reading adds to the whole paragraph.
+      (let ((mask (when (get-char-property (point-min) 'line-prefix)
+                    (make-overlay (point-min) (point-max)))))
+        (unwind-protect
+            (progn
+              (when mask
+                (overlay-put mask 'priority 1000)
+                (overlay-put mask 'line-prefix ""))
+              (window-text-pixel-size (get-buffer-window) nil nil 4096))
+          (when mask (delete-overlay mask)))))))
+
+(defun prettytex-test-rendered-formulas ()
+  "Read all rendered formulas with properties and graphical dimensions."
+  (mapcar (lambda (ov)
+            (list (overlay-get ov 'before-string) (overlay-get ov 'display)
+                  (when (display-graphic-p) (prettytex-test-formula-size ov))))
+          (sort (cl-remove-if-not (lambda (ov) (overlay-get ov 'org-pretty-math))
+                                  (overlays-in 1 (point-max)))
+                (lambda (a b) (< (overlay-start a) (overlay-start b))))))
+
 (defun prettytex-test-pair-output (auto)
   (let ((source (buffer-string))
         (undo buffer-undo-list))
@@ -219,17 +245,7 @@
     (jit-lock-fontify-now)
     (redisplay t)
     (prog1
-        (mapcar (lambda (ov)
-                  (list (overlay-get ov 'before-string) (overlay-get ov 'display)
-                        (when (display-graphic-p)
-                          ;; Measure just this formula, independent of wrapping
-                          ;; and the horizontal position of the surrounding prose.
-                          (save-restriction
-                            (narrow-to-region (overlay-start ov) (overlay-end ov))
-                            (window-text-pixel-size (get-buffer-window) nil nil 4096)))))
-                (sort (cl-remove-if-not (lambda (ov) (overlay-get ov 'org-pretty-math))
-                                        (overlays-in 1 (point-max)))
-                      (lambda (a b) (< (overlay-start a) (overlay-start b)))))
+        (prettytex-test-rendered-formulas)
       (should-not (buffer-modified-p))
       (should (eq undo buffer-undo-list))
       (should (equal source (buffer-string))))))

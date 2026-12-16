@@ -77,7 +77,7 @@ CONFLICT checks for incompatible display properties on BEG through END."
       (prettytex--refresh))))
 
 (defun prettytex--center-space (half)
-  (propertize " " 'display (list 'space :align-to (list '- 'center (list half)))))
+  (propertize " " 'face 'default 'display (list 'space :align-to (list '- 'center (list half)))))
 
 (defun prettytex--layout-rows (ov lines center measure)
   "Align LINES in pixels, keeping OV a single editing target."
@@ -108,7 +108,7 @@ CONFLICT checks for incompatible display properties on BEG through END."
             ;; Scale a TeX point interval with the surrounding font.
             (setq spacing (max spacing (/ pt 12.0))))
           (when (> (car cell) 0)
-            (push (propertize " " 'display (list 'space :width (list (car cell)))) parts))
+            (push (propertize " " 'face 'default 'display (list 'space :width (list (car cell)))) parts))
           (push (cdr cell) parts))))
     (overlay-put ov 'display (pop parts))
     (overlay-put ov 'before-string (apply #'concat (nreverse parts)))))
@@ -185,6 +185,9 @@ CONFLICT checks for incompatible display properties on BEG through END."
             ;; Keep the existing property for consumers of the Org package.
             (overlay-put ov 'org-pretty-math t)
             (overlay-put ov 'evaporate t)
+            ;; Delimiters can have a different font and line height in each
+            ;; major mode.  The visible formula starts from the body face.
+            (overlay-put ov 'face 'default)
             (overlay-put ov 'display text)
             (when (and (display-graphic-p) (prettytex--standalone-p fragment))
               (when (memq (caar tree) '(rows grid-expression))
@@ -373,7 +376,7 @@ CONFLICT checks for incompatible display properties on BEG through END."
     (remove-overlays (point-min) (point-max) 'org-pretty-math t)))
 
 (defun prettytex--refresh (&optional keep-previews)
-  "Refresh visible math first.  KEEP-PREVIEWS retains compatible SVG jobs."
+  "Refresh visible math first.  KEEP-PREVIEWS retains compatible preview jobs."
   (prettytex--clear keep-previews)
   (when (memq prettytex-display '(pretty hybrid))
     (jit-lock-refontify)

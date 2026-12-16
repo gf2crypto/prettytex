@@ -22,6 +22,8 @@ RESTORE and READY handle cache lookup and installation, respectively.
 RESET discards adapter-specific state.  BUSY delays work during a scan."
   type build prepare command restore ready reset busy destination)
 
+(defvar-local prettytex--page-foreground nil
+  "Foreground of a local light page, or nil to follow the frame.")
 (defvar-local prettytex--backend nil)
 (defvar-local prettytex--preview-cache nil)
 (defvar-local prettytex--preview-failures nil)
@@ -80,7 +82,67 @@ minor mode also revokes it.  This command does not select Hybrid."
 (defun prettytex--preview-at-point-p (ov)
   (and (overlay-buffer ov) (<= (overlay-start ov) (point)) (< (point) (overlay-end ov))))
 
+(defun prettytex--preview-width ()
+  "Return the pixel budget shared by all windows showing this buffer."
+  ;; With visual-line-mode an oversized image can stall Emacs 30 redisplay.
+  ;; Body width includes line numbers.  Leave room for continuation glyphs.
+  (cl-loop for win in (get-buffer-window-list nil nil t)
+           when (display-graphic-p (window-frame win))
+           minimize (with-selected-window win
+                      (max 1 (- (window-body-width win t)
+                                (line-number-display-width t)
+                                (* 2 (frame-char-width)))))))
+
+(defun prettytex--preview-digit (win)
+  "Measure the same digit and face used by the text renderer in WIN."
+  (when (and win (display-graphic-p (window-frame win)))
+    (let ((sample (propertize "1" 'face (list (list :height (float prettytex-scale))
+                                               'org-pretty-math-number-face))))
+      (when-let* ((font (font-at 0 win sample))
+                  (glyph (aref (font-get-glyphs font 0 1 sample) 0))
+                  (height (aref glyph 7))
+                  ((> height 0)))
+        height))))
+
+(defun prettytex--preview-fit (image width digit)
+  "Match IMAGE to DIGIT and cap its width without changing the cache."
+  (let* ((props (and (eq (car-safe image) 'image) (cdr image)))
+         (reference (plist-get props :opm-digit))
+         (scale (and reference digit (/ (float digit) reference))))
+    (if (and props (or (and width (not (eql width (plist-get props :max-width))))
+                       (and scale (not (eql scale (plist-get props :scale))))))
+        (let ((copy (copy-sequence props)))
+          (when width (setq copy (plist-put copy :max-width width)))
+          (when scale (setq copy (plist-put copy :scale scale)))
+          (cons 'image copy))
+      image)))
+
+(defun prettytex--preview-resize (win)
+  "Refit ready previews after WIN or its margins change."
+  (with-current-buffer (window-buffer win)
+    (save-restriction
+      (widen)
+      (let ((width (prettytex--preview-width))
+            (digit (prettytex--preview-digit win)))
+        (dolist (ov (overlays-in (point-min) (point-max)))
+          (when-let* ((image (overlay-get ov 'prettytex-image))
+                      (fitted (prettytex--preview-fit image width digit))
+                      ((not (eq fitted image))))
+            (overlay-put ov 'prettytex-image fitted)
+            ;; Keep the source visible while editing the fragment.
+            (when (eq image (overlay-get ov 'display))
+              (overlay-put ov 'display fitted))))))))
+
 (defun prettytex--preview-put (ov image)
+  ;; Run after margin adjustments by modes such as Olivetti.
+  (add-hook 'window-size-change-functions #'prettytex--preview-resize 95 t)
+  (setq image (prettytex--preview-fit
+               image (prettytex--preview-width)
+               (and (eq (car-safe image) 'image) (plist-get (cdr image) :opm-digit)
+                    (prettytex--preview-digit (get-buffer-window nil t)))))
+  (prettytex--preview-display ov image))
+
+(defun prettytex--preview-display (ov image)
   (overlay-put ov 'org-pretty-math-hybrid 'ready)
   (overlay-put ov 'prettytex-image image)
   (if (prettytex--preview-at-point-p ov)
@@ -278,6 +340,7 @@ minor mode also revokes it.  This command does not select Hybrid."
       (overlay-put ov 'display nil))))
 
 (defun prettytex--preview-clear ()
+  (remove-hook 'window-size-change-functions #'prettytex--preview-resize t)
   (prettytex--preview-cancel)
   (when-let* ((prettytex--backend)
               (reset (prettytex-backend-reset prettytex--backend)))
