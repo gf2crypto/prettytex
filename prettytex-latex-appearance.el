@@ -388,7 +388,8 @@
         (prettytex--structure-clear)
         (jit-lock-refontify)))))
 
-(add-hook 'prettytex--structure-changed-hook #'prettytex--structure-refresh-all)
+(defconst prettytex--structure-handlers
+  '((prettytex--structure-changed-hook prettytex--structure-refresh-all)))
 
 ;;;###autoload
 (define-minor-mode prettytex-latex-appearance-mode
@@ -399,6 +400,7 @@
     (unless (bound-and-true-p prettytex-latex-mode)
       (setq prettytex-latex-appearance-mode nil)
       (user-error "Enable prettytex-latex-mode first"))
+    (prettytex--use-handlers 'prettytex--structure-handlers)
     (setq prettytex-latex--excluded nil
           prettytex--build-files-function #'prettytex--read-references)
     (add-hook 'before-change-functions #'prettytex--structure-before-change nil t)
@@ -410,6 +412,7 @@
     (jit-lock-register #'prettytex--structure-fontify)
     (prettytex--master-update-outputs))
    (prettytex--build-files-function
+    (prettytex--release-handlers 'prettytex--structure-handlers)
     (remove-hook 'before-change-functions #'prettytex--structure-before-change t)
     (setq prettytex-latex--pairs [])
     (remove-hook 'prettytex--before-refresh-hook #'prettytex--structure-clear t)

@@ -206,8 +206,14 @@
   (when (and (eq property :template) (bound-and-true-p prettytex-org-mode))
     (org-pretty-math--queue-preamble)))
 
-(with-eval-after-load 'paper-export
-  (advice-add 'my/paper--remember :after #'prettytex-user--template-changed))
+(defvar prettytex-org--handlers)
+(declare-function prettytex--handlers-active-p "prettytex-core" (group))
+(with-eval-after-load 'prettytex-org
+  (add-to-list 'prettytex-org--handlers
+               '(my/paper--remember prettytex-user--template-changed :after))
+  ;; The user may reload this file with Org documents already open.
+  (when (prettytex--handlers-active-p 'prettytex-org--handlers)
+    (advice-add 'my/paper--remember :after #'prettytex-user--template-changed)))
 
 (provide 'prettytex-user)
 ;;; prettytex-user.el ends here

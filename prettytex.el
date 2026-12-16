@@ -30,6 +30,18 @@
 (autoload 'prettytex-describe-build "prettytex-master" nil t)
 (declare-function prettytex--master-rebuild "prettytex-master" ())
 (declare-function org-pretty-math-refresh-preamble "org-pretty-math-auto" ())
+(declare-function org-pretty-math-appearance-mode "org-pretty-math-appearance" (&optional arg))
+
+;;;###autoload
+(defun prettytex-disable ()
+  "Turn off math, typography and markup in this buffer only."
+  (interactive)
+  (when (bound-and-true-p prettytex-latex-mode) (prettytex-latex-mode -1))
+  (when (bound-and-true-p prettytex-org-mode) (prettytex-org-mode -1))
+  ;; Leaving Reading can restore a previously active Org appearance mode.
+  (when (bound-and-true-p prettytex-typography-mode) (prettytex-typography-mode -1))
+  (when (bound-and-true-p org-pretty-math-appearance-mode)
+    (org-pretty-math-appearance-mode -1)))
 
 ;;;###autoload
 (defun prettytex-refresh-preamble ()

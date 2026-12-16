@@ -325,7 +325,12 @@ Leave unspecified families alone, including those in the Minimal profile."
         (setq prettytex--cookies nil)
         (prettytex--faces prettytex--settings)))))
 
+(defconst prettytex--typography-handlers
+  '((enable-theme-functions prettytex--theme-faces)
+    (disable-theme-functions prettytex--theme-faces)))
+
 (defun prettytex--typography-off ()
+  (prettytex--release-handlers 'prettytex--typography-handlers)
   (remove-hook 'change-major-mode-hook #'prettytex--typography-off t)
   ;; During a major mode change both minor modes are going away.
   (when prettytex-typography-mode
@@ -344,6 +349,7 @@ Leave unspecified families alone, including those in the Minimal profile."
     (unless (derived-mode-p 'org-mode 'LaTeX-mode)
       (setq prettytex-typography-mode nil)
       (user-error "This mode requires Org or AUCTeX"))
+    (prettytex--use-handlers 'prettytex--typography-handlers)
     (add-hook 'change-major-mode-hook #'prettytex--typography-off nil t)
     (prettytex--apply-typography
      (alist-get prettytex-profile prettytex-profiles))))
@@ -474,7 +480,5 @@ Use text scale steps for relative profiles on terminals without a point size."
     (prettytex-select-profile profile)
     (prettytex--apply-typography settings)))
 
-(add-hook 'enable-theme-functions #'prettytex--theme-faces)
-(add-hook 'disable-theme-functions #'prettytex--theme-faces)
 (provide 'prettytex-typography)
 ;;; prettytex-typography.el ends here

@@ -6,9 +6,11 @@
 
 (defvar org-pretty-math-default-display)
 (defvar org-pretty-math-default-profile)
+(defvar LaTeX-mode-hook)
 
 (ert-deftest opm-example-hybrid-default-and-independent-profiles ()
   (let ((org-mode-hook nil)
+        (LaTeX-mode-hook nil)
         (prettytex--rules nil)
         (prettytex--config-file nil)
         (prettytex--rules-changed-hook nil)

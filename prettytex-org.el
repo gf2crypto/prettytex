@@ -104,7 +104,8 @@ HIDE and SPEC are the visibility flag and folding spec used by Org."
     (pcase-dolist (`(,start ,stop ,_) (org-fold-get-regions :specs block :from beg :to end))
       (jit-lock-refontify (max beg start) (min end stop)))))
 
-(advice-add 'org-fold-core-region :before #'org-pretty-math--unfold-block)
+(defvar prettytex-org--handlers
+  '((org-fold-core-region org-pretty-math--unfold-block :before)))
 
 (defun org-pretty-math--cycle (&optional state)
   (when prettytex-skip-hidden
@@ -167,6 +168,7 @@ turn the intervening prose into verbatim text before Org fontifies LaTeX."
    :resize #'prettytex--preview-resize :rescan #'org-pretty-math--queue-preamble))
 
 (defun prettytex-org--disable ()
+  (prettytex--release-handlers 'prettytex-org--handlers)
   (remove-function (local 'font-lock-fontify-region-function) #'org-pretty-math--font-lock)
   (font-lock-flush)
   (org-pretty-math--auto-stop)
@@ -194,6 +196,7 @@ turn the intervening prose into verbatim text before Org fontifies LaTeX."
     (user-error "Another PrettyTeX adapter is active"))
    ((not prettytex--adapter)
     (prettytex--preview-enable prettytex-org--backend)
+    (prettytex--use-handlers 'prettytex-org--handlers)
     (add-function :around (local 'font-lock-fontify-region-function)
                   #'org-pretty-math--font-lock)
     (add-hook 'before-change-functions #'org-pretty-math--preview-invalidate nil t)

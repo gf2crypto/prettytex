@@ -274,9 +274,11 @@
           (remove-overlays (point-min) (point-max) 'org-pretty-math-appearance t)
           (jit-lock-refontify))))))
 
-(add-hook 'prettytex--structure-changed-hook #'org-pretty-math--refresh-block-rules)
+(defconst org-pretty-math--appearance-handlers
+  '((prettytex--structure-changed-hook org-pretty-math--refresh-block-rules)))
 
 (defun org-pretty-math--appearance-off ()
+  (prettytex--release-handlers 'org-pretty-math--appearance-handlers)
   (remove-hook 'change-major-mode-hook #'org-pretty-math--appearance-off t)
   (remove-hook 'post-command-hook #'org-pretty-math--appearance-move t)
   (remove-hook 'after-change-functions #'org-pretty-math--appearance-change t)
@@ -329,6 +331,7 @@
             (cons (local-variable-p 'org-hide-emphasis-markers) org-hide-emphasis-markers))
       (setq-local org-hide-emphasis-markers t)
       (font-lock-flush))
+    (prettytex--use-handlers 'org-pretty-math--appearance-handlers)
     (add-hook 'post-command-hook #'org-pretty-math--appearance-move nil t)
     (add-hook 'after-change-functions #'org-pretty-math--appearance-change 80 t)
     (add-hook 'change-major-mode-hook #'org-pretty-math--appearance-off nil t)

@@ -355,19 +355,17 @@ names explicitly.  On ambiguity leave the remaining paragraph in source."
 
 ;; TeX-fold creates overlays without editing or refontifying the underlying
 ;; text.  Its commands can run after we have already rendered the formula.
-(with-eval-after-load 'tex-fold
-  (advice-add 'TeX-fold-make-overlay :after #'prettytex-latex--yield)
-  (advice-add 'TeX-fold-remove-overlays :before #'prettytex-latex--unfold))
+(defconst prettytex-latex--handlers
+  '((TeX-fold-make-overlay prettytex-latex--yield :after)
+    (TeX-fold-remove-overlays prettytex-latex--unfold :before)
+    (preview-toggle prettytex-latex--preview-changed :after)
+    (preview-delete prettytex-latex--preview-changed :before)))
 
 (defun prettytex-latex--preview-changed (ov &rest _)
   (when (and (bound-and-true-p prettytex-latex-mode)
              (eq (overlay-buffer ov) (current-buffer)))
     (prettytex-latex--yield (overlay-start ov) (overlay-end ov))
     (jit-lock-refontify (overlay-start ov) (overlay-end ov))))
-
-(with-eval-after-load 'preview
-  (advice-add 'preview-toggle :after #'prettytex-latex--preview-changed)
-  (advice-add 'preview-delete :before #'prettytex-latex--preview-changed))
 
 (defun prettytex-latex--fontified (beg end &rest _)
   (when (and (bound-and-true-p prettify-symbols-mode)
@@ -392,6 +390,7 @@ names explicitly.  On ambiguity leave the remaining paragraph in source."
    :rescan #'prettytex--master-queue))
 
 (defun prettytex-latex--disable ()
+  (prettytex--release-handlers 'prettytex-latex--handlers)
   (when (bound-and-true-p prettytex-latex-appearance-mode)
     (prettytex-latex-appearance-mode -1))
   (prettytex--master-stop)
@@ -419,6 +418,7 @@ Use `prettytex-set-display' to switch between Pretty, Hybrid and Source."
     (user-error "Another PrettyTeX adapter is active"))
    ((not prettytex--adapter)
     (prettytex--preview-enable prettytex-latex--backend)
+    (prettytex--use-handlers 'prettytex-latex--handlers)
     (add-function :after (local 'font-lock-fontify-region-function) #'prettytex-latex--fontified)
     (add-hook 'before-change-functions #'prettytex-latex--before-change nil t)
     (add-hook 'change-major-mode-hook #'prettytex-latex--disable nil t)

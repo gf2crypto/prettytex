@@ -358,10 +358,12 @@ minor mode also revokes it.  This command does not select Hybrid."
         (prettytex--preview-clear)
         (jit-lock-refontify)))))
 
-(add-hook 'enable-theme-functions #'prettytex--preview-theme-changed)
-(add-hook 'disable-theme-functions #'prettytex--preview-theme-changed)
+(defconst prettytex--preview-handlers
+  '((enable-theme-functions prettytex--preview-theme-changed)
+    (disable-theme-functions prettytex--preview-theme-changed)))
 
 (defun prettytex--preview-enable (backend)
+  (prettytex--use-handlers 'prettytex--preview-handlers)
   (setq prettytex--backend backend
         prettytex--preview-cache (make-hash-table :test #'equal)
         prettytex--preview-failures (make-hash-table :test #'equal))
@@ -369,6 +371,7 @@ minor mode also revokes it.  This command does not select Hybrid."
   (add-hook 'kill-buffer-hook #'prettytex--preview-disable nil t))
 
 (defun prettytex--preview-disable ()
+  (prettytex--release-handlers 'prettytex--preview-handlers)
   (remove-hook 'window-scroll-functions #'prettytex--preview-schedule t)
   (remove-hook 'kill-buffer-hook #'prettytex--preview-disable t)
   (prettytex--preview-clear)

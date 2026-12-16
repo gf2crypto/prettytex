@@ -1,17 +1,23 @@
 ;;; init.el --- Opt-in integration for an existing Emacs -*- lexical-binding: t; -*-
 
-;; Load this file from the checkout.  It does not open a buffer, change the
-;; theme, install packages, or modify any configuration file.
+;; Replacement for the old org-pretty-math/examples/init.el in a fresh Emacs.
+(when (and (featurep 'org-pretty-math-registry) (not (featurep 'prettytex-registry)))
+  (user-error "Restart Emacs without the old org-pretty-math before loading PrettyTeX"))
+
+(defvar prettytex-example-rules-file nil
+  "Absolute path to a trusted replacement for the bundled personal rules.")
+
 (let ((root (expand-file-name "../" (file-name-directory (or load-file-name buffer-file-name)))))
   (add-to-list 'load-path root)
   (require 'org-pretty-math)
   (require 'org-pretty-math-typography)
   (require 'org-pretty-math-appearance)
-  (org-pretty-math-reload-commands (expand-file-name "org-pretty-math-user.el" root)))
+  (prettytex-reload-commands
+   (or prettytex-example-rules-file (expand-file-name "prettytex-user.el" root))))
 
 (defcustom org-pretty-math-default-display 'hybrid
   "Math display selected by `my/org-pretty-math-setup'.
-Hybrid can run LaTeX automatically.  Use it only with trusted documents."
+Hybrid requires explicit trust for previews in each buffer."
   :group 'org-pretty-math
   :type '(choice (const hybrid) (const pretty) (const source)))
 
@@ -24,12 +30,15 @@ Hybrid can run LaTeX automatically.  Use it only with trusted documents."
 (defun my/org-pretty-math-setup ()
   "Apply the configured math display and keep any active typography profile."
   (interactive)
-  (org-pretty-math-set-display org-pretty-math-default-display)
-  (unless org-pretty-math-typography-mode
-    (org-pretty-math-select-profile org-pretty-math-default-profile))
-  (unless org-pretty-math-appearance-mode
-    (org-pretty-math-appearance-mode 1)))
+  ;; Org also runs mode hooks in temporary buffers when expanding INCLUDE.
+  (unless (bound-and-true-p org-export-current-backend)
+    (org-pretty-math-set-display org-pretty-math-default-display)
+    (unless org-pretty-math-typography-mode
+      (org-pretty-math-select-profile org-pretty-math-default-profile))
+    (unless org-pretty-math-appearance-mode
+      (org-pretty-math-appearance-mode 1))))
 
 (add-hook 'org-mode-hook #'my/org-pretty-math-setup 90)
+(add-hook 'LaTeX-mode-hook #'prettytex-latex-mode 90)
 
 ;;; init.el ends here

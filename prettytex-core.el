@@ -435,11 +435,44 @@ Nil selects source in Pretty and LaTeX in Hybrid."
           (funcall rescan))
         (prettytex--reset-notation)))))
 
-(add-hook 'prettytex--rules-changed-hook #'prettytex--rules-changed)
+(defvar-local prettytex--handlers nil)
+
+(defun prettytex--handlers-active-p (group)
+  (cl-some (lambda (buf) (memq group (buffer-local-value 'prettytex--handlers buf)))
+           (buffer-list)))
+
+(defun prettytex--release-handlers (group)
+  "Remove GROUP's global hooks and advice when its last buffer detaches."
+  (when (memq group prettytex--handlers)
+    (setq prettytex--handlers (delq group prettytex--handlers))
+    (unless prettytex--handlers
+      (remove-hook 'kill-buffer-hook #'prettytex--release-all t)
+      (remove-hook 'change-major-mode-hook #'prettytex--release-all t))
+    (unless (prettytex--handlers-active-p group)
+      (pcase-dolist (`(,target ,fn ,where) (symbol-value group))
+        (if where (advice-remove target fn) (remove-hook target fn))))))
+
+(defun prettytex--release-all ()
+  (mapc #'prettytex--release-handlers prettytex--handlers))
+
+(defun prettytex--use-handlers (group)
+  "Subscribe this buffer to GROUP, a symbol naming (TARGET FN [WHERE]) entries.
+WHERE denotes advice.  Both add-hook and advice-add deduplicate named
+functions, including advice pending on an unloaded AUCTeX library."
+  (unless (memq group prettytex--handlers)
+    (push group prettytex--handlers)
+    (add-hook 'kill-buffer-hook #'prettytex--release-all nil t)
+    (add-hook 'change-major-mode-hook #'prettytex--release-all nil t)
+    (pcase-dolist (`(,target ,fn ,where) (symbol-value group))
+      (if where (advice-add target where fn) (add-hook target fn)))))
+
+(defconst prettytex--core-handlers
+  '((prettytex--rules-changed-hook prettytex--rules-changed)))
 
 (defun prettytex-core-stop ()
   "Detach the current adapter and discard only this buffer's display state."
   (when prettytex--adapter
+    (prettytex--release-handlers 'prettytex--core-handlers)
     (remove-hook 'text-scale-mode-hook #'prettytex--recenter t)
     (remove-hook 'window-scroll-functions #'prettytex--scroll t)
     (remove-hook 'prettytex--profile-changed-hook #'prettytex--reset-notation t)
@@ -456,6 +489,7 @@ Nil selects source in Pretty and LaTeX in Hybrid."
   (when prettytex--adapter (error "PrettyTeX adapter already active"))
   (setq prettytex--adapter adapter
         prettytex--cache (make-hash-table :test #'equal))
+  (prettytex--use-handlers 'prettytex--core-handlers)
   (add-hook 'text-scale-mode-hook #'prettytex--recenter nil t)
   (add-hook 'window-scroll-functions #'prettytex--scroll nil t)
   (add-hook 'prettytex--profile-changed-hook #'prettytex--reset-notation nil t)
