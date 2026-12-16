@@ -78,6 +78,89 @@
           (delete-region beg (point))
           (insert (make-string n ?\s)))))))
 
+(defun prettytex--tex-title (text)
+  "Accept literal titles and the literal key of a translation request."
+  (when text
+    (let ((title (string-trim text)))
+      (when (string-match (rx string-start "\\translate{" (group (+ alpha)) "}" string-end) title)
+        (setq title (match-string 1 title)))
+      (when (string-match-p (rx string-start (+ (or alnum space (any "-.,:’'"))) string-end) title)
+        title))))
+
+(defun prettytex--theorem-options (options)
+  "Extract simple key/value pairs from a thmtools declaration."
+  (let ((props (list :numbered t)))
+    (dolist (part (split-string (or options "") "," t "[ \t\n]+"))
+      (when (string-match (rx string-start (group (+ alpha)) (* space) "=" (* space)
+                              (group (+ (or nonl "\n"))) string-end) part)
+        (let ((key (match-string 1 part)) (value (match-string 2 part)))
+          (when (string-match (rx string-start "{" (group (* (not (any "{}")))) "}" string-end) value)
+            (setq value (match-string 1 value)))
+          (pcase key
+            ((or "name" "title") (setq props (plist-put props :title (prettytex--tex-title value))))
+            ("numbered" (setq props (plist-put props :numbered
+                                              (not (member value '("no" "false"))))))
+            ("style" (setq props (plist-put props :style value)))
+            ((or "numberwithin" "parent" "within") (setq props (plist-put props :within value)))
+            ((or "numberlike" "sibling" "sharenumber")
+             (setq props (plist-put props :sibling value)))))))
+    props))
+
+(defun prettytex--environment-body (spec open close)
+  "Recognize a simple wrapper or a literal heading, never execute either body."
+  (when (and open close spec)
+    (let ((open (string-trim open)) (close (string-trim close)))
+      (cond
+       ((and (string-match (rx string-start "\\begin{" (group (+ (or alpha "*"))) "}"
+                               (group (? "[#1]")) string-end) open)
+             (equal close (concat "\\end{" (match-string 1 open) "}"))
+             (equal (not (equal (match-string 2 open) "")) (and (plist-get spec :argument) t)))
+        (append (list :wrap (match-string 1 open)) spec))
+       ((and (not (plist-get spec :argument)) (string-empty-p close)
+             (string-match (rx string-start (? "\\noindent" (* space))
+                               "\\" (group (or "textbf" "textit" "emph")) "{"
+                               (group (+ (not (any "{}")))) "}" (? "\\quad") string-end) open))
+        (let ((style (match-string 1 open)))
+          (when-let* ((title (prettytex--tex-title (match-string 2 open))))
+            (list :title (string-remove-suffix "." title) :style style :argument nil))))))))
+
+(defun prettytex--tex-environment (kind)
+  "Consume a declaration, returning (NAME . PROPS) or a blocked binding."
+  (let* ((star (eq (char-after) ?*))
+         (_ (when star (forward-char)))
+         (options (when (equal kind "declaretheorem") (prettytex--tex-group t)))
+         (name (prettytex--tex-group))
+         (props
+          (pcase kind
+            ("newtheorem"
+             (let* ((sibling (prettytex--tex-group t))
+                    (title (prettytex--tex-title (prettytex--tex-group)))
+                    (within (prettytex--tex-group t)))
+               (when title
+                 (list :title title :numbered (not star) :sibling sibling :within within
+                       :argument 'optional))))
+            ("declaretheorem"
+             (let ((parsed (prettytex--theorem-options (or options (prettytex--tex-group t)))))
+               (when (plist-get parsed :title)
+                 (append parsed '(:argument optional)))))
+            (_
+             (let* ((modern (string-match-p "Document" kind))
+                    (count (unless modern (prettytex--tex-group t)))
+                    (default (when count (prettytex--tex-group t)))
+                    (sig (if modern (prettytex--tex-group)
+                           (cond ((null count) "") ((equal count "0") "")
+                                 ((equal count "1") (if default "o" "m")))))
+                    (spec (pcase (and sig (string-trim sig))
+                            ("" '(:argument nil))
+                            ("m" '(:argument required))
+                            ("o" (list :argument 'optional :default default))
+                            ((and (pred stringp) (rx string-start "O{" (group (* (not (any "{}"))))
+                                                    "}" string-end))
+                             (list :argument 'optional :default (match-string 1 (string-trim sig)))))))
+               (prettytex--environment-body spec (prettytex--tex-group) (prettytex--tex-group)))))))
+    (when (and name (string-match-p (rx string-start (+ (or alpha "*" digit "@" "-")) string-end) name))
+      (cons name (or props '(:unsupported t))))))
+
 (defun prettytex-tex-events (source &optional located)
   "Extract ordered declarations and literal dependencies from SOURCE.
 With LOCATED, prefix events with their position and include scope markers.
@@ -95,7 +178,8 @@ Never interpret code in SOURCE."
              ((eq (char-before) ?}) (when located (push (list pos 'leave "group") events)))
              ((and located (looking-at-p
                             (rx (* space) "\\" (or "def" "newcommand" "renewcommand" "providecommand"
-                                                    "input" "begingroup" "DeclareMathOperator"))))
+                                                    "input" "begingroup" "DeclareMathOperator" "newtheorem"
+                                                    "newenvironment" "renewenvironment" "declaretheorem"))))
               (push (list pos 'enter "group") events))
              (t (backward-char) (prettytex--tex-group))))
            ((string-prefix-p "if" kind) (cl-incf conditional))
@@ -108,6 +192,11 @@ Never interpret code in SOURCE."
               (if (and (equal env "document") (equal kind "end"))
                   (goto-char (point-max))
                 (push (list pos (if (equal kind "begin") 'enter 'leave) env) events))))
+           ((member kind '("newtheorem" "declaretheorem" "newenvironment" "renewenvironment"
+                           "NewDocumentEnvironment" "RenewDocumentEnvironment"
+                           "DeclareDocumentEnvironment"))
+            (when-let* ((entry (prettytex--tex-environment kind)))
+              (when located (push (list pos 'environment (car entry) (cdr entry)) events))))
            ((equal kind "SetKwFunction")
             ;; algorithm2e defines a function name with an optional call
             ;; argument.  Keep only literal names, never TeX in the label.

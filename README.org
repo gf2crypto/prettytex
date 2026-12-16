@@ -115,14 +115,64 @@ PrettyTeX покажет обозначения статьи. Если выбо�
 буфере. Чтобы сохранить фон темы, задайте =prettytex-light-profiles=
 значение =nil= и заново выберите профиль. Команда =M-x prettytex-toggle-reading=
 включает Reading, а при повторном вызове возвращает предыдущее оформление.
-В Org Reading также сокращает служебную разметку. В LaTeX сохраняются
-маркеры окружений. Команда =M-x prettytex-reset-typography= возвращает
+В Org Reading также сокращает служебную разметку. В LaTeX за маркеры
+окружений отвечает [[#latex-structure][отдельный режим]]. Команда =M-x prettytex-reset-typography= возвращает
 исходное оформление.
 
 Настройки можно сохранить через =M-x prettytex-save-profile= и применить
 в другом буфере через =M-x prettytex-load-profile=. Для собственных
 профилей доступны общие настройки =:faces= и отдельные списки =:org-faces=
 и =:latex-faces=. [[file:ANALYSIS.org::#shared-typography][В отчёте]] приведены результаты сравнения двух форматов.
+
+* Как читать заголовки, доказательства и ссылки в LaTeX
+:PROPERTIES:
+:CUSTOM_ID: latex-structure
+:END:
+
+Откройте [[file:examples/singleton/chapters/general.tex][главу статьи]] с включённым =prettytex-latex-mode=. Выберите
+Pretty или Hybrid и выполните =M-x prettytex-latex-appearance-mode=.
+Поставьте курсор на строку после заголовка. Вместо команды
+=\section[Codes]{Linear codes over a finite field}= останется полный
+заголовок. Короткий вариант =Codes= по-прежнему попадёт в оглавление
+при сборке.
+
+1. В первом абзаце поставьте курсор на слово =distinct=. Откроется
+   внутренняя команда =\emph{distinct}=, а весь фрагмент останется
+   полужирным. Выйдите за закрывающую скобку, чтобы увидеть результат.
+2. Найдите пример с заголовком =Example (Repetition code).= Название
+   взято из [[file:examples/singleton/notation.sty][notation.sty]]. Номер примера PrettyTeX не вычисляет.
+3. В строке после примера =\ref{ex:rep}= покажет номер, только если
+   сохранились актуальные файлы последней сборки статьи. Если их нет,
+   останется сама команда. Для поиска номера TeX не запускается.
+4. В [[file:examples/singleton/chapters/binary.tex][главе конспекта]] последнее доказательство уже содержит =\qedhere=.
+   PrettyTeX не добавит второй знак окончания.
+
+При переходе в Source видна вся разметка. Повторный вызов
+=M-x prettytex-latex-appearance-mode= отключает оформление структуры
+и сохраняет отображение математики. Группы правил можно выбрать через
+=M-x customize-option= для =prettytex-latex-appearance-features=.
+
+** Как добавить собственное окружение
+
+Если в статье среда =thm= означает теорему, её можно зарегистрировать
+в личной конфигурации после загрузки =prettytex=. Ручное правило
+имеет приоритет над определением из документа.
+
+#+begin_src emacs-lisp :eval never
+(prettytex-register-environment "thm" :title "Теорема" :role 'theorem :end-display nil)
+(prettytex-register-environment "demo" :title "Доказательство" :role 'proof :end-display "□")
+(prettytex-register-text-command "\\keyword" :face 'bold :prefix "«" :suffix "»")
+#+end_src
+
+В LaTeX =\begin{thm}[Граница Синглтона]= будет выглядеть как
+«Теорема (Граница Синглтона).». Для названия в обязательном аргументе
+задайте =:argument 'required=, при отсутствии аргумента — =:argument nil=.
+Чтобы оставить завершающий маркер, укажите =:end-display 'source=.
+В Org правила окружений действуют для одноимённых блоков при включённом
+=org-pretty-math-appearance-mode= с оформлением блоков.
+
+[[file:ANALYSIS.org::#latex-structure][В отчёте]] приведены поддержанные декларации, условия показа номеров
+и результаты сравнения ссылок с двумя PDF.
 
 * Как включить предпросмотр сложных формул
 :PROPERTIES:

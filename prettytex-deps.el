@@ -117,6 +117,8 @@ Each visit records only positions at which effective definitions change."
             (`(rule ,name ,rule ,provide)
              (unless (and provide (or (assoc name bindings) (prettytex--known-p name)))
                (push (list name rule file pos) bindings)))
+            (`(environment ,name ,props)
+             (push (list (cons 'environment name) props file pos) bindings))
             (`(file ,name ,ext)
              (if-let* ((child (prettytex--local-path dir name ext)))
                  (when-let* ((data (prettytex--load-node graph child path)))
@@ -141,7 +143,7 @@ Return (RULES SOURCES PROFILE).  A profile may replace a TeX convention."
         (prettytex--auto-rules nil)
         (prettytex-preamble-profile nil))
     (dolist (entry bindings)
-      (unless (gethash (car entry) rules)
+      (when (and (stringp (car entry)) (not (gethash (car entry) rules)))
         (puthash (car entry) (cadr entry) rules)
         (puthash (car entry) (cddr entry) sources)))
     (let ((profile (when prettytex-auto-profile-function

@@ -14,30 +14,14 @@
   "Optional presentation of Org markup."
   :group 'org)
 
-(defcustom org-pretty-math-block-language 'auto
-  "Choose label language from the document or explicitly."
-  :type '(choice (const auto) (const ru) (const en)))
-(defcustom org-pretty-math-block-labels
-  '(("definition" "Определение" "Definition" org-pretty-math-definition-face)
-    ("theorem" "Теорема" "Theorem" org-pretty-math-theorem-face)
-    ("lemma" "Лемма" "Lemma" org-pretty-math-lemma-face)
-    ("proposition" "Предложение" "Proposition" org-pretty-math-proposition-face)
-    ("corollary" "Следствие" "Corollary" org-pretty-math-corollary-face)
-    ("problem" "Задача" "Problem" org-pretty-math-problem-face)
-    ("proof" "Доказательство" "Proof" org-pretty-math-proof-face)
-    ("remark" "Замечание" "Remark" org-pretty-math-remark-face)
-    ("exmpl" "Пример" "Example" org-pretty-math-example-face))
-  "Names of special blocks with Russian and English titles and label faces."
-  :type '(repeat (list string string string face)))
+(require 'prettytex-environments)
+
 (defcustom org-pretty-math-block-start 'label
   "How to show beginning lines."
   :type '(choice (const label) (const source) (const hide)))
 (defcustom org-pretty-math-block-end 'hide
   "How to show closing lines."
   :type '(choice (const hide) (const source) (const label)))
-(defcustom org-pretty-math-proof-end "□"
-  "End mark for proofs.  Nil disables it."
-  :type '(choice (const nil) string))
 (defcustom org-pretty-math-block-border t
   "Show a left rule in the color of the block heading."
   :type 'boolean)
@@ -51,26 +35,6 @@
               (const drawers) (const comments) (const emphasis)
               (const metadata) (const prose)))
 
-(defface org-pretty-math-theorem-face '((t :inherit (success default) :weight bold))
-  "Theorem heading.")
-(defface org-pretty-math-definition-face '((t :inherit (font-lock-type-face default) :weight bold))
-  "Definition heading.")
-(defface org-pretty-math-lemma-face '((t :inherit org-pretty-math-theorem-face))
-  "Lemma heading.")
-(defface org-pretty-math-proposition-face '((t :inherit org-pretty-math-theorem-face))
-  "Proposition heading.")
-(defface org-pretty-math-corollary-face '((t :inherit org-pretty-math-theorem-face))
-  "Corollary heading.")
-(defface org-pretty-math-problem-face '((t :inherit (font-lock-constant-face default) :weight bold))
-  "Problem heading.")
-(defface org-pretty-math-proof-face '((t :inherit default :slant italic))
-  "Proof heading.")
-(defface org-pretty-math-proof-end-face '((t :inherit default :slant normal))
-  "End mark, kept upright even when the proof heading is italic.")
-(defface org-pretty-math-remark-face '((t :inherit (font-lock-constant-face default) :slant italic))
-  "Remark heading.")
-(defface org-pretty-math-example-face '((t :inherit org-pretty-math-remark-face))
-  "Example heading.")
 (defface org-pretty-math-block-border-face '((t nil))
   "Optional override for the color of all block borders.")
 
@@ -115,7 +79,7 @@
        (save-excursion
          (goto-char (or (org-element-property :contents-begin block) (point)))
          (not (re-search-forward
-               (rx (or "□" "∎" "▯" (seq "\\" (or "qed" "qedhere" "square" "Box") word-end)))
+               prettytex--proof-mark-regexp
                (or (org-element-property :contents-end block) (point)) t)))
        org-pretty-math-proof-end))
 
@@ -139,9 +103,15 @@
          (propertize "│ " 'face style))))
    (make-string org-pretty-math-block-indent ?\s)))
 
+(defun org-pretty-math--block-rule (name)
+  (when (or (assoc name org-pretty-math-block-labels)
+            (assoc name prettytex-environment-rules))
+    (let ((org-pretty-math-block-language (if org-pretty-math--labels-ru 'ru 'en)))
+      (prettytex--resolve-environment name nil))))
+
 (defun org-pretty-math--decorate-block (block beg end compact)
   (when-let* ((name (downcase (org-element-property :type block)))
-              (entry (assoc name org-pretty-math-block-labels))
+              (entry (org-pretty-math--block-rule name))
               ;; Org includes affiliated keywords and trailing blank lines.
               (start (org-element-property :post-affiliated block))
               ((>= beg start))
@@ -149,11 +119,18 @@
                    (looking-at-p "[ \t]*#\\+end_"))))
     (let* ((open (= beg start))
            (close (and (not open) (>= beg (or (org-element-property :contents-end block) start))))
+           (custom-end (and close (plist-member entry :end-display)))
+           (ending (plist-get entry :end-display))
            (style (cond (open org-pretty-math-block-start)
+                        (custom-end (if (eq ending 'source) 'source 'hide))
                         (close org-pretty-math-block-end)))
-           (face (nth 3 entry))
-           (title (nth (if org-pretty-math--labels-ru 1 2) entry))
-           (mark (and close (equal name "proof") (org-pretty-math--proof-mark block)))
+           (face (plist-get entry :face))
+           (title (plist-get entry :title))
+           (mark (cond ((and close (plist-get entry :proof))
+                        (let ((org-pretty-math-proof-end
+                               (if custom-end ending org-pretty-math-proof-end)))
+                          (org-pretty-math--proof-mark block)))
+                       (custom-end ending)))
            (label (cond ((eq style 'source) nil)
                         (mark mark)
                         ((eq style 'hide) "")
@@ -287,6 +264,17 @@
                      (min (point-max) (1+ (line-end-position))))))
         (remove-overlays from to 'org-pretty-math-appearance t)
         (jit-lock-refontify from to)))))
+
+(defun org-pretty-math--refresh-block-rules ()
+  (dolist (buffer (buffer-list))
+    (with-current-buffer buffer
+      (when org-pretty-math-appearance-mode
+        (save-restriction
+          (widen)
+          (remove-overlays (point-min) (point-max) 'org-pretty-math-appearance t)
+          (jit-lock-refontify))))))
+
+(add-hook 'prettytex--structure-changed-hook #'org-pretty-math--refresh-block-rules)
 
 (defun org-pretty-math--appearance-off ()
   (remove-hook 'change-major-mode-hook #'org-pretty-math--appearance-off t)

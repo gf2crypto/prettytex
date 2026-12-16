@@ -375,9 +375,12 @@ CONFLICT checks for incompatible display properties on BEG through END."
     (widen)
     (remove-overlays (point-min) (point-max) 'org-pretty-math t)))
 
+(defvar-local prettytex--before-refresh-hook nil)
+
 (defun prettytex--refresh (&optional keep-previews)
   "Refresh visible math first.  KEEP-PREVIEWS retains compatible preview jobs."
   (prettytex--clear keep-previews)
+  (run-hooks 'prettytex--before-refresh-hook)
   (when (memq prettytex-display '(pretty hybrid))
     (jit-lock-refontify)
     ;; Resolve an actual glyph before char-displayable-p looks up fallback

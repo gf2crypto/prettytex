@@ -35,11 +35,13 @@
                        "ProvideDocumentCommand" "DeclareDocumentCommand"
                        "newenvironment" "renewenvironment" "NewDocumentEnvironment"
                        "RenewDocumentEnvironment" "DeclareDocumentEnvironment"
-                       "def" "edef" "gdef" "xdef" "newtheorem" "label" "url" "path"))
+                       "def" "edef" "gdef" "xdef" "newtheorem" "declaretheorem" "label" "url" "path"))
       (not (in "a-zA-Z@"))))
 
 (defvar-local prettytex-latex--excluded nil
   "Sorted vector of marker pairs for definitions, code and document boundaries.")
+(defvar-local prettytex-latex--pairs []
+  "Matched environment boundaries in buffer order.")
 (defvar-local prettytex-latex--structure-changed nil)
 (defvar-local prettytex-latex--delimiter-changed nil)
 
@@ -98,7 +100,7 @@
             (code (append (LaTeX-verbatim-environments)
                           '("Verbatim" "Verbatim*" "lstlisting" "lstlisting*"
                             "minted" "minted*" "comment" "alltt" "code")))
-            spans class body)
+            spans class body stack pairs)
         (while (re-search-forward prettytex-latex--structural nil t)
           (let ((start (match-beginning 0)) (name (match-string-no-properties 1)))
             (goto-char (match-end 1))
@@ -111,17 +113,33 @@
                   (cond
                    ((equal env "document")
                     (if (equal name "begin")
-                        (setq body t spans (list (cons (point-min) (point))))
+                        (setq body t stack nil pairs nil spans (list (cons (point-min) (point))))
                       (push (cons start (point-max)) spans)
                       (goto-char (point-max))))
                    ((and (equal name "begin") (member env code))
                     (unless (re-search-forward
                              (concat "\\\\end[ \t]*{" (regexp-quote env) "}") nil t)
                       (goto-char (point-max)))
-                    (push (cons start (point)) spans)))))
+                    (push (cons start (point)) spans))
+                   ((not (bound-and-true-p prettytex-latex-appearance-mode)))
+                   ((equal name "begin")
+                    (push (list env start (point)) stack))
+                   ((and stack env (equal (caar stack) env))
+                    (let* ((open (pop stack))
+                           (bounds (list env (copy-marker (nth 1 open) t)
+                                         (copy-marker (nth 2 open)) (copy-marker start t)
+                                         (copy-marker (point)))))
+                      (push (cons (nth 1 bounds) bounds) pairs)
+                      (push (cons (nth 3 bounds) bounds) pairs)))
+                   (t (setq stack nil)))))
+               ((member name '("newtheorem" "declaretheorem"))
+                (prettytex--tex-environment name)
+                (push (cons start (point)) spans))
                (t (prettytex-latex--skip-command name)
                   (push (cons start (point)) spans))))))
         (when (and class (not body)) (setq spans (list (cons (point-min) (point-max)))))
+        (setq prettytex-latex--pairs
+              (vconcat (sort pairs (lambda (a b) (< (car a) (car b))))))
         (vconcat (mapcar (lambda (pair)
                            (cons (copy-marker (car pair) t) (copy-marker (cdr pair))))
                          (nreverse spans)))))))
@@ -318,9 +336,13 @@ names explicitly.  On ambiguity leave the remaining paragraph in source."
                      (overlay-get ov 'preview-state)))
                (overlays-in beg end))))
 
+(defvar-local prettytex-latex--yield-hook nil)
+(declare-function prettytex-latex-appearance-mode "prettytex-latex-appearance" (&optional arg))
+
 (defun prettytex-latex--yield (beg end &rest _)
   "Remove complete PrettyTeX overlays when another package takes over."
   (when (bound-and-true-p prettytex-latex-mode)
+    (run-hook-with-args 'prettytex-latex--yield-hook beg end)
     (dolist (ov (overlays-in beg end))
       (cond ((overlay-get ov 'org-pretty-math) (delete-overlay ov))
             ((overlay-get ov 'org-pretty-math-hybrid) (prettytex--preview-modified ov))))))
@@ -351,6 +373,9 @@ names explicitly.  On ambiguity leave the remaining paragraph in source."
   (when (and (bound-and-true-p prettify-symbols-mode)
              (text-property-not-all beg end 'composition nil))
     (dolist (ov (overlays-in beg end))
+      (when (and (overlay-buffer ov) (overlay-get ov 'prettytex-structure)
+                 (text-property-not-all (overlay-start ov) (overlay-end ov) 'composition nil))
+        (run-hook-with-args 'prettytex-latex--yield-hook (overlay-start ov) (overlay-end ov)))
       (when (and (overlay-get ov 'org-pretty-math)
                  (text-property-not-all (overlay-start ov) (overlay-end ov) 'composition nil))
         (delete-overlay ov)))))
@@ -367,13 +392,15 @@ names explicitly.  On ambiguity leave the remaining paragraph in source."
    :rescan #'prettytex--master-queue))
 
 (defun prettytex-latex--disable ()
+  (when (bound-and-true-p prettytex-latex-appearance-mode)
+    (prettytex-latex-appearance-mode -1))
   (prettytex--master-stop)
   (remove-function (local 'font-lock-fontify-region-function) #'prettytex-latex--fontified)
   (remove-hook 'before-change-functions #'prettytex-latex--before-change t)
   (remove-hook 'change-major-mode-hook #'prettytex-latex--disable t)
   (prettytex-core-stop)
   (prettytex--preview-disable)
-  (setq prettytex-latex--excluded nil prettytex-latex--last nil
+  (setq prettytex-latex--pairs [] prettytex-latex--excluded nil prettytex-latex--last nil
         prettytex-latex--through nil prettytex-latex--structure-changed nil))
 
 ;;;###autoload

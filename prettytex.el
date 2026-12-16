@@ -6,6 +6,9 @@
 ;;; Code:
 (require 'prettytex-hybrid)
 (autoload 'prettytex-org-mode "prettytex-org" nil t)
+(autoload 'prettytex-register-environment "prettytex-environments")
+(autoload 'prettytex-register-text-command "prettytex-environments")
+(autoload 'prettytex-latex-appearance-mode "prettytex-latex-appearance" nil t)
 (autoload 'prettytex-latex-mode "prettytex-latex" nil t)
 (autoload 'prettytex-define-profile "prettytex-typography" nil nil)
 (autoload 'prettytex-typography-mode "prettytex-typography" nil t)

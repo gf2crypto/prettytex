@@ -22,6 +22,8 @@
 (defvar-local prettytex--master-timer nil)
 (defvar-local prettytex--environments nil)
 (defvar-local prettytex--master-dirty nil)
+(defvar-local prettytex--build-files-function nil
+  "Optional reader of build outputs.  Return additional files to watch.")
 
 (defun prettytex--master-input ()
   (let ((value (bound-and-true-p TeX-master)))
@@ -208,7 +210,9 @@
              ((and (or (stringp (nth 2 input)) (cadr input)) prettytex-build-diagnostics)
               (message "PrettyTeX: %S" (car prettytex-build-diagnostics)))))
           (prettytex--watch
-           (cl-remove buffer-file-name (prettytex--graph-files graph) :key #'car :test #'equal)
+           (append (when prettytex--build-files-function
+                     (funcall prettytex--build-files-function graph))
+                   (cl-remove buffer-file-name (prettytex--graph-files graph) :key #'car :test #'equal))
            #'prettytex--master-rebuild)
           (prettytex--reset-notation))))))
 
@@ -231,7 +235,9 @@
   (rx "\\" (or "input" "include" "usepackage" "RequirePackage" "documentclass"
                "LoadClass" "newcommand" "providecommand" "renewcommand" "def"
                "DeclareMathOperator" "NewDocumentCommand" "DeclareRobustCommand"
-               "begingroup" "endgroup" "begin" "end" "SetKwFunction")))
+               "begingroup" "endgroup" "begin" "end" "SetKwFunction"
+               "newtheorem" "declaretheorem" "newenvironment" "renewenvironment"
+               "NewDocumentEnvironment" "RenewDocumentEnvironment" "DeclareDocumentEnvironment")))
 
 (defun prettytex--master-directive-p (beg end)
   (save-excursion

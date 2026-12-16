@@ -1,0 +1,340 @@
+;;; structure-test.el --- Check reversible LaTeX structure -*- lexical-binding: t; -*-
+
+(require 'profile-test)
+(require 'prettytex-latex-appearance)
+(defvar reftex-mode)
+(defvar reftex-label-alist)
+
+(defun prettytex-test-markers (&optional kind)
+  (sort (cl-remove-if-not
+         (lambda (ov) (and (overlay-get ov 'prettytex-structure)
+                           (or (not kind) (equal (overlay-get ov 'prettytex-structure) kind))))
+         (overlays-in (point-min) (point-max)))
+        (lambda (a b) (< (overlay-start a) (overlay-start b)))))
+
+(defun prettytex-test-markup (kind)
+  "Read the visible part of each command of KIND in source order."
+  (jit-lock-fontify-now)
+  (mapcar
+   (lambda (owner)
+     (let ((pos (overlay-start owner)) pieces)
+       (while (< pos (overlay-end owner))
+         (let ((part (cl-find-if (lambda (ov) (and (overlay-get ov 'prettytex-appearance)
+                                                   (stringp (overlay-get ov 'display))))
+                                 (overlays-at pos))))
+           (if part
+               (progn (push (overlay-get part 'display) pieces)
+                      (setq pos (overlay-end part)))
+             (push (string (char-after pos)) pieces)
+             (setq pos (1+ pos)))))
+       (apply #'concat (nreverse pieces))))
+   (prettytex-test-markers kind)))
+
+(ert-deftest prettytex-structure-declarations ()
+  (let* ((data (concat "\\newtheorem*{claim}{Claim}\n"
+                       "\\newtheorem{lem}[thm]{Lemma}\n"
+                       "\\newtheorem{defn}{Definition}[section]\n"
+                       "\\declaretheorem[style=plain, numberwithin=section,\n name=\\translate{Theorem}]{thm}\n"
+                       "\\declaretheorem[numbered=no, name={Special result}]{result*}\n"
+                       "\\newenvironment{demo}{\\begin{proof}}{\\end{proof}}\n"
+                       "\\renewenvironment{demo}{\\textbf{Test.}}{}\n"
+                       "\\NewDocumentEnvironment{claimof}{O{Code}}{\\begin{claim}[#1]}{\\end{claim}}\n"
+                       "\\newenvironment{mystery}{\\iftrue\\input{x}\\fi}{}\n"
+                       "% \\newtheorem{fake}{False}\n"))
+         (events (mapcar #'cdr (prettytex-tex-events data t)))
+         (props (lambda (key) (caddr (cl-find key events :key #'cadr :test #'equal)))))
+    (should (length= events 9))
+    (should (cl-every (lambda (ev) (eq (car ev) 'environment)) events))
+    (should-not (plist-get (funcall props "claim") :numbered))
+    (should (equal "thm" (plist-get (funcall props "lem") :sibling)))
+    (should (equal "section" (plist-get (funcall props "defn") :within)))
+    (should (equal "Theorem" (plist-get (funcall props "thm") :title)))
+    (should (equal "plain" (plist-get (funcall props "thm") :style)))
+    (should-not (plist-get (funcall props "result*") :numbered))
+    (should (equal "Code" (plist-get (funcall props "claimof") :default)))
+    (should (plist-get (funcall props "mystery") :unsupported))))
+
+(ert-deftest prettytex-structure-nested-edit ()
+  (dolist (fold '(nil t))
+    (prettytex-test-latex
+        (concat "Start.\n\\section[Short]{Long title}\n"
+                "A \\textbf{outer \\emph{inner} and $x_1$} tail.\n"
+                "{\\Large Big} and \\textsc{Title}. \\underline{line}\n")
+      (require 'tex-fold)
+      (when fold (TeX-fold-mode 1))
+      (buffer-enable-undo)
+      (set-buffer-modified-p nil)
+      (let ((source (buffer-string)) (history buffer-undo-list))
+        (prettytex-latex-appearance-mode 1)
+        (should (equal (prettytex-test-markup "section") '("Long title")))
+        (should (equal (prettytex-test-markup "textbf") '("outer inner and $x_1$")))
+        (should (equal (prettytex-test-markup 'size) '("Big")))
+        (should (equal (prettytex-test-markup "textsc") '("TITLE")))
+        (should (equal (prettytex-test-markup "underline") '("line")))
+        (should (length= (prettytex-test-math) 1))
+        (should (eq history buffer-undo-list))
+        (should-not (buffer-modified-p))
+        (search-forward "inner")
+        (backward-char)
+        (prettytex--structure-move)
+        (should (equal (prettytex-test-markup "textbf") '("outer \\emph{inner} and $x_1$")))
+        (insert "Z")
+        (undo-boundary)
+        (goto-char 1)
+        (prettytex--structure-move)
+        (should (equal (prettytex-test-markup "emph") '("inneZr")))
+        (undo-only)
+        (goto-char 1)
+        (prettytex--structure-move)
+        (should (equal source (buffer-string)))
+        (should (equal (prettytex-test-markup "emph") '("inner")))
+        (prettytex-set-display 'source)
+        (should-not (prettytex-test-markers))
+        (prettytex-set-display 'pretty)
+        (should (equal (prettytex-test-markup "section") '("Long title")))
+        (prettytex-latex-mode -1)
+        (should-not prettytex-latex-appearance-mode)
+        (should-not (cl-some (lambda (ov) (overlay-get ov 'prettytex-appearance))
+                             (overlays-in 1 (point-max))))
+        (should (eq (and TeX-fold-mode t) fold))
+        (should (equal source (buffer-string)))))))
+
+(ert-deftest prettytex-structure-environment-and-proof ()
+  (prettytex-test-latex
+      (concat "\\documentclass{article}\n\\newtheorem{thm}{Theorem}\n"
+              "\\declaretheorem[name=Remark,numbered=no]{remark*}\n"
+              "\\NewDocumentEnvironment{demo}{m}{\\begin{thm}[#1]}{\\end{thm}}\n"
+              "\\begin{document}\n\\begin{thm}[Singleton bound] Text.\\end{thm}\n"
+              "\\begin{remark*}A\\end{remark*}\n\\begin{demo}{Codes}B\\end{demo}\n"
+              "\\begin{proof}\nLine.\n\nLast.\n\\end{proof}\n"
+              "\\begin{proof}A\\qedhere\\end{proof}\n\\begin{proof}B\\qed\\end{proof}\n"
+              "\\begin{proof}C□\\end{proof}\n\\begin{proof}% \\qedhere\nD\\end{proof}\n"
+              "\\begin{unknown}X\\end{unknown}\n\\end{document}")
+    (prettytex-latex-appearance-mode 1)
+    (should (equal (prettytex-test-markup "thm") '("Theorem (Singleton bound)." "")))
+    (should (equal (prettytex-test-markup "remark*") '("Remark." "")))
+    (should (equal (prettytex-test-markup "demo") '("Theorem (Codes)." "")))
+    (should-not (prettytex-test-markup "unknown"))
+    (should (equal (prettytex-test-markup "proof")
+                   '("Proof." "□" "Proof." "" "Proof." "" "Proof." "" "Proof." "□")))
+    (search-forward "Last.")
+    (insert "\\qedhere")
+    (should (equal (cadr (prettytex-test-markup "proof")) ""))
+    (delete-char -8)
+    (should (equal (cadr (prettytex-test-markup "proof")) "□"))))
+
+(ert-deftest prettytex-structure-commands-and-protection ()
+  (let ((prettytex-text-command-rules nil))
+    (prettytex-register-text-command "\\keyword" :face 'bold :prefix "«" :suffix "»")
+    (prettytex-test-latex
+        (concat "\\documentclass{article}\\newcommand{\\foo}{\\textit{preamble}}\n"
+                "\\begin{document}\n% \\textit{comment}\n\\verb|\\textit{literal}|\n"
+                "\\begin{verbatim}\n\\textit{verbatim}\n\\end{verbatim}\n"
+                "\\newcommand{\\foo}{\\textit{definition}}\n$\\textit{math}$\n"
+                "\\keyword{Word}\\footnote{Details} \\caption[Short]{Long}\n"
+                "\\begin{itemize}\n\\item one\n\\item[Title] two\n\\end{itemize}\n"
+                "\\textit{ok} \\textit{incomplete\n\\end{document}")
+      (prettytex-latex-appearance-mode 1)
+      (should (equal (prettytex-test-markup "keyword") '("«Word»")))
+      (should (equal (prettytex-test-markup "caption") '("Caption. Long")))
+      (should (equal (prettytex-test-markup "footnote") '("〔Details〕")))
+      (should (equal (prettytex-test-markup "textit") '("ok")))
+      (should (equal (prettytex-test-markup "item") '("•" "Title")))
+      (should (length= (prettytex-test-markers 'comments) 1)))))
+
+(ert-deftest prettytex-structure-build-selection ()
+  (prettytex-test-project
+    (let ((prettytex-environment-rules nil))
+      (dolist (pair '(("a" "Theorem") ("b" "Lemma")))
+        (prettytex-test--write (concat (car pair) ".tex")
+                               (concat "\\documentclass{" (car pair) "}\n\\begin{document}\n"
+                                       "\\input{part}\n\\end{document}"))
+        (prettytex-test--write (concat (car pair) ".cls") (concat "\\RequirePackage{" (car pair) "}"))
+        (prettytex-test--write (concat (car pair) ".sty")
+                               (concat "\\newtheorem{thm}{" (cadr pair) "}")))
+      (prettytex-test--write "part.tex" "A \\begin{thm}B\\end{thm}.")
+      (with-current-buffer (prettytex-test--open "part.tex")
+        (prettytex-latex-appearance-mode 1)
+        (should-not (prettytex-test-markup "thm"))
+        (prettytex-select-master "a")
+        (should (equal (prettytex-test-markup "thm") '("Theorem." "")))
+        (prettytex-select-master "b")
+        (should (equal (prettytex-test-markup "thm") '("Lemma." "")))
+        (prettytex-register-environment "thm" :role 'theorem :title "Теорема" :end-display "◇")
+        (should (equal (prettytex-test-markup "thm") '("Теорема." "◇")))))))
+
+(ert-deftest prettytex-structure-number-sources ()
+  (prettytex-test-project
+    (dolist (name '("a" "b"))
+      (prettytex-test--write (concat name ".tex")
+                             "\\documentclass{article}\n\\begin{document}\n\\input{part}\n\\end{document}"))
+    (prettytex-test--write "part.tex"
+                           "See \\ref{thm:x}, \\eqref{eq}, \\autoref{thm:x}, \\cref{eq}, \\cite{k}.")
+    (prettytex-test--write "chapter.aux"
+                           (concat "\\newlabel{thm:x}{{2}{1}{}{theorem.2}{}}\n"
+                                   "\\newlabel{eq}{{3.4}{1}}\n\\newlabel{eq@cref}{{[equation][4][3]3.4}{}}\n"
+                                   "\\bibcite{k}{9}\n"))
+    (prettytex-test--write "a.aux" "\\relax\n\\@input{chapter.aux}\n")
+    (prettytex-test--write "b.aux" "\\newlabel{thm:x}{{7}{2}}\n")
+    (with-current-buffer (prettytex-test--open "part.tex")
+      (prettytex-latex-appearance-mode 1)
+      (cl-letf (((symbol-function 'start-process) (lambda (&rest _) (ert-fail "No TeX")))
+                ((symbol-function 'make-process) (lambda (&rest _) (ert-fail "No TeX"))))
+        (should-not (prettytex-test-markup 'ref))
+        (prettytex-select-master "a")
+        (should (equal (prettytex-test-markup 'ref) '("2")))
+        (should (equal (prettytex-test-markup 'eqref) '("(3.4)")))
+        (should (equal (prettytex-test-markup 'autoref) '("Theorem 2")))
+        (should (equal (prettytex-test-markup 'cref) '("eq. (3.4)")))
+        (should (equal (prettytex-test-markup 'cite) '("[9]")))
+        (prettytex-select-master "b")
+        (should (equal (prettytex-test-markup 'ref) '("7")))
+        (should-not (prettytex-test-markup 'cite))
+        (set-file-times "b.aux" (time-subtract (current-time) 80))
+        (prettytex--check-files (current-buffer))
+        (should-not (prettytex-test-markup 'ref))
+        (prettytex-select-master "a")
+        (should (equal (prettytex-test-markup 'ref) '("2")))
+        (delete-file "chapter.aux")
+        (prettytex--check-files (current-buffer))
+        (should-not (prettytex-test-markup 'ref))
+        (should (string-search "\\ref{thm:x}" (buffer-string)))))))
+
+(ert-deftest prettytex-structure-fold-and-outline ()
+  (prettytex-test-latex
+      (concat "Start.\n\\section{First}\n\\textbf{Keep} this.\n"
+              "\\subsection*{Next}\n\\footnote{Note}\n\\section{Last}\nDone.\n")
+    (require 'tex-fold)
+    (require 'reftex)
+    (outline-minor-mode 1)
+    (TeX-fold-mode 1)
+    (let ((text (buffer-string))
+          (level (save-excursion (search-forward "Next") (LaTeX-current-section))))
+      (prettytex-latex-appearance-mode 1)
+      (should (equal (prettytex-test-markup "section") '("First" "Last")))
+      (should (equal (prettytex-test-markup "subsection") '("Next")))
+      (goto-char 1)
+      (outline-next-heading)
+      (should (looking-at-p (regexp-quote "\\section{First}")))
+      (outline-hide-subtree)
+      (should (invisible-p (save-excursion (search-forward "Keep"))))
+      (outline-show-subtree)
+      (search-forward "Next")
+      (should (= level (LaTeX-current-section)))
+      (goto-char 1)
+      (TeX-fold-region 1 (point-max))
+      (let* ((pos (save-excursion (search-forward "Keep") (1- (point))))
+             (fold (seq-find (lambda (ov) (eq (overlay-get ov 'category) 'TeX-fold))
+                             (overlays-at pos))))
+        (should fold)
+        (should-not (prettytex-test-markup "textbf"))
+        (TeX-fold-clearout-buffer)
+        (should (equal (prettytex-test-markup "textbf") '("Keep")))
+        (TeX-fold-region 1 (point-max))
+        (prettytex-latex-mode -1)
+        (should (eq (get-char-property pos 'category) 'TeX-fold))
+        (should (and outline-minor-mode TeX-fold-mode))
+        (should (equal text (buffer-string)))))))
+
+(ert-deftest prettytex-structure-references-stale-or-ambiguous ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+                           "\\documentclass{article}\n\\begin{document}\nA \\ref{x} B.\n\\end{document}")
+    (prettytex-test--write "main.aux" "\\newlabel{x}{{1}{1}}\n\\newlabel{x}{{2}{2}}\n")
+    (with-current-buffer (prettytex-test--open "main.tex")
+      (prettytex-latex-appearance-mode 1)
+      (should-not (prettytex-test-markup 'ref))
+      (prettytex-test--write "main.aux" "\\newlabel{x}{{5}{1}}\n")
+      (prettytex--check-files (current-buffer))
+      (should (equal (prettytex-test-markup 'ref) '("5")))
+      (goto-char (point-max))
+      (insert "\n")
+      (should-not (prettytex-test-markup 'ref)))))
+
+(ert-deftest prettytex-structure-window ()
+  (save-window-excursion
+    (prettytex-test-latex
+        (concat "Heading.\n\\section{Codes}\nA \\textbf{word}.\n"
+                "\\begin{proof}Proof text.\\end{proof}\n")
+      (switch-to-buffer (current-buffer))
+      (prettytex-latex-appearance-mode 1)
+      (prettytex-select-profile 'paper)
+      (goto-char 1)
+      (jit-lock-fontify-now)
+      (redisplay t)
+      (should (equal (prettytex-test-markup "textbf") '("word")))
+      (let* ((ov (car (prettytex-test-markers "textbf")))
+             (short (when (display-graphic-p) (prettytex-test-formula-size ov))))
+        (search-forward "word")
+        (prettytex--structure-move)
+        (redisplay t)
+        (should (equal (prettytex-test-markup "textbf") '("\\textbf{word}")))
+        (when short
+          (let ((long (prettytex-test-formula-size ov)))
+            (message "Text command width, pretty %S source %S" short long)
+            (should (< (car short) (car long)))))
+        (goto-char 1)
+        (prettytex--structure-move)
+        (should (equal (prettytex-test-markup "textbf") '("word"))))
+      (prettytex-reset-typography)
+      (prettytex-latex-mode -1))))
+
+(ert-deftest prettytex-structure-shared-manual-rule ()
+  (require 'org-pretty-math-appearance)
+  (let ((prettytex-environment-rules nil))
+    (with-temp-buffer
+      (org-mode)
+      (insert "Text.\n#+begin_demo\nBody.\n#+end_demo\n\n"
+              "#+begin_demo\nExplicit □\n#+end_demo\n")
+      (goto-char 1)
+      (let ((text (buffer-string)))
+        (org-pretty-math-appearance-mode 1)
+        (jit-lock-fontify-now)
+        (prettytex-register-environment "demo" :role 'proof :title "Проверка" :end-display "□")
+        (jit-lock-fontify-now)
+        (let ((labels (mapcar (lambda (ov) (overlay-get ov 'org-pretty-math-label))
+                              (overlays-in 1 (point-max)))))
+          (should (= (cl-count "Проверка." labels :test #'equal) 2))
+          (should (= (cl-count "□" labels :test #'equal) 1)))
+        (org-pretty-math-appearance-mode -1)
+        (should (equal text (buffer-string)))))
+    (prettytex-test-latex "A \\begin{demo}Body\\end{demo}."
+      (prettytex-latex-appearance-mode 1)
+      (should (equal (prettytex-test-markup "demo") '("Проверка." "□"))))))
+
+(ert-deftest prettytex-structure-macro-scope ()
+  (prettytex-test-latex
+      (concat "Here.\n\\newtheorem{claim}{Claim}\n"
+              "\\begin{claim}A\\end{claim}\n"
+              "\\renewenvironment{claim}{\\unknown}{\\unknown}\n"
+              "\\begin{claim}B\\end{claim}\n"
+              "\\begin{theorem}X\\end{lemma}\n"
+              "\\texttt{code} \\textsl{term} \\textsf{sans} \\textrm{roman}\n")
+    (prettytex-latex-appearance-mode 1)
+    (should (equal (prettytex-test-markup "claim") '("Claim." "")))
+    (should-not (prettytex-test-markers "theorem"))
+    (dolist (name '("texttt" "textsl" "textsf" "textrm"))
+      (should (length= (prettytex-test-markers name) 1)))))
+
+(ert-deftest prettytex-structure-bibliography-versions ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+                           "\\documentclass{article}\n\\begin{document}\nA \\ref{thm:x} \\cite{book}.\n\\end{document}")
+    (prettytex-test--write "books.bib" "@book{book,title={A}}")
+    (prettytex-test--write "main.bbl" "\\bibitem{book} Book")
+    (prettytex-test--write "main.aux"
+                           "\\newlabel{thm:x}{{4}{1}}\n\\bibcite{book}{2}\n\\bibdata{books}\n")
+    (with-current-buffer (prettytex-test--open "main.tex")
+      (require 'reftex)
+      (let ((reftex-mode t) (reftex-label-alist '(("theorem" ?h "thm:"))))
+        (prettytex-latex-appearance-mode 1)
+        (should (equal (prettytex-test-markup 'cite) '("[2]")))
+        (should (equal (overlay-get (car (prettytex-test-markers 'ref)) 'help-echo)
+                       "thm:x (theorem)"))
+        (set-file-times "books.bib" (time-add (current-time) 5))
+        (prettytex--check-files (current-buffer))
+        (should-not (prettytex-test-markup 'cite))
+        (should (equal (prettytex-test-markup 'ref) '("4")))))))
+
+(provide 'structure-test)
+;;; structure-test.el ends here
