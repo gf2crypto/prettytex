@@ -308,20 +308,21 @@ On failure leave point after TOKEN so the usual inline scan continues."
     (when-let* ((item (prettytex-latex--at (point))))
       (goto-char (prettytex-fragment-beg item)))))
 
-(defun prettytex-latex--structural-edit-p (from to)
+(defun prettytex-latex--structural-edit-p (from to beg end)
   (goto-char from)
   (let ((case-fold-search nil))
     (or (and (save-excursion
                (re-search-forward
                 (rx "\\" (or "documentclass" (seq "begin" (* blank) "{document}"))) to t))
              'preamble)
-        (and prettytex-latex--excluded (prettytex-latex--excluded-end from))
+        (and prettytex-latex--excluded (prettytex-latex--excluded-end beg))
         (catch 'changed
           (while (re-search-forward prettytex-latex--structural to t)
-            (unless (and (member (match-string 1) '("begin" "end"))
-                         (save-excursion
-                           (goto-char (match-end 1))
-                           (member (prettytex--tex-group) prettytex-latex--math-environments)))
+            (unless (or (prettytex--untouched-directive-p (match-beginning 0) beg end)
+                        (and (member (match-string 1) '("begin" "end"))
+                             (save-excursion
+                               (goto-char (match-end 1))
+                               (member (prettytex--tex-group) prettytex-latex--math-environments))))
               (throw 'changed t)))))))
 
 (defun prettytex-latex--delimiter-edit-p (beg end)
@@ -337,14 +338,14 @@ On failure leave point after TOKEN so the usual inline scan continues."
             prettytex-latex--structure-changed
             (prettytex-latex--structural-edit-p
              (progn (goto-char beg) (line-beginning-position))
-             (progn (goto-char end) (line-end-position))))
+             (progn (goto-char end) (line-end-position)) beg end))
       ;; The changed line can be the second line of a declaration.
       (when prettytex-latex--structure-changed (setq prettytex--master-dirty t))
       (when (eq prettytex-display 'source) (setq prettytex-latex--excluded nil)))))
 
 (defun prettytex-latex--change-region (from to beg end)
   "Repair delimiter pairing across lines, including a deleted closing marker."
-  (let* ((new (prettytex-latex--structural-edit-p from to))
+  (let* ((new (prettytex-latex--structural-edit-p from to beg end))
          (structural (or new prettytex-latex--structure-changed)))
     (when structural (setq prettytex-latex--excluded nil))
     (when (or structural prettytex-latex--delimiter-changed

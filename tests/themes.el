@@ -102,6 +102,55 @@
                       (setq y next)))))))
         (olivetti-mode -1)))))
 
+(ert-deftest prettytex-latex-stable-window-while-editing ()
+  (skip-unless (display-graphic-p))
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (rename-buffer (generate-new-buffer-name "PrettyTeX editing test"))
+      (switch-to-buffer (current-buffer))
+      (insert "Above $a_i$ and $b^2$.\n\\[\\sum_{i=1}^n x_i\\]\n"
+              "Another line $y$.\nLast words $z$ and $b$.\n")
+      (goto-char 1)
+      (LaTeX-mode)
+      (visual-line-mode 1)
+      (setq-local olivetti-body-width 85)
+      (olivetti-mode 1)
+      (unwind-protect
+          (progn
+            (prettytex-select-preset 'edit)
+            (olivetti-set-buffer-windows)
+            (jit-lock-fontify-now)
+            ;; Finish initial rendering even on a cold font cache.
+            ;; Use the normal time budget for all subsequent edits.
+            (let ((prettytex-time-budget nil))
+              (prettytex--fontify (point-min) (point-max)))
+            (redisplay t)
+            (search-forward "Another")
+            (let* ((anchor (point))
+                   (xy (posn-x-y (posn-at-point anchor)))
+                   (above (cl-remove-if-not (lambda (ov) (overlay-get ov 'prettytex-math))
+                                            (overlays-in 1 anchor))))
+              (should (length= above 3))
+              (search-forward "Last ")
+              (should (get-char-property (save-excursion (search-forward "$z")) 'prettytex-math))
+              (dolist (part '("\n" "\\" "alpha" "\n" "1"))
+                (when (equal part "\\")
+                  (search-forward "$z")
+                  (prettytex--move)
+                  (should prettytex--current))
+                (insert part)
+                (prettytex--move)
+                (redisplay t)
+                (should (cl-every #'overlay-buffer above))
+                (should (equal xy (posn-x-y (posn-at-point anchor))))
+                (sit-for 0.18)
+                (prettytex--check-visible (current-buffer))
+                (redisplay t)
+                (should (cl-every #'overlay-buffer above))
+                (should (equal xy (posn-x-y (posn-at-point anchor)))))))
+        (olivetti-mode -1)))))
+
 (ert-deftest prettytex-presets-graphical-both-formats ()
   (skip-unless (display-graphic-p))
   (save-window-excursion

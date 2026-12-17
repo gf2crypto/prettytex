@@ -24,6 +24,78 @@
                                   (overlays-in (point-min) (point-max)))
                 (lambda (a b) (< (overlay-start a) (overlay-start b))))))
 
+(ert-deftest prettytex-latex-stable-neighbors ()
+  (prettytex-test-latex
+      "First $x$ and $a$.\nSecond $y$.\nLast words $z$ and $b$.\n"
+    (let ((all (prettytex-test-math)))
+      (should (equal all '("x" "a" "y" "z" "b")))
+      (search-forward "Last ")
+      (cl-letf (((symbol-function 'prettytex--render)
+                 (lambda (&rest _) (ert-fail "Rendered an unchanged neighbor"))))
+        (insert "\n")
+        (should (cl-every #'eq all (prettytex-test-math)))
+        (jit-lock-fontify-now)
+        (delete-char -1)
+        (jit-lock-fontify-now)
+        (should (cl-every #'eq all (prettytex-test-math)))
+        ;; Leave a queued edit for the next pass, when the closing
+        ;; dollar is temporarily escaped.
+        (insert "more ")
+        (search-forward "$z")
+        (prettytex--move)
+        (dolist (part '("\\" "alpha" "\n" "1"))
+          (insert part)
+          (prettytex--move)
+          (should (equal (prettytex-test-math) '("x" "a" "y" "b")))
+          (prettytex--fontify (point-min) (point-max))
+          (should (equal (prettytex-test-math) '("x" "a" "y" "b")))))
+      (end-of-line)
+      (prettytex--move)
+      (should (equal (prettytex-test-math) '("x" "a" "y" "zα1" "b"))))))
+
+(ert-deftest prettytex-latex-recheck-neighbor-context ()
+  (prettytex-test-latex "First $x$.\nNext $y$.\nLast $z$.\n"
+    (search-forward "Next ")
+    (insert "%")
+    (jit-lock-fontify-now)
+    (should (equal (prettytex-test-math) '("x" "z")))
+    (delete-char -1)
+    (backward-char)
+    (jit-lock-fontify-now)
+    (should (equal (prettytex-test-math) '("x" "y" "z")))
+    (search-forward "$y$")
+    (delete-char -1)
+    (should-not (member "y" (prettytex-test-math)))
+    (insert "$")
+    (jit-lock-fontify-now)
+    (should (equal (prettytex-test-math) '("x" "y" "z")))))
+
+(ert-deftest prettytex-latex-new-outer-delimiters ()
+  (prettytex-test-latex "Above $a$.\n$x$\nBelow $b$.\n"
+    (forward-line)
+    (insert "$")
+    (end-of-line)
+    (insert "$")
+    (jit-lock-fontify-now)
+    (should (equal (prettytex-test-math) '("a" "x" "b")))
+    (let ((ov (cdr (get-char-property-and-overlay (line-beginning-position)
+                                                   'prettytex-math))))
+      (should (overlay-get ov 'prettytex-standalone))
+      (should (= (point) (overlay-end ov))))))
+
+(ert-deftest prettytex-latex-newline-by-environment ()
+  (prettytex-test-latex
+      "Above $a$.\n\\begin{equation}\\label{eq:x}x\\end{equation}\nBelow $b$.\n"
+    (search-forward "\\label{eq:x}")
+    (insert "\n")
+    (should-not prettytex--master-timer)
+    (search-forward "\\end{equation}")
+    (insert "\n")
+    (should-not prettytex--master-timer)
+    (search-backward "eq:x")
+    (insert "new")
+    (should prettytex--master-timer)))
+
 (ert-deftest prettytex-latex-delimiters ()
   (prettytex-test-latex
       (concat "Cost \\$5 and $x_{i_{j}}$ or $$\\alpha$$.\n"

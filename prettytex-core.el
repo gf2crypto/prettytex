@@ -204,7 +204,8 @@ CONFLICT checks for incompatible display properties on BEG through END."
 (defun prettytex--show (fragment)
   "Choose one representation for FRAGMENT, leaving foreign overlays alone."
   (let ((beg (prettytex-fragment-beg fragment))
-        (end (prettytex-fragment-end fragment)))
+        (end (prettytex-fragment-end fragment))
+        (standalone (prettytex--standalone-p fragment)))
     (unless (or (invisible-p beg)
                 (when-let* ((conflict (prettytex-adapter-conflict prettytex--adapter)))
                   (funcall conflict beg end))
@@ -214,11 +215,12 @@ CONFLICT checks for incompatible display properties on BEG through END."
                 (tree (prettytex--parse-cached body beg))
                 (text (prettytex--render
                        tree (display-graphic-p)
-                       (and (eq (caar tree) 'grid-expression)
-                            (not (prettytex--standalone-p fragment)))))
+                       (and (eq (caar tree) 'grid-expression) (not standalone))))
                 ((not (string-empty-p text))))
           (let ((ov (make-overlay beg end nil t nil)))
             (overlay-put ov 'prettytex-math t)
+            (overlay-put ov 'prettytex-source-length (- end beg))
+            (overlay-put ov 'prettytex-standalone standalone)
             (when (string-match prettytex--algorithm-opener body)
               (overlay-put ov 'prettytex-pseudocode t)
               (unless (equal (match-string 1 body) "pchstack")
@@ -228,7 +230,7 @@ CONFLICT checks for incompatible display properties on BEG through END."
             ;; major mode.  The visible formula starts from the body face.
             (overlay-put ov 'face 'default)
             (overlay-put ov 'display text)
-            (when (and (display-graphic-p) (prettytex--standalone-p fragment))
+            (when (and (display-graphic-p) standalone)
               (when (memq (caar tree) '(rows grid-expression))
                 (overlay-put ov 'prettytex-lines (split-string text "\n")))
               (when (or prettytex-center-display (overlay-get ov 'prettytex-lines))
@@ -269,6 +271,43 @@ CONFLICT checks for incompatible display properties on BEG through END."
               (jit-lock-refontify beg end)))))
       (prettytex--schedule))))
 
+(defun prettytex--discard-display (ov)
+  (if (overlay-get ov 'prettytex-math)
+      (delete-overlay ov)
+    (funcall (prettytex-adapter-discard prettytex--adapter) ov)))
+
+(defun prettytex--matching-fragment (beg end)
+  "Return the fragment at BEG if it still ends at END."
+  (save-excursion
+    (goto-char beg)
+    (when-let* ((frag (funcall (prettytex-adapter-fragment prettytex--adapter) beg))
+                ((= end (prettytex-fragment-end frag))))
+      frag)))
+
+(defun prettytex--existing-display (beg preview)
+  "Return the display at BEG if its syntax still matches.
+Recheck context in the normal time-limited pass, without taking down
+the display while waiting for that pass or rerendering unchanged math."
+  (when-let* ((ov (or (cdr (get-char-property-and-overlay beg 'prettytex-math))
+                      (and preview (cdr (get-char-property-and-overlay beg preview))))))
+    (let ((start (overlay-start ov)) (end (overlay-end ov)))
+      (cond
+       ((or (not (overlay-get ov 'prettytex-recheck))
+            (< start (point-min)) (> end (point-max))) ov)
+       ((when-let* ((frag (prettytex--matching-fragment start end)))
+          (or (not (overlay-get ov 'prettytex-math))
+              (eq (overlay-get ov 'prettytex-standalone) (prettytex--standalone-p frag))))
+        (overlay-put ov 'prettytex-recheck nil)
+        ov)
+       ;; An older queued pass can run while the user is typing a
+       ;; backslash just before a closing dollar.  Wait for the pair
+       ;; to stabilize before interpreting later dollars.
+       ((and prettytex--current (<= (point-min) (car prettytex--current))
+             (<= (cdr prettytex--current) start)
+             (not (prettytex--matching-fragment (car prettytex--current)
+                                                (cdr prettytex--current)))) ov)
+       (t (prettytex--discard-display ov) nil)))))
+
 (defun prettytex--fontify (start end &optional continuing)
   "Process lines from START to END, or resume at START if CONTINUING."
   (when (and prettytex--adapter (memq prettytex-display '(pretty hybrid)))
@@ -298,10 +337,10 @@ CONFLICT checks for incompatible display properties on BEG through END."
                       (re-search-forward (prettytex-adapter-regexp prettytex--adapter) end t))
             (let* ((beg (match-beginning 0))
                    (resume (point))
+                   (existing (prettytex--existing-display beg preview))
                    ;; A revealed fragment has no overlay to update.  Recheck
                    ;; its context on exit, not for each letter typed.
-                   (fragment (unless (or (get-char-property beg 'prettytex-math)
-                                         (and preview (get-char-property beg preview))
+                   (fragment (unless (or existing
                                          (and prettytex-skip-hidden (invisible-p beg))
                                          (and prettytex--current
                                               (<= (car prettytex--current) beg)
@@ -312,6 +351,7 @@ CONFLICT checks for incompatible display properties on BEG through END."
                                  (goto-char beg)
                                  (funcall (prettytex-adapter-fragment prettytex--adapter) beg)))))
               (cond
+               (existing (goto-char (min (point-max) (overlay-end existing))))
                ((null fragment) (goto-char resume))
                ;; A non-math environment may contain inline math in Pretty.
                ((null (prettytex-fragment-body fragment))
@@ -319,6 +359,11 @@ CONFLICT checks for incompatible display properties on BEG through END."
                 (goto-char resume))
                (t
                 (let ((finish (prettytex-fragment-end fragment)))
+                  ;; A newly paired delimiter can enclose an old display,
+                  ;; for example when changing $x$ to $$x$$.
+                  (dolist (ov (overlays-in beg finish))
+                    (when (overlay-get ov 'prettytex-recheck)
+                      (prettytex--discard-display ov)))
                   (if (and (<= beg cursor) (< cursor finish))
                       (setq prettytex--current (cons beg finish))
                     (prettytex--show fragment))
@@ -362,10 +407,9 @@ CONFLICT checks for incompatible display properties on BEG through END."
         (setq prettytex--current nil)
         (when (<= (point-min) (car old) (point-max))
           (save-match-data
-            (save-excursion
-              (goto-char (car old))
-              (when-let* ((frag (funcall (prettytex-adapter-fragment prettytex--adapter) (point))))
-                (prettytex--show frag)))))))
+            (if-let* ((frag (prettytex--matching-fragment (car old) (cdr old))))
+                (prettytex--show frag)
+              (prettytex--invalidate-edit (car old) (min (point-max) (cdr old))))))))
     (dolist (ov (overlays-at (point)))
       (when (overlay-get ov 'prettytex-math)
         (setq prettytex--current (cons (overlay-start ov) (overlay-end ov)))
@@ -399,14 +443,15 @@ For a spanning cell, enter the first column of its span."
       (goto-char (+ beg offset))
       (prettytex--move))))
 
-(defun prettytex--change (beg end old-length)
-  (when (memq prettytex-display '(pretty hybrid))
+(defun prettytex--invalidate-edit (beg end)
+  "Invalidate changed source in BEG..END, retaining neighboring displays."
+  (save-excursion
     (let* ((from (save-excursion (goto-char beg) (line-beginning-position)))
            (to (save-excursion (goto-char end) (line-end-position)))
            (extend (prettytex-adapter-change-region prettytex--adapter))
            (range (and extend (save-excursion
                                 (save-match-data (funcall extend from to beg end)))))
-           removed)
+           affected)
       (when range (setq from (car range) to (cdr range)))
       ;; Removing only the intersecting part can split a display overlay
       ;; when a delimiter occupies a separate line.
@@ -415,21 +460,34 @@ For a spanning cell, enter the first column of its span."
         (dolist (ov (overlays-in from to))
           (when (or (overlay-get ov 'prettytex-math)
                     (and preview discard (overlay-get ov preview)))
-            (setq removed t
+            (setq affected t
                   from (min from (overlay-start ov))
                   to (max to (overlay-end ov)))
-            (if (overlay-get ov 'prettytex-math) (delete-overlay ov)
-              (funcall discard ov)))))
-      (let ((old prettytex--current))
-        (setq prettytex--current
-              (when (and old (< (car old) beg)
-                         (< (+ beg old-length) (cdr old)))
-                (cons (car old) (+ (cdr old) (- end beg old-length))))))
+            ;; The syntax range can be a whole paragraph.  Only the
+            ;; actual edit invalidates the displayed source immediately.
+            ;; A deletion at either edge can shorten an overlay without
+            ;; overlapping the remaining text.
+            (let ((a (overlay-start ov)) (b (overlay-end ov)))
+              (if (or (and (< a end) (< beg b))
+                      (and (overlay-get ov 'prettytex-math)
+                           (/= (- b a) (overlay-get ov 'prettytex-source-length))))
+                  (prettytex--discard-display ov)
+                (overlay-put ov 'prettytex-recheck t))))))
       (jit-lock-refontify from to)
       ;; A delayed jit-lock-force-redisplay can mark the line fontified
       ;; without running our matcher.  Keep the invalidated range until
       ;; math has had a chance to run, even if ordinary font lock skips it.
-      (when (or removed range) (prettytex--queue-region from to)))))
+      (when (or affected range) (prettytex--queue-region from to)))))
+
+(defun prettytex--change (beg end old-length)
+  (when (memq prettytex-display '(pretty hybrid))
+    (let ((old prettytex--current))
+      (if (and old (< (car old) beg) (< (+ beg old-length) (cdr old)))
+          ;; The fragment is already open for editing.  Keep it open
+          ;; and let `prettytex--move' check its new bounds on exit.
+          (setq prettytex--current (cons (car old) (+ (cdr old) (- end beg old-length))))
+        (setq prettytex--current nil)
+        (prettytex--invalidate-edit beg end)))))
 
 (defun prettytex--clear (&optional keep-previews)
   (when-let* (((not keep-previews))

@@ -276,6 +276,20 @@
                "newtheorem" "declaretheorem" "newenvironment" "renewenvironment"
                "NewDocumentEnvironment" "RenewDocumentEnvironment" "DeclareDocumentEnvironment")))
 
+(defun prettytex--untouched-directive-p (start beg end)
+  "Whether a complete environment delimiter or label at START is outside BEG..END.
+Check both sides of a change.  A comment or escape before the command
+can change its meaning even when its spelling stays the same."
+  (save-excursion
+    (save-match-data
+      (goto-char start)
+      (and (looking-at (rx "\\" (or "begin" "end" "label" "nllabel")
+                           (* blank) "{" (+ (not (any "{}\\%\n"))) "}"))
+           (or (<= (match-end 0) beg)
+               (and (<= end start)
+                    (not (eq (char-before) ?\\))
+                    (not (search-backward "%" (line-beginning-position) t))))))))
+
 (defun prettytex--master-directive-p (beg end)
   (save-excursion
     (save-match-data
@@ -283,7 +297,10 @@
             (case-fold-search nil))
         (goto-char beg)
         (beginning-of-line)
-        (re-search-forward prettytex--master-directive limit t)))))
+        (catch 'changed
+          (while (re-search-forward prettytex--master-directive limit t)
+            (unless (prettytex--untouched-directive-p (match-beginning 0) beg end)
+              (throw 'changed t))))))))
 
 (defun prettytex--master-before (beg end)
   (setq prettytex--master-dirty (prettytex--master-directive-p beg end)))
