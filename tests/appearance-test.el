@@ -11,7 +11,7 @@
 (ert-deftest prettytex-prose-only-joins-soft-breaks ()
   (with-temp-buffer
     (org-mode)
-    (insert "Строка --- текст 1--3.\nВторая.\n\n"
+    (insert "Строка -- текст 1--3.\nВторая.\n\n"
             "Разрыв. \\\\\nДальше.\n\\[x+y\\]\nПосле.\n"
             "$$x=y$$\nКонец.\n\n"
             "Код =a--b= и \\(a--b\\)\nвнутри абзаца.\n\n"
@@ -24,7 +24,7 @@
       (prettytex-org--appearance-fontify 1 (point-max))
       (should (equal (sort (prettytex-test-labels) #'string<) '(" " " " "–" "—"))))
     (goto-char 1)
-    (search-forward "---")
+    (search-forward "--")
     (prettytex-org--appearance-move)
     (should-not (get-char-property (1- (point)) 'display))
     (end-of-line)
@@ -38,6 +38,33 @@
     (delete-char -1)
     (jit-lock-fontify-now)
     (should (equal (get-char-property (1- (point)) 'display) " "))))
+
+(ert-deftest prettytex-org-prose-punctuation ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "Текст -- пример слово---слово и рис.~2.\n\n"
+            "Код ~a---b~, =c--d=, ~/dir, \\~a, [[https://a--b.com][a--b]].\n\n"
+            "\\(a--b~c\\) и ----.\n\n"
+            "#+begin_src text\na---b~c\n#+end_src\n")
+    (let ((org-export-use-babel nil)
+          (source (buffer-string))
+          (export (org-export-as 'latex nil nil t)))
+      (goto-char 1)
+      (setq-local prettytex-org-appearance-features '(prose))
+      (prettytex-set-display 'pretty)
+      (prettytex-org-appearance-mode 1)
+      (jit-lock-fontify-now)
+      (should (equal (sort (prettytex-test-labels) #'string<) '("-" "\u00a0" "—")))
+      (search-forward "---")
+      (backward-char)
+      (prettytex-org--appearance-move)
+      (should-not (get-char-property (point) 'display))
+      (goto-char 1)
+      (prettytex-org--appearance-move)
+      (should (equal export (org-export-as 'latex nil nil t)))
+      (prettytex-set-display 'source)
+      (should-not (prettytex-test-labels))
+      (should (equal source (buffer-string))))))
 
 (ert-deftest prettytex-reading-metadata-preserves-export ()
   (with-temp-buffer

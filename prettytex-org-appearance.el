@@ -69,7 +69,7 @@
     (dolist (ov (overlays-in beg end))
       (when (and (overlay-get ov 'prettytex-org-appearance)
                  (overlay-get ov 'prettytex-org-label)
-                 (or (not (overlay-get ov 'prettytex-org-dash))
+                 (or (not (overlay-get ov 'prettytex-org-punctuation))
                      (<= (overlay-start ov) (point) (overlay-end ov))))
         (push ov prettytex-org--revealed)
         ;; org-modern hides the directive prefix with a text property.
@@ -167,21 +167,21 @@
             (overlay-put ov prop (if (stringp indent) (concat prefix indent) prefix))))))))
 
 (defun prettytex-org--prose-line (item end)
-  "Join soft line breaks and typeset dashes inside ordinary Org paragraphs."
-  (let ((case-fold-search nil))
-    (while (re-search-forward (rx "--" (? "-")) end t)
-      (let* ((a (match-beginning 0)) (b (point))
-             (dash (if (= (- b a) 3)
-                       (and (memq (char-before a) '(?\s ?\t))
-                            (memq (char-after b) '(?\s ?\t)) "—")
-                     (and (char-before a) (char-after b)
-                          (eq (char-syntax (char-before a)) ?w)
-                          (eq (char-syntax (char-after b)) ?w) "–"))))
-        (when (and dash (save-excursion
-                          (goto-char a)
-                          (eq (org-element-type (org-element-context item)) 'paragraph)))
-          (overlay-put (prettytex-org--appearance-mark a b dash)
-                       'prettytex-org-dash t)))))
+  "Join soft line breaks and typeset punctuation inside Org paragraphs."
+  (unless (eq prettytex-display 'source)
+    (while (re-search-forward prettytex--prose-token end t)
+      (let ((a (match-beginning 0)) (b (point)))
+        (when-let* ((symbol (prettytex--prose-symbol a b))
+                    ((not (eq (char-before a) ?\\)))
+                    ;; Only a tie between words, never a home directory.
+                    ((or (not (eq (char-after a) ?~))
+                         (and (not (memq (char-before a) '(nil ?\s ?\t ?\n)))
+                              (not (memq (char-after b) '(nil ?\s ?\t ?\n ?/))))))
+                    ((save-excursion
+                       (goto-char a)
+                       (eq (org-element-type (org-element-context item)) 'paragraph))))
+          (overlay-put (prettytex-org--appearance-mark a b symbol)
+                       'prettytex-org-punctuation t)))))
   (goto-char end)
   (when (and (< (1+ end) (min (point-max) (org-element-property :contents-end item)))
              (not (memq (char-after (1+ end)) '(?\s ?\t ?\n)))
@@ -340,14 +340,15 @@
 (defconst prettytex-org--appearance-handlers
   '((prettytex--structure-changed-hook prettytex-org--refresh-block-rules)))
 
-(defun prettytex-org--show-preamble-source ()
-  ;; Source does not request another JIT pass.  Retire hidden keyword
-  ;; prefixes immediately, without changing presentation of the body.
-  (when (and prettytex--fold-region (eq prettytex-display 'source))
+(defun prettytex-org--show-source ()
+  ;; Source does not request another JIT pass.
+  (when (eq prettytex-display 'source)
     (save-restriction
       (widen)
-      (remove-overlays (car prettytex--fold-region) (nth 1 prettytex--fold-region)
-                       'prettytex-org-appearance t))))
+      (remove-overlays (point-min) (point-max) 'prettytex-org-punctuation t)
+      (when prettytex--fold-region
+        (remove-overlays (car prettytex--fold-region) (nth 1 prettytex--fold-region)
+                         'prettytex-org-appearance t)))))
 
 (defun prettytex-org--render-fold (beg end)
   "Reveal all keyword prefixes while the preamble is open."
@@ -368,7 +369,7 @@
   (remove-hook 'prettytex--fold-render-hook #'prettytex-org--render-fold t)
   (remove-hook 'prettytex-org--notation-updated-hook #'prettytex-org--fold-class t)
   (remove-hook 'prettytex-org--notation-updated-hook #'prettytex-org--update-labels t)
-  (remove-hook 'prettytex--before-refresh-hook #'prettytex-org--show-preamble-source t)
+  (remove-hook 'prettytex--before-refresh-hook #'prettytex-org--show-source t)
   (prettytex--release-handlers 'prettytex-org--appearance-handlers)
   (remove-hook 'change-major-mode-hook #'prettytex-org--appearance-off t)
   (remove-hook 'post-command-hook #'prettytex-org--appearance-move t)
@@ -436,10 +437,10 @@
     (save-restriction
       (widen)
       (remove-overlays (point-min) (point-max) 'prettytex-pseudocode t))
+    (add-hook 'prettytex--before-refresh-hook #'prettytex-org--show-source nil t)
     (when (memq 'preamble prettytex-org-appearance-features)
       (add-hook 'prettytex--fold-render-hook #'prettytex-org--render-fold nil t)
       (add-hook 'prettytex-org--notation-updated-hook #'prettytex-org--fold-class nil t)
-      (add-hook 'prettytex--before-refresh-hook #'prettytex-org--show-preamble-source nil t)
       (prettytex--fold-start #'prettytex-org--fold-region))
     (when (memq 'emphasis prettytex-org-appearance-features)
       (setq prettytex-org--saved-emphasis

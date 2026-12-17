@@ -637,6 +637,35 @@ The anchor may name a shared counter rather than the environment."
           (if size (prettytex--structure-size beg size)
             (prettytex--structure-text beg name props))))))))
 
+(defun prettytex-latex--prose-context-p (beg)
+  "Allow plain text and known prose arguments, excluding keys and paths."
+  (save-excursion
+    (goto-char beg)
+    (and (not (prettytex-latex--protected-p beg))
+         (not (prettytex-latex--at beg))
+         (cl-every
+          (lambda (open)
+            (goto-char open)
+            (skip-chars-backward " \t*")
+            (let ((end (point)))
+              (skip-chars-backward "a-zA-Z")
+              (and (eq (char-before) ?\\)
+                   (let* ((name (buffer-substring-no-properties (point) end))
+                          (entry (assoc name prettytex--text-commands)))
+                     (and entry (not (equal name "texttt"))
+                          (memq (plist-get (cdr entry) :kind) '(nil heading footnote caption)))))))
+          (nth 9 (syntax-ppss beg))))))
+
+(defun prettytex-latex--prose (end)
+  "Typeset ties and dashes up to END, leaving reference-owned ties alone."
+  (while (re-search-forward prettytex--prose-token end t)
+    (let ((beg (match-beginning 0)) (stop (point)))
+      (when-let* ((symbol (prettytex--prose-symbol beg stop))
+                  ((not (invisible-p beg)))
+                  ((not (get-char-property beg 'prettytex-value)))
+                  ((prettytex-latex--prose-context-p beg)))
+        (prettytex--structure-replace beg stop 'punctuation symbol)))))
+
 (defun prettytex--structure-fontify (from to)
   (when (and prettytex-latex-appearance-mode (memq prettytex-display '(pretty hybrid)))
     (prettytex--fold-update)
@@ -650,11 +679,15 @@ The anchor may name a shared counter rather than the environment."
           (goto-char to)
           (setq to (line-end-position))
           (goto-char from)
-          (beginning-of-line)
+          (setq from (line-beginning-position))
+          (goto-char from)
           (while (re-search-forward (rx (or "%" (seq "\\" (group (+ (in "a-zA-Z@")))))) to t)
             (let ((beg (match-beginning 0)) (name (or (match-string-no-properties 1) "%")))
               (save-excursion (prettytex--structure-at beg name))
-              (when (and (equal name "%") (not (TeX-escaped-p beg))) (end-of-line)))))))
+              (when (and (equal name "%") (not (TeX-escaped-p beg))) (end-of-line))))
+          (when (memq 'text prettytex-latex-appearance-features)
+            (goto-char from)
+            (prettytex-latex--prose to)))))
     (prettytex--structure-move))
   nil)
 

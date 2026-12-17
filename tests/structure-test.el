@@ -56,6 +56,32 @@
     (should (equal "Code" (plist-get (funcall props "claimof") :default)))
     (should (plist-get (funcall props "mystery") :unsupported))))
 
+(ert-deftest prettytex-structure-prose-punctuation ()
+  (prettytex-test-latex
+      (concat "\\documentclass{article}\n\\title{A--B}\n\\begin{document}\n"
+              "Текст -- пример слово---слово, рис.~2, 1--3. \\emph{текст~текст}.\n"
+              "Ключ~\\ref{a--b}, \\cite{a---b}, \\input{some--file}.\n"
+              "\\verb|x--y~z| \\texttt{a--b} $x--y~z$ \\~x ---- % a--b~c\n"
+              "\\begin{verbatim}\nx---y~z\n\\end{verbatim}\n\\end{document}")
+    (set-buffer-modified-p nil)
+    (let ((source (buffer-string)) (tick (buffer-chars-modified-tick)))
+      (prettytex-latex-appearance-mode 1)
+      (dotimes (_ 2)
+        (prettytex--structure-fontify 1 (point-max))
+        (should (equal (prettytex-test-markup 'punctuation)
+                       '("—" "-" "\u00a0" "–" "\u00a0" "\u00a0"))))
+      (search-forward "Текст --")
+      (backward-char)
+      (prettytex--structure-move)
+      (should-not (get-char-property (point) 'display))
+      (goto-char 1)
+      (prettytex--structure-move)
+      (prettytex-set-display 'source)
+      (should-not (prettytex-test-markers 'punctuation))
+      (should (= tick (buffer-chars-modified-tick)))
+      (should-not (buffer-modified-p))
+      (should (equal source (buffer-string))))))
+
 (ert-deftest prettytex-structure-nested-edit ()
   (dolist (fold '(nil t))
     (prettytex-test-latex
