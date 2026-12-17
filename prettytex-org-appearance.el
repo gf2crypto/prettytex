@@ -48,6 +48,13 @@
 (defvar-local prettytex-org--saved-emphasis nil)
 
 (defun prettytex-org--appearance-mark (beg end text &optional face)
+  ;; Org leaves just the newline before the next heading visible when
+  ;; folding a subtree.  Keep it outside compact markup even when the
+  ;; overlay is installed before the user folds the subtree.
+  (when (and (equal text "") (eq (char-before end) ?\n)
+             (save-excursion (goto-char end) (org-at-heading-p))
+             (not (save-excursion (goto-char beg) (org-before-first-heading-p))))
+    (setq end (1- end)))
   (when (< beg end)
     (let ((ov (make-overlay beg end nil t nil)))
       (overlay-put ov 'prettytex-org-appearance t)

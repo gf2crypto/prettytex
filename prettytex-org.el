@@ -51,16 +51,22 @@
       ;; Keep affiliated #+NAME and #+CAPTION outside either representation.
       (let* ((end (+ beg (length (string-trim-right value))))
              (case-fold-search nil)
-             (math (and (<= (length value) 4100)
-                        (string-match-p
-                         (rx string-start (* blank) "\\begin{"
-                             (or (seq (or "equation" "eqnarray" "align" "gather" "multline") (? "*"))
-                                 "aligned" "split" "gathered" "multlined" "tabular"
-                                 "algorithm" "algorithm*" "pchstack"
-                                 (regexp (regexp-opt prettytex--grid-names))) "}")
-                         value))))
-        (prettytex-org--make-fragment
-         beg end 'environment (and math (substring-no-properties value 0 (- end beg))))))
+             (extra (string-match-p
+                     (rx string-start (* blank) "\\begin{"
+                         (or "tabular" "algorithm" "algorithm*" "pchstack") "}")
+                     value)))
+        (unless (and extra prettytex-org-math-only)
+          (prettytex-org--make-fragment
+           beg end 'environment
+           (and (<= (length value) 4100)
+                (or extra
+                    (string-match-p
+                     (rx string-start (* blank) "\\begin{"
+                         (or (seq (or "equation" "eqnarray" "align" "gather" "multline") (? "*"))
+                             "aligned" "split" "gathered" "multlined"
+                             (regexp (regexp-opt prettytex--grid-names))) "}")
+                     value))
+                (substring-no-properties value 0 (- end beg)))))))
      ((and (eq (org-element-type item) 'latex-fragment)
            (= beg (org-element-property :begin item))
            value (string-match-p (rx string-start (or "\\(" "\\[" "$")) value))

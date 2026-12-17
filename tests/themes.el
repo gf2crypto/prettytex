@@ -54,6 +54,44 @@
              a b)
     pair))
 
+(ert-deftest prettytex-org-graphical-folds-and-margins ()
+  "Compare the displayed text area and positions of folded Org headings."
+  (skip-unless (display-graphic-p))
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "Intro $x$.\n* One\n# comment\n* Two\n#+begin_theorem\n"
+              "Body\n#+end_theorem\n* Three\nEnd.\n")
+      (goto-char 1)
+      (org-mode)
+      (setq-local olivetti-body-width (max 20 (/ (window-body-width) 2))
+                  prettytex-org-appearance-features prettytex--org-full-features)
+      (olivetti-mode 1)
+      (unwind-protect
+          (let ((margins (window-margins))
+                (width (window-body-width nil t))
+                (size (font-get (font-at 1) :size)))
+            (prettytex-setup)
+            (dolist (markup '(nil t))
+              (when markup (prettytex-org-appearance-mode 1))
+              (org-fold-show-all)
+              (jit-lock-fontify-now)
+              (org-overview)
+              (olivetti-set-buffer-windows)
+              (redisplay t)
+              (should (equal margins (window-margins)))
+              (should (= width (window-body-width nil t)))
+              (should (= size (font-get (font-at 1) :size)))
+              (save-excursion
+                (let ((y -1))
+                  (dolist (title '("One" "Two" "Three"))
+                    (search-forward title)
+                    (let ((next (cdr (posn-x-y (posn-at-point (match-beginning 0))))))
+                      (should (< y next))
+                      (setq y next)))))))
+        (olivetti-mode -1)))))
+
 (ert-deftest prettytex-size-graphical-both-formats ()
   "Measure the selected fonts in a graphical Emacs on a real monitor."
   (skip-unless (display-graphic-p))
@@ -73,6 +111,7 @@
           (set-buffer-modified-p nil)
           (let ((before (font-get (font-at 1) :size)))
             (prettytex-setup)
+            (when (eq mode 'org-mode) (prettytex-typography-mode 1))
             (dolist (size '(14 12 16 14))
               (unless (= size (prettytex--current-points))
                 (prettytex-set-font-size size))
@@ -116,6 +155,7 @@
           (goto-char 1)
           (set-buffer-modified-p nil)
           (prettytex-setup)
+          (when (eq mode 'org-mode) (prettytex-typography-mode 1))
           (jit-lock-fontify-now)
           (redisplay t)
           (let ((before (font-get (font-at 1) :family))

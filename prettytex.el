@@ -44,12 +44,19 @@ Hybrid requires explicit trust before it can request a preview."
   "Initial math display for AUCTeX buffers opened with `prettytex-setup'."
   :group 'prettytex :type '(choice (const pretty) (const hybrid) (const source)))
 
+(defcustom prettytex-org-math-only t
+  "Limit PrettyTeX in Org to math by default.
+Skip LaTeX tables and algorithms, and do not start typography or
+markup automatically.  You can still enable either minor mode by hand.
+Set to nil to use the shared setup options in Org as well as AUCTeX."
+  :group 'prettytex :type 'boolean)
+
 (defcustom prettytex-setup-typography t
-  "Enable local size, page color and font settings in ‘prettytex-setup’."
+  "Apply size, page color and fonts unless `prettytex-org-math-only' applies."
   :group 'prettytex :type 'boolean)
 
 (defcustom prettytex-setup-appearance '(org latex)
-  "Formats in which `prettytex-setup' also enables markup display."
+  "Formats in which setup enables markup unless `prettytex-org-math-only' applies."
   :group 'prettytex :type '(set (const org) (const latex)))
 
 (defconst prettytex--org-full-features
@@ -104,14 +111,15 @@ Org buffers used to expand INCLUDE during export."
     (unless (and orgp (bound-and-true-p org-export-current-backend))
       (prettytex-set-display (if orgp prettytex-org-default-display
                               prettytex-latex-default-display))
-      (when (and prettytex-setup-typography (not (bound-and-true-p prettytex-typography-mode)))
-        (prettytex-typography-mode 1))
-      (cond ((and orgp (memq 'org prettytex-setup-appearance)
-                  (not (bound-and-true-p prettytex-org-appearance-mode)))
-             (prettytex-org-appearance-mode 1))
-            ((and (not orgp) (memq 'latex prettytex-setup-appearance)
-                  (not (bound-and-true-p prettytex-latex-appearance-mode)))
-             (prettytex-latex-appearance-mode 1))))))
+      (unless (and orgp prettytex-org-math-only)
+        (when (and prettytex-setup-typography (not (bound-and-true-p prettytex-typography-mode)))
+          (prettytex-typography-mode 1))
+        (when (memq (if orgp 'org 'latex) prettytex-setup-appearance)
+          (if orgp
+              (unless (bound-and-true-p prettytex-org-appearance-mode)
+                (prettytex-org-appearance-mode 1))
+            (unless (bound-and-true-p prettytex-latex-appearance-mode)
+              (prettytex-latex-appearance-mode 1))))))))
 
 (defvar org-startup-options)
 (defvar org-startup-with-latex-preview)
@@ -132,7 +140,8 @@ and export commands are independent of this setting."
 
 ;;;###autoload
 (defun prettytex-enable-full-pretty (&optional current)
-  "Enable full Pretty in Org and AUCTeX without automatic TeX previews.
+  "Enable Pretty in Org and AUCTeX without automatic TeX previews.
+Use full presentation in AUCTeX and respect `prettytex-org-math-only' in Org.
 Call once after loading the notation rules in your init file.  When
 called interactively or with CURRENT non-nil, also apply the settings
 in the current document.

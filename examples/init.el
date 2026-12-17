@@ -1,4 +1,4 @@
-;;; init.el --- Full PrettyTeX setup for Org and AUCTeX -*- lexical-binding: t; -*-
+;;; init.el --- Math in Org and full PrettyTeX in AUCTeX -*- lexical-binding: t; -*-
 
 (defvar prettytex-example-rules-file nil
   "Absolute path to a trusted replacement for the bundled personal rules.")

@@ -387,6 +387,7 @@
 
 (ert-deftest prettytex-tabular-eqnarray-and-external-preview ()
   (prettytex-test-preview-buffer
+    (setq-local prettytex-org-math-only nil)
     (erase-buffer)
     (insert "\\begin{eqnarray*}\nx&=&1\\\\a+b&=&2\n\\end{eqnarray*}\n\n"
             "\\begin{tabular}{cc}\n\\(x\\)&0\\\\$y$&1\n\\end{tabular}\n\n"
@@ -410,6 +411,7 @@
 
 (ert-deftest prettytex-algorithm-hybrid-selection ()
   (prettytex-test-preview-buffer
+    (setq-local prettytex-org-math-only nil)
     (erase-buffer)
     (insert "Intro.\n\n\\begin{algorithm}\n\\KwData{Input $x$\\\\Parameter $n$}\n"
             "\\Return $x$\\;\n\\end{algorithm}\n\n"
@@ -430,6 +432,7 @@
 
 (ert-deftest prettytex-extended-math-and-specialized-environments ()
   (prettytex-test-preview-buffer
+    (setq-local prettytex-org-math-only nil)
     (erase-buffer)
     (insert "A \\(\\frac{a}{b+\\frac12}\\) B.\n\n"
             "\\[\\underbrace{a+b}_{k}\\stackrel{?}{=}\\overbrace{c+d}^{j}\\]\n\n"

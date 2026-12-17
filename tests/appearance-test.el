@@ -174,6 +174,28 @@
       (should-not (prettytex-test-labels))
       (should (equal text (buffer-string))))))
 
+(ert-deftest prettytex-org-compact-lines-preserve-fold-boundaries ()
+  (with-temp-buffer
+    (insert "Intro\n* One\n:PROPERTIES:\n:CUSTOM_ID: first\n:END:\n"
+            "* Two\n#+begin_theorem\nText\n#+end_theorem\n"
+            "* Three\n# comment\n* Four\n#+language: ru\n* Five\nEnd.\n")
+    (goto-char 1)
+    (org-mode)
+    (setq-local prettytex-org-appearance-features prettytex--org-full-features)
+    (prettytex-org-appearance-mode 1)
+    (dotimes (_ 2)
+      (org-fold-show-all)
+      (prettytex-org--appearance-fontify 1 (point-max))
+      (org-overview)
+      (save-excursion
+        (search-forward "* One")
+        (dotimes (_ 4)
+          (should (invisible-p (line-end-position)))
+          (outline-next-heading)
+          (should-not (invisible-p (1- (point))))
+          (should-not (get-char-property (1- (point)) 'display))
+          (should (equal (get-char-property (- (point) 2) 'display) "")))))))
+
 (ert-deftest prettytex-hidden-tags-export ()
   (with-temp-buffer
     (org-mode)
