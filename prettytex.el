@@ -19,6 +19,7 @@
 (autoload 'prettytex-create-font-preset "prettytex-typography" nil t)
 (autoload 'prettytex-select-font-preset "prettytex-typography" nil t)
 (autoload 'prettytex-typography-mode "prettytex-typography" nil t)
+(autoload 'prettytex--apply-typography "prettytex-typography")
 (autoload 'prettytex-set-text-font "prettytex-typography" nil t)
 (autoload 'prettytex-set-heading-font "prettytex-typography" nil t)
 (autoload 'prettytex-set-math-font "prettytex-typography" nil t)
@@ -67,6 +68,17 @@ Set to nil to use the shared setup options in Org as well as AUCTeX."
   '(text headings metadata preamble environments lists references annotations graphics comments directives)
   "All built-in LaTeX markup features.")
 
+(defvar-local prettytex-current-preset 'default
+  "Last presentation preset selected in this buffer.
+Individual changes do not change the direction of `prettytex-toggle-preset'.")
+
+(defun prettytex--reset-preset ()
+  "Release the buffer-local Org settings installed by the edit preset."
+  (when (and (eq prettytex-current-preset 'edit) (derived-mode-p 'org-mode))
+    (kill-local-variable 'prettytex-org-math-only)
+    (kill-local-variable 'prettytex-org-appearance-features))
+  (setq prettytex-current-preset 'default))
+
 ;;;###autoload
 (defun prettytex-disable ()
   "Turn off math, typography and markup in this buffer only."
@@ -75,7 +87,8 @@ Set to nil to use the shared setup options in Org as well as AUCTeX."
   (when (bound-and-true-p prettytex-org-mode) (prettytex-org-mode -1))
   (when (bound-and-true-p prettytex-typography-mode) (prettytex-typography-mode -1))
   (when (bound-and-true-p prettytex-org-appearance-mode)
-    (prettytex-org-appearance-mode -1)))
+    (prettytex-org-appearance-mode -1))
+  (prettytex--reset-preset))
 
 ;;;###autoload
 (defun prettytex-refresh-preamble ()
@@ -120,6 +133,52 @@ Org buffers used to expand INCLUDE during export."
                 (prettytex-org-appearance-mode 1))
             (unless (bound-and-true-p prettytex-latex-appearance-mode)
               (prettytex-latex-appearance-mode 1))))))))
+
+(defvar prettytex-org-appearance-features)
+(defvar prettytex-latex-appearance-features)
+
+;;;###autoload
+(defun prettytex-select-preset (preset)
+  "Apply PRESET once in this Org or AUCTeX buffer.
+‘default’ keeps Org math-only and uses full Pretty with the configured
+typography in LaTeX.  ‘edit’ uses full Pretty in both formats with
+the latex font families, a white page and 12 point text.
+Individual display and typography commands remain available."
+  (interactive (list (intern (completing-read "Preset: " '("default" "edit") nil t))))
+  (unless (memq preset '(default edit)) (user-error "Unknown preset %s" preset))
+  (let ((orgp (derived-mode-p 'org-mode))
+        (edit (eq preset 'edit)))
+    (unless (or orgp (derived-mode-p 'LaTeX-mode))
+      (user-error "PrettyTeX requires Org or AUCTeX"))
+    (when orgp
+      (if edit
+          (setq-local prettytex-org-math-only nil
+                      prettytex-org-appearance-features (copy-sequence prettytex--org-full-features))
+        (when (bound-and-true-p prettytex-org-appearance-mode)
+          (prettytex-org-appearance-mode -1))
+        (prettytex--reset-preset)
+        (unless prettytex-org-math-only (setq-local prettytex-org-math-only t))))
+    ;; Changing the Org scope also changes which environments can be
+    ;; rendered.  AUCTeX can keep its math and the selected auxiliary file.
+    (when (or orgp (not prettytex--adapter) (not (eq prettytex-display 'pretty)))
+      (prettytex-set-display 'pretty))
+    (cond
+     (orgp (when edit (prettytex-org-appearance-mode 1)))
+     ((or (not (bound-and-true-p prettytex-latex-appearance-mode))
+          (not (equal prettytex-latex-appearance-features prettytex--latex-full-features)))
+      (setq-local prettytex-latex-appearance-features (copy-sequence prettytex--latex-full-features))
+      (prettytex-latex-appearance-mode 1)))
+    (cond (edit (prettytex--apply-typography 12 'white 'latex))
+          ((not orgp) (prettytex--apply-typography nil nil nil))
+          ((bound-and-true-p prettytex-typography-mode) (prettytex-reset-typography)))
+    (setq prettytex-current-preset preset)))
+
+;;;###autoload
+(defun prettytex-toggle-preset ()
+  "Switch between the edit and default presets in the current buffer."
+  (interactive)
+  (prettytex-select-preset (if (eq prettytex-current-preset 'edit) 'default 'edit))
+  (message "PrettyTeX: %s" prettytex-current-preset))
 
 (defvar org-startup-options)
 (defvar org-startup-with-latex-preview)

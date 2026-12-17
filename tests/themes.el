@@ -92,6 +92,55 @@
                       (setq y next)))))))
         (olivetti-mode -1)))))
 
+(ert-deftest prettytex-presets-graphical-both-formats ()
+  (skip-unless (display-graphic-p))
+  (save-window-excursion
+    (delete-other-windows)
+    (dolist (mode '(org-mode LaTeX-mode))
+      (with-temp-buffer
+        (switch-to-buffer (current-buffer))
+        (insert "Текст $x$.\n")
+        (goto-char 1)
+        (funcall mode)
+        (setq-local olivetti-body-width 85)
+        (olivetti-mode 1)
+        (unwind-protect
+            (progn
+              (prettytex-setup)
+              (olivetti-set-buffer-windows)
+              (redisplay t)
+              (let ((margins (window-margins))
+                    (before (copy-tree face-remapping-alist))
+                    (size (font-get (font-at 1) :size)))
+                (when (eq mode 'org-mode)
+                  (dolist (command '(prettytex-set-page-color prettytex-select-font-preset))
+                    (funcall command (if (eq command 'prettytex-set-page-color) 'white 'latex))
+                    (redisplay t)
+                    (should (= size (font-get (font-at 1) :size)))
+                    (prettytex-reset-typography)))
+                (dotimes (_ 2)
+                  (prettytex-toggle-preset)
+                  (olivetti-set-buffer-windows)
+                  (redisplay t)
+                  (should (equal prettytex--page-background "white"))
+                  (should (equal (format "%s" (font-get (font-at 1) :family)) "STIX Two Text"))
+                  (let* ((attrs (frame-monitor-attributes))
+                         (mm (cadr (alist-get 'mm-size attrs)))
+                         (pixels (nth 3 (alist-get 'geometry attrs))))
+                    (when (and mm pixels (> mm 0))
+                      (should (<= (abs (- (font-get (font-at 1) :size)
+                                          (/ (* 12 25.4 pixels) (* 72 mm)))) 1))))
+                  (should (= (prettytex--current-points) 12))
+                  (message "%s edit: %s px, %s, margins %s" mode
+                           (font-get (font-at 1) :size) prettytex--page-background (window-margins))
+                  (prettytex-toggle-preset)
+                  (olivetti-set-buffer-windows)
+                  (redisplay t)
+                  (should (equal before face-remapping-alist))
+                  (should (equal margins (window-margins)))
+                  (should (= size (font-get (font-at 1) :size))))))
+          (olivetti-mode -1))))))
+
 (ert-deftest prettytex-size-graphical-both-formats ()
   "Measure the selected fonts in a graphical Emacs on a real monitor."
   (skip-unless (display-graphic-p))
@@ -206,7 +255,10 @@
               (with-selected-window win
                 (olivetti-mode 1)
                 (setq-local olivetti-body-width 101)
-                (prettytex-test-pair-output t)))
+                (prettytex-test-pair-output t)
+                ;; Compare the same physical size, independently of the
+                ;; default Org size inherited from this frame.
+                (prettytex-set-font-size 14)))
             (dolist (choice '((default default) (latex default) (latex white) (default black)))
               (dolist (win windows)
                 (with-selected-window win

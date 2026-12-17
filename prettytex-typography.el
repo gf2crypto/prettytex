@@ -16,7 +16,7 @@
 
 (defvar prettytex-typography-mode)
 (defvar-local prettytex--size-override nil
-  "Body size in points chosen for this buffer.")
+  "Body size in points, nil for the configured size or ‘emacs’ for no remap.")
 (defvar-local prettytex--size-cookie nil)
 (defvar-local prettytex--body-height nil)
 
@@ -111,10 +111,17 @@ Do not multiply by a backing-store scale factor on HiDPI screens."
                    (when (> em 0) (/ (* 25.4 pixels) (* mm em))))))))
       1.0))
 
+(defun prettytex--size-points ()
+  "Return the requested point size, or nil to leave the Emacs size alone."
+  (unless (or (eq prettytex--size-override 'emacs)
+              (and (not prettytex-typography-mode) (derived-mode-p 'org-mode)
+                   prettytex-org-math-only))
+    (or prettytex--size-override prettytex-font-size)))
+
 (defun prettytex--size-height (frame)
   "Resolve the buffer size for FRAME in tenths of an Emacs point."
   (when-let* (((display-graphic-p frame))
-              (points (or prettytex--size-override prettytex-font-size)))
+              (points (prettytex--size-points)))
     (max 1 (round (* 10 points (prettytex--point-factor frame))))))
 
 (defun prettytex--clear-size ()
@@ -316,6 +323,12 @@ Leave unspecified families alone."
       (prettytex--page-changed previous)
       (when prettytex--adapter (prettytex--recenter)))))
 
+(defun prettytex--start-for-font-or-color ()
+  "Keep the original size when changing just fonts or colors in math-only Org."
+  (when (and (derived-mode-p 'org-mode) prettytex-org-math-only)
+    (setq prettytex--size-override 'emacs))
+  (prettytex-typography-mode 1))
+
 ;;;###autoload
 (defun prettytex-set-page-color (color)
   "Choose COLOR for this buffer.  With a prefix or nil, follow the default.
@@ -329,7 +342,7 @@ Use ‘default’ to follow the Emacs theme, or ‘white’ or ‘black’ to fi
     (user-error "This command requires Org or AUCTeX"))
   (setq prettytex--page-choice color)
   (if (not prettytex-typography-mode)
-      (prettytex-typography-mode 1)
+      (prettytex--start-for-font-or-color)
     (let ((previous prettytex--page-background))
       (prettytex--refresh-faces)
       (prettytex--page-changed previous))))
@@ -343,7 +356,7 @@ Use ‘default’ to follow the Emacs theme, or ‘white’ or ‘black’ to fi
       (progn
         (prettytex--refresh-faces)
         (when prettytex--adapter (prettytex--recenter)))
-    (prettytex-typography-mode 1)))
+    (prettytex--start-for-font-or-color)))
 
 ;;;###autoload
 (defun prettytex-define-font-preset (name &rest fonts)
@@ -421,8 +434,7 @@ Use ‘prettytex-define-font-preset’ in your init file for persistent presets.
 
 (defun prettytex--current-points ()
   "Return the current base size, before any text-scale-mode adjustment."
-  (or prettytex--size-override
-      prettytex-font-size
+  (or (prettytex--size-points)
       (let* ((frame (prettytex--size-frame))
              (base (face-attribute 'default :height frame t)))
         (if (and (display-graphic-p frame) (numberp base))
@@ -460,6 +472,13 @@ With a prefix argument or nil POINTS, follow the default again."
   (interactive)
   (prettytex-typography-mode -1))
 
+(defun prettytex--apply-typography (size page fonts &optional adjustments)
+  "Apply SIZE, PAGE, FONTS and ADJUSTMENTS in one face refresh.
+Nil values follow the configured defaults."
+  (setq prettytex--size-override size prettytex--page-choice page
+        prettytex--font-choice fonts prettytex--font-adjustments adjustments)
+  (prettytex-typography-mode 1))
+
 (defun prettytex-preview-typography ()
   "Show the bundled demonstration with the current typography."
   (interactive)
@@ -469,9 +488,7 @@ With a prefix argument or nil POINTS, follow the default again."
         (fonts (copy-sequence prettytex--font-adjustments)))
     (find-file prettytex--demo-file)
     (prettytex-org-mode 1)
-    (setq prettytex--size-override size prettytex--page-choice page
-          prettytex--font-choice choice prettytex--font-adjustments fonts)
-    (prettytex-typography-mode 1)))
+    (prettytex--apply-typography size page choice fonts)))
 
 (provide 'prettytex-typography)
 ;;; prettytex-typography.el ends here
