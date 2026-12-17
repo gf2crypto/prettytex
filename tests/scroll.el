@@ -7,7 +7,7 @@
 ;;; Code:
 (require 'prettytex-org)
 
-(defun opm-scroll-pass (input pretty)
+(defun prettytex-scroll-pass (input pretty)
   (let ((org-inhibit-startup t) (org-mode-hook nil)
         (org-src-fontify-natively nil) (prettytex-time-budget nil)
         (gc-cons-threshold (* 64 1024 1024)))
@@ -32,22 +32,22 @@
             (cl-incf n))
           (let ((elapsed (* 1000.0 (float-time (time-subtract (current-time) start)))))
             (unless (and (= n 20) (or (not pretty)
-                                       (cl-some (lambda (ov) (overlay-get ov 'org-pretty-math))
+                                       (cl-some (lambda (ov) (overlay-get ov 'prettytex-math))
                                                 (overlays-in 1 (point)))))
               (error "Insufficient text or empty preview"))
             (/ elapsed n)))))))
 
-(defun opm-scroll-report (&rest real-files)
+(defun prettytex-scroll-report (&rest real-files)
   "Compare scrolling with Org and Pretty using synthetic and REAL-FILES."
   (unless (display-graphic-p) (user-error "A graphical frame is required"))
   (delete-other-windows)
   (prettytex-reload-commands (locate-library "prettytex-user.el"))
   (message "Window: %d columns, %d lines" (window-body-width) (window-body-height))
-  (opm-scroll-pass 1000 t)
+  (prettytex-scroll-pass 1000 t)
   (cl-loop for input in (append '(1000 5000 10000) real-files)
            for i from 1
            do (dolist (pretty '(nil t))
-                (let ((runs (sort (cl-loop repeat 3 collect (opm-scroll-pass input pretty)) #'<)))
+                (let ((runs (sort (cl-loop repeat 3 collect (prettytex-scroll-pass input pretty)) #'<)))
                   (message "%s %s %.2f [%.2f,%.2f]"
                            (if (integerp input) input (format "real%d" (- i 3)))
                            (if pretty "Pretty" "Org") (cadr runs) (car runs) (nth 2 runs))))))

@@ -84,20 +84,20 @@ Nil preserves the source to distinguish mathscr from mathcal."
 
 ;; Display strings otherwise inherit the size of the hidden LaTeX source.
 ;; Use the buffer's remapped default, including text-scale-mode, as the base.
-(defface org-pretty-math-variable-face '((t :inherit default :slant italic))
+(defface prettytex-variable-face '((t :inherit default :slant italic))
   "Mathematical variables.")
-(defface org-pretty-math-operator-face '((t :inherit default :slant normal))
+(defface prettytex-operator-face '((t :inherit default :slant normal))
   "Named operators.")
-(defface org-pretty-math-symbol-face '((t :inherit default))
+(defface prettytex-symbol-face '((t :inherit default))
   "Mathematical symbols.")
-(defface org-pretty-math-script-face '((t nil))
+(defface prettytex-script-face '((t nil))
   "Additional styling of indices.")
-(defface org-pretty-math-number-face '((t :inherit default :slant normal))
+(defface prettytex-number-face '((t :inherit default :slant normal))
   "Numerals in mathematical expressions.")
-(defface org-pretty-math-array-rule-face
-  '((t :inherit (fixed-pitch org-pretty-math-symbol-face) :height 1.1))
+(defface prettytex-array-rule-face
+  '((t :inherit (fixed-pitch prettytex-symbol-face) :height 1.1))
   "Box-drawing characters for array rules and their intersections.")
-(defface org-pretty-math-alert-face '((t :inherit warning :weight bold))
+(defface prettytex-alert-face '((t :inherit warning :weight bold))
   "Emphasis in Beamer math.")
 
 (defconst prettytex--alphabets
@@ -242,7 +242,7 @@ meets at an alignment point.  Missing trailing cells take no space."
                                   (concat (make-string (car part) ?\s) (cdr part)))
                                 (pop lines) "")))
            (when graphical
-             (put-text-property 0 1 'org-pretty-math-cells row line))
+             (put-text-property 0 1 'prettytex-cells row line))
            line))
        rows "\n"))))
 
@@ -430,8 +430,8 @@ Measure single cells first, then widen spans that need more room."
          (widths (make-vector n (round (* (or (prettytex--array-min-width spec) 1) unit))))
          (slots (copy-sequence bars))
          (pad (max 1 (/ unit 2)))
-         (face (list (list :height (float scale)) 'org-pretty-math-array-rule-face))
-         (side-face (list (list :height (float (* 1.12 scale))) 'org-pretty-math-symbol-face))
+         (face (list (list :height (float scale)) 'prettytex-array-rule-face))
+         (side-face (list (list :height (float (* 1.12 scale))) 'prettytex-symbol-face))
          (stroke (propertize "─" 'face face))
          (quantum (if rules (max 1 (funcall measure stroke)) 1))
          (lines nil) spans)
@@ -504,7 +504,7 @@ Measure single cells first, then widen spans that need more room."
              (dotimes (j height) (push (nreverse (aref output j)) lines))
              (when (and space (car lines))
                (let ((run (caar lines)))
-                 (setcdr run (propertize (cdr run) 'org-pretty-math-row-space space)))))))
+                 (setcdr run (propertize (cdr run) 'prettytex-row-space space)))))))
       (cl-loop for row in boxes for r from 0 for local = (override r) do
                (cl-loop for box in row for i from 0
                         for size = (if local (aref (prettytex--array-row-sizes local) i) 1)
@@ -552,7 +552,7 @@ Measure single cells first, then widen spans that need more room."
 (defun prettytex--arrow-box (part measure)
   "Center each label of PART over the same shaft, using MEASURE for widths."
   (pcase-let* ((`(arrow ,head ,above ,below ,scale ,gap) part)
-               (face (list (list :height (float scale)) 'fixed-pitch 'org-pretty-math-symbol-face))
+               (face (list (list :height (float scale)) 'fixed-pitch 'prettytex-symbol-face))
                (stroke (propertize "─" 'face face))
                (unit (max 1 (funcall measure stroke)))
                (width (max (if above (funcall measure above) 0)
@@ -572,7 +572,7 @@ Measure single cells first, then widen spans that need more room."
 
 (defun prettytex--brace-line (width above scale measure)
   "Draw an extensible horizontal brace within WIDTH in the current font."
-  (let* ((face (list (list :height (float scale)) 'fixed-pitch 'org-pretty-math-symbol-face))
+  (let* ((face (list (list :height (float scale)) 'fixed-pitch 'prettytex-symbol-face))
          (unit (max 1 (funcall measure (propertize "─" 'face face))))
          (arm (make-string (max 0 (/ (- (/ width unit) 3) 2)) ?─)))
     (propertize (if above (concat "╭" arm "┴" arm "╮") (concat "╰" arm "┬" arm "╯"))
@@ -602,7 +602,7 @@ Measure single cells first, then widen spans that need more room."
 (defun prettytex--accent-line (name width scale measure)
   "Center a mark or extend an arrow over a base of measured WIDTH."
   (when-let* ((label (prettytex--accent-label name)))
-    (let ((face (list (list :height (float scale)) 'org-pretty-math-symbol-face)))
+    (let ((face (list (list :height (float scale)) 'prettytex-symbol-face)))
       (if (not (string-suffix-p "arrow" name))
           (propertize label 'face face)
         (push 'fixed-pitch (cdr face))
@@ -626,7 +626,7 @@ Measure single cells first, then widen spans that need more room."
 (defun prettytex--overline (text)
   "Mark the extent of the bar so an outer radical cannot obscure it."
   (add-face-text-property 0 (length text) '(:overline t) nil text)
-  (put-text-property 0 (length text) 'org-pretty-math-bar t text)
+  (put-text-property 0 (length text) 'prettytex-bar t text)
   text)
 
 (defun prettytex--space-width (text)
@@ -748,7 +748,7 @@ Measure single cells first, then widen spans that need more room."
                                               (memq c '(?→ ?← ?ˆ ?˜ ?⟶ ?⟵ ?⟷ ?˙ ?¨ ?⋯ ?ˇ ?˘ ?´ ?˚)))
                                          (not (char-displayable-p c)))) text))
       (throw 'unsupported nil))
-    (when graphical (put-text-property 0 1 'org-pretty-math-grid model text))
+    (when graphical (put-text-property 0 1 'prettytex-grid model text))
     text))
 
 (defun prettytex--render (tree &optional graphical inline)
@@ -813,7 +813,7 @@ Use compact matrices and labelled arrows when INLINE."
                     ('group (draw children depth offset alphabet))
                     ('alert
                      (let ((text (draw children depth offset alphabet)))
-                       (add-face-text-property 0 (length text) 'org-pretty-math-alert-face nil text)
+                       (add-face-text-property 0 (length text) 'prettytex-alert-face nil text)
                        text))
                     ('scale
                      (let ((prettytex-scale (* value prettytex-scale)))
@@ -889,7 +889,7 @@ Use compact matrices and labelled arrows when INLINE."
                                 ;; Don't merge it with an existing inner bar.
                                 ((and graphical
                                       (not (text-property-not-all
-                                            0 (length base) 'org-pretty-math-bar nil base)))
+                                            0 (length base) 'prettytex-bar nil base)))
                                  (prettytex--overline base))
                                 ((and degree (not graphical) (length= base 1)
                                       (string-match-p (rx alnum) base)) base)
@@ -940,7 +940,7 @@ Use compact matrices and labelled arrows when INLINE."
                          inner)
                         ((and graphical (or (equal value "overline")
                                             (and (equal value "bar") (> (length inner) 1))))
-                         (if (text-property-not-all 0 (length inner) 'org-pretty-math-bar nil inner)
+                         (if (text-property-not-all 0 (length inner) 'prettytex-bar nil inner)
                              (concat (draw '((symbol "¯")) depth offset nil) (wrap inner depth offset))
                            (prettytex--overline inner)))
                         ((and (= (length inner) 1)
@@ -992,14 +992,14 @@ Use compact matrices and labelled arrows when INLINE."
                                                          value)))
                                         (t (copy-sequence value))))
                             (face (cond ((and alphabet (not roman) (not italic))
-                                         'org-pretty-math-symbol-face)
+                                         'prettytex-symbol-face)
                                         ((string-match-p "^[0-9]$" text)
-                                         'org-pretty-math-number-face)
-                                        (roman 'org-pretty-math-operator-face)
+                                         'prettytex-number-face)
+                                        (roman 'prettytex-operator-face)
                                         ((and (or italic (not alphabet)) (eq kind 'variable))
-                                         'org-pretty-math-variable-face)
-                                        ((eq kind 'symbol) 'org-pretty-math-symbol-face)
-                                        (t 'org-pretty-math-operator-face))))
+                                         'prettytex-variable-face)
+                                        ((eq kind 'symbol) 'prettytex-symbol-face)
+                                        (t 'prettytex-operator-face))))
                        (when (and (or graphical (not noninteractive))
                                   (not (cl-every #'char-displayable-p text)))
                          (throw 'unsupported nil))
@@ -1012,7 +1012,7 @@ Use compact matrices and labelled arrows when INLINE."
                                                                   (if gap (/ gap (length text)) 1))))
                                           face))
                          (when (> depth 0)
-                           (push 'org-pretty-math-script-face (cdr face))
+                           (push 'prettytex-script-face (cdr face))
                            (put-text-property 0 (length text) 'display (list 'raise offset) text)))
                        (when (and (eq kind 'symbol) (eq children 'bold))
                          (setq face (cons 'bold (ensure-list face))))

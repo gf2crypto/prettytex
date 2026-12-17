@@ -309,7 +309,7 @@ overlay's exclusive end.  Never cross a newline to find its owner."
 
 (defun prettytex--environment-end (rule from to)
   (let ((mark (cond ((plist-member rule :end-display) (plist-get rule :end-display))
-                    ((plist-get rule :proof) org-pretty-math-proof-end)
+                    ((plist-get rule :proof) prettytex-proof-end)
                     (t prettytex-environment-end-display))))
     (when (and mark (plist-get rule :proof) (not (eq mark 'source)))
       (save-excursion
@@ -357,7 +357,7 @@ overlay's exclusive end.  Never cross a newline to find its owner."
                     (unless (eq value 'source)
                       (when-let* ((owner (prettytex--structure-replace
                                           beg end name (or value "")
-                                          'org-pretty-math-proof-end-face))
+                                          'prettytex-proof-end-face))
                                   ((plist-get rule :proof)))
                         (overlay-put owner 'prettytex-proof-start inside)
                         (push owner prettytex--proof-ends)))))))))))))

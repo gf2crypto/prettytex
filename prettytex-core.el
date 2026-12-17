@@ -81,15 +81,15 @@ CONFLICT checks for incompatible display properties on BEG through END."
 
 (defun prettytex--layout-rows (ov lines center measure)
   "Align LINES in pixels, keeping OV a single editing target."
-  (let* ((grid (get-text-property 0 'org-pretty-math-grid (car lines)))
-         (cells (mapcar (lambda (line) (get-text-property 0 'org-pretty-math-cells line))
+  (let* ((grid (get-text-property 0 'prettytex-grid (car lines)))
+         (cells (mapcar (lambda (line) (get-text-property 0 'prettytex-cells line))
                         lines))
          (layout (cond
                   (grid (prettytex--grid-layout
-                         grid measure (funcall measure (propertize "0" 'face 'org-pretty-math-number-face))))
+                         grid measure (funcall measure (propertize "0" 'face 'prettytex-number-face))))
                   ((car cells)
                    (prettytex--column-layout
-                    cells measure (funcall measure (propertize "000" 'face 'org-pretty-math-number-face))))))
+                    cells measure (funcall measure (propertize "000" 'face 'prettytex-number-face))))))
          (rows (cdr layout))
          (spacing 0)
          parts)
@@ -104,7 +104,7 @@ CONFLICT checks for incompatible display properties on BEG through END."
           (let ((width (if layout (car layout) (funcall measure line))))
             (push (prettytex--center-space (/ width 2)) parts)))
         (dolist (cell row)
-          (when-let* ((pt (get-text-property 0 'org-pretty-math-row-space (cdr cell))))
+          (when-let* ((pt (get-text-property 0 'prettytex-row-space (cdr cell))))
             ;; Scale a TeX point interval with the surrounding font.
             (setq spacing (max spacing (/ pt 12.0))))
           (when (> (car cell) 0)
@@ -122,7 +122,7 @@ CONFLICT checks for incompatible display properties on BEG through END."
                   display-line-numbers nil line-prefix nil wrap-prefix nil)
       ;; The grid reuses each run when converting cell offsets to spacers.
       ;; Cache by identity so equal text with different faces stays distinct.
-      (let ((widths (when (overlay-get ov 'org-pretty-math-lines)
+      (let ((widths (when (overlay-get ov 'prettytex-lines)
                       (make-hash-table :test #'eq))))
         (cl-flet ((measure (text)
                     (or (and widths (gethash text widths))
@@ -132,7 +132,7 @@ CONFLICT checks for incompatible display properties on BEG through END."
                           (let ((width (car (buffer-text-pixel-size nil nil t))))
                             (when widths (puthash text width widths))
                             width)))))
-          (if-let* ((lines (overlay-get ov 'org-pretty-math-lines)))
+          (if-let* ((lines (overlay-get ov 'prettytex-lines)))
               (prettytex--layout-rows ov lines center #'measure)
             (overlay-put ov 'before-string
                          (prettytex--center-space
@@ -147,7 +147,7 @@ CONFLICT checks for incompatible display properties on BEG through END."
   (save-restriction
     (widen)
     (dolist (ov (overlays-in (point-min) (point-max)))
-      (when (and (overlay-get ov 'org-pretty-math) (overlay-get ov 'before-string))
+      (when (and (overlay-get ov 'prettytex-math) (overlay-get ov 'before-string))
         (prettytex--center ov)))))
 
 (defun prettytex--standalone-p (fragment)
@@ -183,7 +183,7 @@ CONFLICT checks for incompatible display properties on BEG through END."
                 ((not (string-empty-p text))))
           (let ((ov (make-overlay beg end nil t nil)))
             ;; Keep the existing property for consumers of the Org package.
-            (overlay-put ov 'org-pretty-math t)
+            (overlay-put ov 'prettytex-math t)
             (overlay-put ov 'evaporate t)
             ;; Delimiters can have a different font and line height in each
             ;; major mode.  The visible formula starts from the body face.
@@ -191,8 +191,8 @@ CONFLICT checks for incompatible display properties on BEG through END."
             (overlay-put ov 'display text)
             (when (and (display-graphic-p) (prettytex--standalone-p fragment))
               (when (memq (caar tree) '(rows grid-expression))
-                (overlay-put ov 'org-pretty-math-lines (split-string text "\n")))
-              (when (or prettytex-center-display (overlay-get ov 'org-pretty-math-lines))
+                (overlay-put ov 'prettytex-lines (split-string text "\n")))
+              (when (or prettytex-center-display (overlay-get ov 'prettytex-lines))
                 (prettytex--center ov))))
         (prettytex--offer fragment)))))
 
@@ -259,7 +259,7 @@ CONFLICT checks for incompatible display properties on BEG through END."
                    (resume (point))
                    ;; A revealed fragment has no overlay to update.  Recheck
                    ;; its context on exit, not for each letter typed.
-                   (fragment (unless (or (get-char-property beg 'org-pretty-math)
+                   (fragment (unless (or (get-char-property beg 'prettytex-math)
                                          (and preview (get-char-property beg preview))
                                          (and prettytex-skip-hidden (invisible-p beg))
                                          (and prettytex--current
@@ -326,7 +326,7 @@ CONFLICT checks for incompatible display properties on BEG through END."
               (when-let* ((frag (funcall (prettytex-adapter-fragment prettytex--adapter) (point))))
                 (prettytex--show frag)))))))
     (dolist (ov (overlays-at (point)))
-      (when (overlay-get ov 'org-pretty-math)
+      (when (overlay-get ov 'prettytex-math)
         (setq prettytex--current (cons (overlay-start ov) (overlay-end ov)))
         (delete-overlay ov)))))
 
@@ -344,12 +344,12 @@ CONFLICT checks for incompatible display properties on BEG through END."
       (let ((preview (prettytex-adapter-preview-property prettytex--adapter))
             (discard (prettytex-adapter-discard prettytex--adapter)))
         (dolist (ov (overlays-in from to))
-          (when (or (overlay-get ov 'org-pretty-math)
+          (when (or (overlay-get ov 'prettytex-math)
                     (and preview discard (overlay-get ov preview)))
             (setq removed t
                   from (min from (overlay-start ov))
                   to (max to (overlay-end ov)))
-            (if (overlay-get ov 'org-pretty-math) (delete-overlay ov)
+            (if (overlay-get ov 'prettytex-math) (delete-overlay ov)
               (funcall discard ov)))))
       (let ((old prettytex--current))
         (setq prettytex--current
@@ -373,7 +373,7 @@ CONFLICT checks for incompatible display properties on BEG through END."
   (setq prettytex--current nil)
   (save-restriction
     (widen)
-    (remove-overlays (point-min) (point-max) 'org-pretty-math t)))
+    (remove-overlays (point-min) (point-max) 'prettytex-math t)))
 
 (defvar-local prettytex--before-refresh-hook nil)
 

@@ -9,7 +9,6 @@
 (require 'prettytex-core)
 (require 'prettytex-deps)
 
-(defvaralias 'org-pretty-math-auto-preview 'prettytex-auto-preview)
 (defcustom prettytex-auto-preview t
   "Allow automatic previews in Hybrid for explicitly trusted builds."
   :group 'prettytex :type 'boolean)
@@ -97,7 +96,7 @@ minor mode also revokes it.  This command does not select Hybrid."
   "Measure the same digit and face used by the text renderer in WIN."
   (when (and win (display-graphic-p (window-frame win)))
     (let ((sample (propertize "1" 'face (list (list :height (float prettytex-scale))
-                                               'org-pretty-math-number-face))))
+                                               'prettytex-number-face))))
       (when-let* ((font (font-at 0 win sample))
                   (glyph (aref (font-get-glyphs font 0 1 sample) 0))
                   (height (aref glyph 7))
@@ -107,7 +106,7 @@ minor mode also revokes it.  This command does not select Hybrid."
 (defun prettytex--preview-fit (image width digit)
   "Match IMAGE to DIGIT and cap its width without changing the cache."
   (let* ((props (and (eq (car-safe image) 'image) (cdr image)))
-         (reference (plist-get props :opm-digit))
+         (reference (plist-get props :prettytex-digit))
          (scale (and reference digit (/ (float digit) reference))))
     (if (and props (or (and width (not (eql width (plist-get props :max-width))))
                        (and scale (not (eql scale (plist-get props :scale))))))
@@ -138,12 +137,12 @@ minor mode also revokes it.  This command does not select Hybrid."
   (add-hook 'window-size-change-functions #'prettytex--preview-resize 95 t)
   (setq image (prettytex--preview-fit
                image (prettytex--preview-width)
-               (and (eq (car-safe image) 'image) (plist-get (cdr image) :opm-digit)
+               (and (eq (car-safe image) 'image) (plist-get (cdr image) :prettytex-digit)
                     (prettytex--preview-digit (get-buffer-window nil t)))))
   (prettytex--preview-display ov image))
 
 (defun prettytex--preview-display (ov image)
-  (overlay-put ov 'org-pretty-math-hybrid 'ready)
+  (overlay-put ov 'prettytex-preview 'ready)
   (overlay-put ov 'prettytex-image image)
   (if (prettytex--preview-at-point-p ov)
       (setq prettytex--preview-editing ov)
@@ -152,7 +151,7 @@ minor mode also revokes it.  This command does not select Hybrid."
 (defun prettytex--preview-fail (ov key)
   (when key (puthash key t prettytex--preview-failures))
   (overlay-put ov 'display nil)
-  (overlay-put ov 'org-pretty-math-hybrid 'failed))
+  (overlay-put ov 'prettytex-preview 'failed))
 
 (defun prettytex--preview-cancel ()
   "Detach the job before signalling the process, including synchronous sentinels."
@@ -182,7 +181,7 @@ minor mode also revokes it.  This command does not select Hybrid."
 
 (defun prettytex--preview-current-p (ov key)
   (and (eq (overlay-buffer ov) (current-buffer))
-       (eq (overlay-get ov 'org-pretty-math-hybrid) 'running)
+       (eq (overlay-get ov 'prettytex-preview) 'running)
        (prettytex--preview-active-p)
        (not (prettytex--preview-busy-p))
        (not (prettytex--versions-changed-p prettytex--watched-files))
@@ -199,7 +198,7 @@ minor mode also revokes it.  This command does not select Hybrid."
               (condition-case err
                   (cond
                    ((not (prettytex--preview-current-p ov key))
-                    (overlay-put ov 'org-pretty-math-hybrid 'pending))
+                    (overlay-put ov 'prettytex-preview 'pending))
                    ((and (eq (process-status process) 'exit)
                          (zerop (process-exit-status process)))
                     (funcall (prettytex-backend-ready prettytex--backend)
@@ -249,7 +248,7 @@ minor mode also revokes it.  This command does not select Hybrid."
 (defun prettytex--preview-start (ov)
   "Check trust again at dispatch.  A cache hit needs no worker slot."
   (when (and (eq (overlay-buffer ov) (current-buffer))
-             (eq (overlay-get ov 'org-pretty-math-hybrid) 'pending)
+             (eq (overlay-get ov 'prettytex-preview) 'pending)
              (not (prettytex--preview-at-point-p ov))
              (prettytex--preview-active-p)
              (not (prettytex--preview-busy-p))
@@ -275,7 +274,7 @@ minor mode also revokes it.  This command does not select Hybrid."
                ((funcall (prettytex-backend-restore prettytex--backend) ov key file))
                (t
                 (setq prettytex--preview-running ov)
-                (overlay-put ov 'org-pretty-math-hybrid 'running)
+                (overlay-put ov 'prettytex-preview 'running)
                 (unwind-protect
                     (prettytex--preview-launch ov key (cdr request) file)
                   (unless prettytex--preview-process
@@ -294,7 +293,7 @@ minor mode also revokes it.  This command does not select Hybrid."
             (with-selected-window win
               (dolist (ov (overlays-in (window-start) (window-end nil t)))
                 (when (and (not prettytex--preview-running)
-                           (eq (overlay-get ov 'org-pretty-math-hybrid) 'pending)
+                           (eq (overlay-get ov 'prettytex-preview) 'pending)
                            (not (invisible-p (overlay-start ov))))
                   (prettytex--preview-start ov))))))))))
 
@@ -308,12 +307,12 @@ minor mode also revokes it.  This command does not select Hybrid."
   (let ((beg (prettytex-fragment-beg fragment)) (end (prettytex-fragment-end fragment)))
     (when (and (prettytex--preview-active-p)
                (not (invisible-p beg))
-               (not (cl-some (lambda (o) (or (overlay-get o 'org-pretty-math-hybrid)
+               (not (cl-some (lambda (o) (or (overlay-get o 'prettytex-preview)
                                              (overlay-get o 'display)))
                              (overlays-in beg end))))
       (let ((ov (make-overlay beg end nil t nil)))
-        (overlay-put ov 'org-pretty-math-hybrid 'pending)
-        (overlay-put ov 'org-pretty-math-owned t)
+        (overlay-put ov 'prettytex-preview 'pending)
+        (overlay-put ov 'prettytex-owned t)
         (overlay-put ov 'evaporate t)
         (overlay-put ov 'modification-hooks (list #'prettytex--preview-modified))
         (when (prettytex--preview-at-point-p ov) (setq prettytex--preview-editing ov))
@@ -335,7 +334,7 @@ minor mode also revokes it.  This command does not select Hybrid."
         (overlay-put old 'display (overlay-get old 'prettytex-image))
         (prettytex--preview-schedule))))
   (dolist (ov (overlays-at (point)))
-    (when (overlay-get ov 'org-pretty-math-hybrid)
+    (when (overlay-get ov 'prettytex-preview)
       (setq prettytex--preview-editing ov)
       (overlay-put ov 'display nil))))
 
@@ -349,7 +348,7 @@ minor mode also revokes it.  This command does not select Hybrid."
   (setq prettytex--preview-timer nil prettytex--preview-editing nil)
   (save-restriction
     (widen)
-    (remove-overlays (point-min) (point-max) 'org-pretty-math-owned t)))
+    (remove-overlays (point-min) (point-max) 'prettytex-owned t)))
 
 (defun prettytex--preview-theme-changed (&rest _)
   (dolist (buf (buffer-list))

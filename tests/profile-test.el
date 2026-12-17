@@ -19,13 +19,13 @@
             (when (bound-and-true-p olivetti-mode)
               (should (= olivetti-body-width 85)))
             (should (assq 'font-latex-sectioning-2-face face-remapping-alist))
-            (should (memq 'org-pretty-math-source-face
+            (should (memq 'prettytex-source-face
                           (flatten-tree (assq 'font-latex-math-face face-remapping-alist))))
-            (should (memq 'org-pretty-math-code-face
+            (should (memq 'prettytex-code-face
                           (flatten-tree (assq 'font-latex-verbatim-face face-remapping-alist))))
             (should-not (assq 'org-level-1 face-remapping-alist))
             (prettytex-toggle-reading)
-            (should-not (bound-and-true-p org-pretty-math-appearance-mode))
+            (should-not (bound-and-true-p prettytex-org-appearance-mode))
             (should (and word-wrap (not truncate-lines)))
             (prettytex-toggle-reading)
             (should (eq prettytex-profile 'paper))
@@ -82,7 +82,7 @@
 (ert-deftest prettytex-profiles-transfer ()
   (prettytex-test-project
     (let ((prettytex-profiles (copy-tree prettytex-profiles))
-          (file (expand-file-name "mine.opm")))
+          (file (expand-file-name "mine.prettytex")))
       (prettytex-test--write "main.org" "A $x$.")
       (prettytex-test--write "main.tex" "\\documentclass{article}\n\\begin{document}\nA $x$.\n\\end{document}")
       (with-current-buffer (prettytex-test--open "main.org" 'org)

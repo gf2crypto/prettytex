@@ -1,4 +1,4 @@
-;;; org-pretty-math-preamble.el --- Inspect declarations and unsupported names -*- lexical-binding: t; -*-
+;;; prettytex-org-preamble.el --- Inspect declarations and unsupported names -*- lexical-binding: t; -*-
 
 ;;; Commentary:
 ;; Report candidates without installing rules or following file directives.
@@ -8,7 +8,7 @@
 (require 'prettytex-parser)
 (require 'prettytex-tex)
 
-(defun org-pretty-math--unknown ()
+(defun prettytex-org--unknown ()
   "Count unregistered control words in delimited math, most frequent first."
   (let ((counts (make-hash-table :test #'equal)) rows)
     (org-element-map (org-element-parse-buffer) '(latex-fragment latex-environment)
@@ -29,10 +29,10 @@
                    (> (cdr a) (cdr b)))))))
 
 ;;;###autoload
-(defun org-pretty-math-report-unsupported ()
+(defun prettytex-report-unsupported ()
   "Show missing control words by frequency, optionally add a literal rule."
   (interactive)
-  (let ((rows (org-pretty-math--unknown)))
+  (let ((rows (prettytex-org--unknown)))
     (if (null rows)
         (message "No unknown command names")
       (with-output-to-temp-buffer "*Org math unsupported*"
@@ -42,7 +42,7 @@
           (unless (string-empty-p name)
             (prettytex-add-command (concat "\\" name) (read-string "Display: "))))))))
 
-(defun org-pretty-math--declarations ()
+(defun prettytex-org--declarations ()
   "List declarations from the current Org headers, without evaluating them."
   (let (found)
     (org-element-map (org-element-parse-buffer) 'keyword
@@ -59,14 +59,14 @@
     (nreverse found)))
 
 ;;;###autoload
-(defun org-pretty-math-scan-preamble ()
+(defun prettytex-scan-preamble ()
   "List candidate names from local Org headers.  Do not change any rules."
   (interactive)
-  (let ((rows (org-pretty-math--declarations)))
+  (let ((rows (prettytex-org--declarations)))
     (with-output-to-temp-buffer "*Org math preamble*"
       (princ "Line    Declaration              Command\n")
       (dolist (row rows)
         (princ (format "%4d    %-24s \\%s\n" (nth 2 row) (cadr row) (car row)))))))
 
-(provide 'org-pretty-math-preamble)
-;;; org-pretty-math-preamble.el ends here
+(provide 'prettytex-org-preamble)
+;;; prettytex-org-preamble.el ends here

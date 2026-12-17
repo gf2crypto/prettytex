@@ -273,7 +273,7 @@
         (should-not (memq #'prettytex--fold-search isearch-update-post-hook))))))
 
 (ert-deftest prettytex-structure-preamble-org ()
-  (require 'org-pretty-math-appearance)
+  (require 'prettytex-org-appearance)
   (require 'ox-latex)
   (save-window-excursion
     (with-temp-buffer
@@ -290,7 +290,7 @@
              (export (org-export-as 'latex))
              (body (search-backward "Body")))
         (prettytex-org-mode 1)
-        (org-pretty-math-appearance-mode 1)
+        (prettytex-org-appearance-mode 1)
         (jit-lock-fontify-now)
         (should (equal (get-char-property 1 'before-string) "> LaTeX * article * 5 строк\n"))
         (should-not (get-char-property (search-forward "example") 'display))
@@ -310,12 +310,12 @@
       (should-error (prettytex-toggle-preamble) :type 'user-error))))
 
 (ert-deftest prettytex-structure-preamble-setup-class ()
-  (require 'org-pretty-math-appearance)
+  (require 'prettytex-org-appearance)
   (prettytex-test-project
     (prettytex-test--write "main.org" "#+SETUPFILE: base.setup\n\nText.\n")
     (prettytex-test--write "base.setup" "#+LATEX_CLASS: report\n")
     (with-current-buffer (prettytex-test--open "main.org" 'org)
-      (org-pretty-math-appearance-mode 1)
+      (prettytex-org-appearance-mode 1)
       (prettytex-refresh-preamble)
       (should (equal (get-char-property 1 'display) "> LaTeX * report * 1 строка"))
       (prettytex-test--write "base.setup" "#+LATEX_CLASS: book\n")
@@ -480,7 +480,7 @@
       (prettytex-latex-mode -1))))
 
 (ert-deftest prettytex-structure-shared-manual-rule ()
-  (require 'org-pretty-math-appearance)
+  (require 'prettytex-org-appearance)
   (let ((prettytex-environment-rules nil))
     (with-temp-buffer
       (org-mode)
@@ -488,15 +488,15 @@
               "#+begin_demo\nExplicit □\n#+end_demo\n")
       (goto-char 1)
       (let ((text (buffer-string)))
-        (org-pretty-math-appearance-mode 1)
+        (prettytex-org-appearance-mode 1)
         (jit-lock-fontify-now)
         (prettytex-register-environment "demo" :role 'proof :title "Проверка" :end-display "□")
         (jit-lock-fontify-now)
-        (let ((labels (mapcar (lambda (ov) (overlay-get ov 'org-pretty-math-label))
+        (let ((labels (mapcar (lambda (ov) (overlay-get ov 'prettytex-org-label))
                               (overlays-in 1 (point-max)))))
           (should (= (cl-count "Проверка." labels :test #'equal) 2))
           (should (= (cl-count "□" labels :test #'equal) 1)))
-        (org-pretty-math-appearance-mode -1)
+        (prettytex-org-appearance-mode -1)
         (should (equal text (buffer-string)))))
     (prettytex-test-latex "A \\begin{demo}Body\\end{demo}."
       (prettytex-latex-appearance-mode 1)

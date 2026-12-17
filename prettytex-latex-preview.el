@@ -84,7 +84,7 @@
                       (string-to-number (buffer-string))))
          (image (and (> reference 0)
                      (create-image bytes 'png t :ascent 'center :scale 1.0
-                                   :opm-digit reference)))
+                                   :prettytex-digit reference)))
          (size (and image (image-size image t))))
     (unless (and size (> (car size) 0) (> (cdr size) 0))
       (error "Empty preview-latex result"))

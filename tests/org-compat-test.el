@@ -4,7 +4,7 @@
 (require 'org)
 (require 'jit-lock)
 
-(ert-deftest opm-org-bounds ()
+(ert-deftest prettytex-org-bounds ()
   (with-temp-buffer
     (org-mode)
     (insert "A \\(x\\)  y\n\n$z$.\n")
@@ -17,7 +17,7 @@
     (goto-char 13)
     (should (equal (org-element-property :value (org-element-context)) "$z$"))))
 
-(ert-deftest opm-org-non-math-contexts ()
+(ert-deftest prettytex-org-non-math-contexts ()
   (with-temp-buffer
     (org-mode)
     (insert "#+LATEX_HEADER: \\(x\\)\n\n=\\(x\\)=\n\n"
@@ -29,7 +29,7 @@
       (search-forward (if (eq type 'latex-environment) "begin{" "\\("))
       (should (eq type (org-element-type (org-element-context)))))))
 
-(ert-deftest opm-jit-lock-local-registration ()
+(ert-deftest prettytex-jit-lock-local-registration ()
   (with-temp-buffer
     (org-mode)
     (insert "a \\(x\\) b\n")
@@ -43,7 +43,7 @@
         (jit-lock-unregister callback))
       (should-not (memq callback jit-lock-functions)))))
 
-(ert-deftest opm-entity-math-field ()
+(ert-deftest prettytex-entity-math-field ()
   (let ((entry (org-entity-get "alpha")))
     (should (nth 2 entry))
     (should (equal (nth 6 entry) "α"))))

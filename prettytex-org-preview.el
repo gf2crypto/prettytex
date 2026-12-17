@@ -1,4 +1,4 @@
-;;; org-pretty-math-hybrid.el --- Background previews with the Org document preamble -*- lexical-binding: t; -*-
+;;; prettytex-org-preview.el --- Background previews with the Org document preamble -*- lexical-binding: t; -*-
 
 ;;; Commentary:
 ;; Use Hybrid only with trusted content.  Run stable Org's converter in
@@ -12,22 +12,22 @@
 (require 'ox)
 (eval-when-compile (require 'ox-latex))
 
-(defcustom org-pretty-math-disk-cache t
+(defcustom prettytex-org-disk-cache t
   "Reuse and save Hybrid SVGs in `org-preview-latex-image-directory'.
 When nil, only cache background previews in the current buffer."
-  :group 'org-pretty-math :type 'boolean)
+  :group 'prettytex-org :type 'boolean)
 
-(defvar org-pretty-math-preview-template-function nil
+(defvar prettytex-org-preview-template-function nil
   "Optional function returning an extra Org template file for export.
 Called without arguments in the source buffer.  Return nil for no template.")
 
-(defvar-local org-pretty-math--preview-preamble nil)
-(defvar-local org-pretty-math--preview-dependency-key nil)
-(defvar-local org-pretty-math--header-change-hook nil)
-(defvar org-pretty-math--preamble-timer)
-(defconst org-pretty-math--worker-file (or load-file-name buffer-file-name))
+(defvar-local prettytex-org--preview-preamble nil)
+(defvar-local prettytex-org--preview-dependency-key nil)
+(defvar-local prettytex-org--header-change-hook nil)
+(defvar prettytex-org--preamble-timer)
+(defconst prettytex-org--worker-file (or load-file-name buffer-file-name))
 
-(defun org-pretty-math--preview-header (header)
+(defun prettytex-org--preview-header (header)
   "Omit slide decorations from Beamer previews, keeping the document theme."
   ;; Even Beamer's empty page style draws a full-size canvas.  Adjust the
   ;; actual LaTeX class (Org class names can be aliases) before hashing so
@@ -43,12 +43,12 @@ Called without arguments in the source buffer.  Return nil for no template.")
                 "}\n")
       header)))
 
-(defun org-pretty-math--document-preamble ()
+(defun prettytex-org--document-preamble ()
   "Build (HEADER COMPILER) from the current buffer, never running Babel."
   (require 'ox-latex)
   (org-with-wide-buffer
-   (let ((template (and org-pretty-math-preview-template-function
-                        (funcall org-pretty-math-preview-template-function)))
+   (let ((template (and prettytex-org-preview-template-function
+                        (funcall prettytex-org-preview-template-function)))
          (org-export-allow-bind-keywords nil)
          (org-export-use-babel nil)
          (org-mode-hook nil))
@@ -59,22 +59,22 @@ Called without arguments in the source buffer.  Return nil for no template.")
       (org-export-expand-include-keyword)
       (let ((info (org-export-get-environment 'latex)))
         ;; The snippet option would omit LATEX_HEADER_EXTRA.
-        (list (org-pretty-math--preview-header
+        (list (prettytex-org--preview-header
                (substring-no-properties (org-latex-make-preamble info)))
               (plist-get info :latex-compiler)))))))
 
-(defun org-pretty-math--preview-context ()
+(defun prettytex-org--preview-context ()
   "Collect the preamble once on demand, including a failed lookup."
-  (or org-pretty-math--preview-preamble
-      (setq org-pretty-math--preview-preamble
-            (condition-case err (org-pretty-math--document-preamble)
+  (or prettytex-org--preview-preamble
+      (setq prettytex-org--preview-preamble
+            (condition-case err (prettytex-org--document-preamble)
               (error
                (message "Hybrid preamble: %s" (error-message-string err))
                'failed)))))
 
-(defun org-pretty-math--preview-invalidate (beg end &rest _)
+(defun prettytex-org--preview-invalidate (beg end &rest _)
   "Invalidate previews if a directive is added, changed or deleted."
-  (when (or org-pretty-math--preview-preamble org-pretty-math--header-change-hook)
+  (when (or prettytex-org--preview-preamble prettytex-org--header-change-hook)
     (save-match-data
       (save-excursion
         (let ((case-fold-search t)
@@ -86,12 +86,12 @@ Called without arguments in the source buffer.  Return nil for no template.")
                      (or "\\SetKwFunction"
                          (seq "#+" (or "latex_" "setupfile:" "include:" "language:" "startup:"
                                        "begin_algorithm" "end_algorithm")))) limit t)
-            (run-hooks 'org-pretty-math--header-change-hook)
-            (when org-pretty-math--preview-preamble
+            (run-hooks 'prettytex-org--header-change-hook)
+            (when prettytex-org--preview-preamble
               (prettytex--preview-clear)
               (save-restriction (widen) (jit-lock-refontify)))))))))
 
-(defun org-pretty-math--preview-source (value)
+(defun prettytex-org--preview-source (value)
   "Use the contents of a figure, and avoid numbering an isolated equation."
   (let ((case-fold-search nil))
     (cond
@@ -118,10 +118,10 @@ Called without arguments in the source buffer.  Return nil for no template.")
        (lambda (s) (concat (substring s 0 -1) "*}")) value t t))
      (t value))))
 
-(defun org-pretty-math--run-compiler (command seconds)
+(defun prettytex-org--run-compiler (command seconds)
   "Run COMMAND in the preview worker, collecting output for up to SECONDS."
   ;; The parent's watchdog stops the worker, not necessarily its compiler.
-  (let ((proc (make-process :name "opm-compiler" :command command
+  (let ((proc (make-process :name "prettytex-compiler" :command command
                             :buffer (current-buffer) :connection-type 'pipe
                             :noquery t :sentinel #'ignore)))
     (unwind-protect
@@ -133,7 +133,7 @@ Called without arguments in the source buffer.  Return nil for no template.")
             (error "LaTeX preview failed")))
       (when (process-live-p proc) (delete-process proc)))))
 
-(defun org-pretty-math--preview-worker ()
+(defun prettytex-org--preview-worker ()
   "Run one Org preview job in a clean batch Emacs."
   (require 'ox-latex)
   (let* ((temporary-file-directory (expand-file-name default-directory))
@@ -154,7 +154,7 @@ Called without arguments in the source buffer.  Return nil for no template.")
                          "\\ifdefined\\binom\\else\\RequirePackage{amsmath}\\fi\n"
                          "\\AtBeginDocument{\\pagestyle{empty}\\thispagestyle{empty}}\n"
                          (when measure
-                           "\\AtBeginDocument{\\begingroup\\setbox0=\\hbox{$1$}\\typeout{OPM-digit=\\the\\ht0}\\endgroup}\n")))
+                           "\\AtBeginDocument{\\begingroup\\setbox0=\\hbox{$1$}\\typeout{PrettyTeX-digit=\\the\\ht0}\\endgroup}\n")))
          ;; Run TeX where the source lives, including for ./ and ../ inputs.
          ;; Org generates a simple basename in the private job directory.
          (compile-tex
@@ -162,7 +162,7 @@ Called without arguments in the source buffer.  Return nil for no template.")
             (let ((input (expand-file-name name))
                   (default-directory (or (nth 4 data) default-directory)))
               (with-temp-buffer
-                (org-pretty-math--run-compiler
+                (prettytex-org--run-compiler
                  (prettytex--timed-command
                   30 (append (list (car engine) "-no-shell-escape" "-no-parse-first-line"
                                    "-halt-on-error" "-interaction=nonstopmode"
@@ -170,7 +170,7 @@ Called without arguments in the source buffer.  Return nil for no template.")
                              (cddr engine) (list input)))
                  33)
                 (goto-char (point-min))
-                (when (re-search-forward (rx bol "OPM-digit=" (group (+ (in "0-9."))) "pt") nil t)
+                (when (re-search-forward (rx bol "PrettyTeX-digit=" (group (+ (in "0-9."))) "pt") nil t)
                   (setq digit-height (string-to-number (match-string 1))))))))
          (org-preview-latex-process-alist
           (list (cons 'dvisvgm
@@ -186,11 +186,11 @@ Called without arguments in the source buffer.  Return nil for no template.")
     (when (and digit-height (> digit-height 0))
       (let ((scale (* (plist-get (nth 3 data) :scale)
                       (or (car (plist-get proc :image-size-adjust)) 1.0))))
-        (write-region (format "\n<!-- opm-digit %.6f -->\n"
+        (write-region (format "\n<!-- prettytex-digit %.6f -->\n"
                               (* digit-height scale (/ 72.0 72.27)))
                       nil "preview.svg" t 'silent)))))
 
-(defun org-pretty-math--preview-options ()
+(defun prettytex-org--preview-options ()
   (let ((fg (or prettytex--page-foreground (plist-get org-format-latex-options :foreground)))
         (bg (unless prettytex--page-foreground (plist-get org-format-latex-options :background))))
     (list :foreground (org-latex-color-format
@@ -200,8 +200,8 @@ Called without arguments in the source buffer.  Return nil for no template.")
           :scale (* (or (plist-get org-format-latex-options :scale) 1.0)
                     (/ (org--get-display-dpi) 140.0)))))
 
-(defun org-pretty-math--preview-directory ()
-  (when (and org-pretty-math-disk-cache buffer-file-name
+(defun prettytex-org--preview-directory ()
+  (when (and prettytex-org-disk-cache buffer-file-name
              (stringp org-preview-latex-image-directory)
              (not (string-empty-p org-preview-latex-image-directory))
              (not (file-remote-p buffer-file-name))
@@ -209,25 +209,25 @@ Called without arguments in the source buffer.  Return nil for no template.")
     (expand-file-name org-preview-latex-image-directory
                       (file-name-directory buffer-file-name))))
 
-(defun org-pretty-math--save-svg (file bytes)
+(defun prettytex-org--save-svg (file bytes)
   "Publish BYTES atomically.  A read-only cache must not prevent display."
-  (when (and file org-pretty-math-disk-cache)
+  (when (and file prettytex-org-disk-cache)
     (condition-case nil
         (let ((dir (file-name-directory file)) tmp)
           (make-directory dir t)
           (unless (or (file-symlink-p file) (file-directory-p file))
             (unwind-protect
                 (let ((coding-system-for-write 'no-conversion))
-                  (setq tmp (make-temp-file (expand-file-name ".opm-" dir)))
+                  (setq tmp (make-temp-file (expand-file-name ".prettytex-" dir)))
                   (write-region bytes nil tmp nil 'silent)
                   (rename-file tmp file t)
                   (setq tmp nil))
               (when tmp (delete-file tmp)))))
       (file-error nil))))
 
-(defun org-pretty-math--preview-reference (bytes)
+(defun prettytex-org--preview-reference (bytes)
   "Return the reference digit height as a fraction of the SVG view box."
-  (when (string-match (rx "<!-- opm-digit " (group (+ (in "0-9."))) " -->") bytes)
+  (when (string-match (rx "<!-- prettytex-digit " (group (+ (in "0-9."))) " -->") bytes)
     (let ((height (string-to-number (match-string 1 bytes))))
       (when (and (> height 0)
                  (string-match (rx "viewBox=" (any "'\"") (= 3 (+ (not space)) " ")
@@ -235,12 +235,12 @@ Called without arguments in the source buffer.  Return nil for no template.")
         (let ((box (string-to-number (match-string 1 bytes))))
           (when (> box 0) (/ (float height) box)))))))
 
-(defun org-pretty-math--preview-ready (ov key path &optional destination)
+(defun prettytex-org--preview-ready (ov key path &optional destination)
   (let* ((bytes (with-temp-buffer
                   (set-buffer-multibyte nil)
                   (insert-file-contents-literally path)
                   (buffer-string)))
-         (reference (org-pretty-math--preview-reference bytes))
+         (reference (prettytex-org--preview-reference bytes))
          (image (if reference (create-image bytes 'svg t :ascent 'center :scale 1.0)
                   (create-image bytes 'svg t :ascent 'center)))
          (size (and image (image-size image t))))
@@ -250,15 +250,15 @@ Called without arguments in the source buffer.  Return nil for no template.")
       (error "Empty SVG"))
     ;; SVG backends can map pt to a different number of device pixels.
     (when reference
-      (setq image (cons 'image (cl-list* :opm-digit (* reference (cdr size)) (cdr image)))))
-    (org-pretty-math--save-svg destination bytes)
+      (setq image (cons 'image (cl-list* :prettytex-digit (* reference (cdr size)) (cdr image)))))
+    (prettytex-org--save-svg destination bytes)
     (when (>= (hash-table-count prettytex--preview-cache) 128)
       (clrhash prettytex--preview-cache))
     (puthash key image prettytex--preview-cache)
     (prettytex--preview-put ov image)
     t))
 
-(defun org-pretty-math--preview-restore (ov key file)
+(defun prettytex-org--preview-restore (ov key file)
   (if-let* ((image (gethash key prettytex--preview-cache)))
       (progn (prettytex--preview-put ov image) t)
     (and file
@@ -267,54 +267,53 @@ Called without arguments in the source buffer.  Return nil for no template.")
                   (or (not prettytex--preview-refresh-time)
                       (time-less-p prettytex--preview-refresh-time
                                    (file-attribute-modification-time (file-attributes file))))
-                  (org-pretty-math--preview-ready ov key file))
+                  (prettytex-org--preview-ready ov key file))
            (error nil)))))
 
-(defun org-pretty-math--preview-build ()
+(defun prettytex-org--preview-build ()
   (when (and buffer-file-name (not (file-remote-p buffer-file-name)))
     (ignore-errors
-      (let ((template (when org-pretty-math-preview-template-function
-                        (funcall org-pretty-math-preview-template-function))))
+      (let ((template (when prettytex-org-preview-template-function
+                        (funcall prettytex-org-preview-template-function))))
         (unless (and template (file-remote-p template))
           (list (expand-file-name buffer-file-name)
                 (and template (expand-file-name template))))))))
 
-(defun org-pretty-math--preview-prepare (raw)
-  (let* ((context (org-pretty-math--preview-context))
-         (source (org-pretty-math--preview-source raw))
+(defun prettytex-org--preview-prepare (raw)
+  (let* ((context (prettytex-org--preview-context))
+         (source (prettytex-org--preview-source raw))
          (base (file-name-directory buffer-file-name)))
     (when (and source (consp context)
                (member (nth 1 context) '("latex" "pdflatex" "xelatex")))
       (append context
-              (list source (org-pretty-math--preview-options) base
+              (list source (prettytex-org--preview-options) base
                     (when (string-match-p
                            (rx string-start (* space) (or "\\begin{figure}" "\\begin{tikzpicture}"))
                            raw)
                       'figure)
-                    org-pretty-math--preview-dependency-key)))))
+                    prettytex-org--preview-dependency-key)))))
 
-(defun org-pretty-math--preview-command ()
+(defun prettytex-org--preview-command ()
   (list (expand-file-name invocation-name invocation-directory)
-        "-Q" "--batch" "-L" (file-name-directory org-pretty-math--worker-file)
-        "-l" org-pretty-math--worker-file "-f" "org-pretty-math--preview-worker"))
+        "-Q" "--batch" "-L" (file-name-directory prettytex-org--worker-file)
+        "-l" prettytex-org--worker-file "-f" "prettytex-org--preview-worker"))
 
-(defun org-pretty-math--preview-reset ()
-  (setq org-pretty-math--preview-preamble nil))
+(defun prettytex-org--preview-reset ()
+  (setq prettytex-org--preview-preamble nil))
 
 (defconst prettytex-org--backend
   (make-prettytex-backend
-   :type 'svg :build #'org-pretty-math--preview-build
-   :busy (lambda () (bound-and-true-p org-pretty-math--preamble-timer))
-   :prepare #'org-pretty-math--preview-prepare
-   :command #'org-pretty-math--preview-command
-   :restore #'org-pretty-math--preview-restore
+   :type 'svg :build #'prettytex-org--preview-build
+   :busy (lambda () (bound-and-true-p prettytex-org--preamble-timer))
+   :prepare #'prettytex-org--preview-prepare
+   :command #'prettytex-org--preview-command
+   :restore #'prettytex-org--preview-restore
    :ready (lambda (ov key path destination)
-            (org-pretty-math--preview-ready ov key path destination))
-   :reset #'org-pretty-math--preview-reset
+            (prettytex-org--preview-ready ov key path destination))
+   :reset #'prettytex-org--preview-reset
    :destination (lambda (key)
-                  (when-let* ((dir (org-pretty-math--preview-directory)))
-                    (expand-file-name (concat "org-pretty-math_" key ".svg") dir)))))
+                  (when-let* ((dir (prettytex-org--preview-directory)))
+                    (expand-file-name (concat "prettytex_" key ".svg") dir)))))
 
-(defalias 'org-pretty-math-refresh-previews #'prettytex-refresh-previews)
-(provide 'org-pretty-math-hybrid)
-;;; org-pretty-math-hybrid.el ends here
+(provide 'prettytex-org-preview)
+;;; prettytex-org-preview.el ends here

@@ -39,8 +39,8 @@
 (defun prettytex-example-stop ()
   "Detach the example setup and restore its documents, keeping edits."
   (interactive)
-  (remove-hook 'org-mode-hook #'my/org-pretty-math-setup)
-  (remove-hook 'LaTeX-mode-hook #'prettytex-latex-mode)
+  (remove-hook 'org-mode-hook #'prettytex-setup)
+  (remove-hook 'LaTeX-mode-hook #'prettytex-setup)
   (dolist (buf (prettytex-example-documents))
     (when (buffer-live-p buf) (with-current-buffer buf (prettytex-disable)))))
 

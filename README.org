@@ -47,51 +47,71 @@ emacs -Q -L "$HOME/.emacs.d/elpa/auctex-14.1.0" -l "$PWD/examples/try-prettytex.
 [[file:ANALYSIS.org::#migration][Автоматическая проверка]] также повторяет экспорт Org, собирает три PDF
 и сверяет номер примера в главе статьи с номером в PDF.
 
-* Как перейти с org-pretty-math
+* Как подключить PrettyTeX
 :PROPERTIES:
 :CUSTOM_ID: migration
 :END:
 
-** Как подключить пакет и вернуться к прежней версии
+Если вы переходите с org-pretty-math, удалите из конфигурации загрузку
+старого пакета, его каталог в =load-path= и вызовы его команд. Начиная
+с версии 0.3.0 PrettyTeX использует собственные имена команд, настроек
+и начертаний. После замены конфигурации перезапустите Emacs.
 
-В рабочем Emacs выберите один вариант подключения. Если сейчас в =init.el=
-после загрузки =setup= подключается файл =org-pretty-math/examples/init.el=,
-замените этот блок целиком следующим фрагментом и перезапустите Emacs.
+** Подключение из локального репозитория
+
+Укажите путь к [[file:examples/init.el][готовому файлу подключения]] в своём =init.el=.
 
 #+begin_src emacs-lisp :eval never
 (unless noninteractive
   (load (expand-file-name "~/git-projects/prettytex/examples/init.el") nil t t))
 #+end_src
 
-[[file:examples/init.el][Эта конфигурация]] сохраняет прежний вид Org при открытии документа.
-Включаются Hybrid, профиль Minimal и оформление блоков. В AUCTeX
-включается Pretty. Для автоматического предпросмотра в Hybrid теперь
-нужно [[#hybrid][разрешить запуск TeX для текущей сборки]].
+Для новых буферов Org включаются Hybrid и оформление блоков.
+В AUCTeX включаются Pretty и оформление структуры LaTeX. В обоих
+форматах используется профиль Minimal. Для запуска TeX в Hybrid
+нужно [[#hybrid][разрешить предпросмотр текущей сборки]].
 
-Прежние имена команд в этой конфигурации доступны через файлы
-совместимости из prettytex. Например, =org-pretty-math-mode= и
-=prettytex-org-mode= включают один и тот же режим. Команда
-=my/enable-org-pretty-math= из =setup.el= найдёт функцию
-=my/org-pretty-math-setup= в новой конфигурации. Не добавляйте старый
-каталог в =load-path= и не загружайте оба пакета в одном процессе.
-Для возврата восстановите прежний путь в =init.el= и перезапустите Emacs.
+Если вы собираете конфигурацию самостоятельно, вместо загрузки примера
+можно добавить следующий блок. Функция =prettytex-setup= подключает
+адаптер текущего формата, применяет настройки и сохраняет уже выбранный
+в буфере профиль. Для разового подключения вызовите =M-x prettytex-setup=.
+
+#+begin_src emacs-lisp :eval never
+(unless noninteractive
+  (let ((root (expand-file-name "~/git-projects/prettytex/")))
+    (add-to-list 'load-path root)
+    (require 'prettytex)
+    (prettytex-reload-commands (expand-file-name "prettytex-user.el" root)))
+  (setq prettytex-org-default-display 'hybrid
+        prettytex-latex-default-display 'pretty
+        prettytex-default-profile 'minimal
+        prettytex-setup-appearance '(org latex))
+  (add-hook 'org-mode-hook #'prettytex-setup 90)
+  (add-hook 'LaTeX-mode-hook #'prettytex-setup 90))
+#+end_src
+
+Чтобы включать оформление структуры только в Org, задайте
+=prettytex-setup-appearance= значение ='(org)=. Чтобы оставить только
+показ формул, задайте этой переменной и =prettytex-default-profile=
+значение =nil=. Для дополнительных настроек используйте
+=M-x customize-group RET prettytex RET=.
 
 ** Как сохранить свои обозначения
 
-В [[file:prettytex-user.el][prettytex-user.el]] уже есть [[file:ANALYSIS.org::#migration][все правила из исходной версии org-pretty-math]].
-Если вы их не меняли, ничего копировать не нужно.
-
-Если у вас свой полный набор правил, сохраните копию доверенного
-=org-pretty-math-user.el= под отдельным именем. Укажите её абсолютный
-путь перед вызовом =load= в блоке выше. Например, для файла
-=~/prettytex-local.el= добавьте строку
+В [[file:prettytex-user.el][prettytex-user.el]] уже перенесены [[file:ANALYSIS.org::#migration][правила автора]]. Для своих дополнений
+создайте отдельный доверенный файл, например =~/prettytex-local.el=.
+Если используете первый вариант подключения, добавьте перед вызовом
+=load= следующую строку. Во втором варианте передайте путь к этому
+файлу непосредственно в =prettytex-reload-commands=.
 
 #+begin_src emacs-lisp :eval never
 (setq prettytex-example-rules-file (expand-file-name "~/prettytex-local.el"))
 #+end_src
 
-Если вы хотите дополнить поставляемые правила, начните этот файл
-с загрузки =prettytex-user.el= и добавьте собственные определения.
+Чтобы дополнить поставляемые правила, начните личный файл с загрузки
+=prettytex-user.el= и добавьте собственные определения. Для переноса
+старых правил замените функции регистрации на соответствующие вызовы
+PrettyTeX.
 
 #+begin_src emacs-lisp :eval never
 (load "prettytex-user.el" nil t t)
@@ -99,10 +119,9 @@ emacs -Q -L "$HOME/.emacs.d/elpa/auctex-14.1.0" -l "$PWD/examples/try-prettytex.
 (prettytex-register-macro "\\mycode" 1 "\\mathcal{#1}")
 #+end_src
 
-Прежние функции =org-pretty-math-register= и =org-pretty-math-register-macro=
-по-прежнему принимают те же аргументы. Для обработчиков и масштабирования
-доступны =prettytex-register-handler= и =prettytex-register-scale=.
-У правил с одинаковым именем и профилем действует последняя регистрация.
+Для обработчиков и масштабирования доступны =prettytex-register-handler=
+и =prettytex-register-scale=. У правил с одинаковым именем и профилем
+действует последняя регистрация.
 
 - =M-x prettytex-edit-command= открывает выбранный файл. После сохранения
   вызовите =M-x prettytex-reload-commands= и укажите этот же файл. Каждая
@@ -115,7 +134,7 @@ emacs -Q -L "$HOME/.emacs.d/elpa/auctex-14.1.0" -l "$PWD/examples/try-prettytex.
   значение команды в конкретной формуле, поставьте в неё курсор и вызовите
   =M-x prettytex-describe-command=. Вернуться к определениям из документа
   можно через =M-x prettytex-select-preamble= и =auto=.
-- Файл оформления =.opm= откройте командой =M-x prettytex-load-profile=.
+- Файл оформления =.prettytex= откройте командой =M-x prettytex-load-profile=.
   Для сохранения изменённого профиля под новым именем используйте
   =M-x prettytex-create-profile= и =M-x prettytex-save-profile=.
 
@@ -129,7 +148,7 @@ emacs -Q -L "$HOME/.emacs.d/elpa/auctex-14.1.0" -l "$PWD/examples/try-prettytex.
 исходников повторите команду, чтобы Emacs загрузил свежие файлы =.elc=.
 
 #+begin_src sh
-emacs -Q --batch -L . -f batch-byte-compile prettytex*.el org-pretty-math*.el
+emacs -Q --batch -L . -f batch-byte-compile prettytex*.el
 #+end_src
 
 Затем запустите отдельный Emacs с [[file:examples/prettytex-init.el][примером настройки]]. Так можно
@@ -242,8 +261,8 @@ PrettyTeX покажет обозначения статьи. Если выбо�
 :CUSTOM_ID: fold-preamble
 :END:
 
-В [[#trial][демонстрационном сеансе]] откройте =singleton.tex= и включите
-=M-x prettytex-latex-appearance-mode=. Перейдите на строку 2 командой
+В [[#trial][демонстрационном сеансе]] откройте =singleton.tex=. Оформление LaTeX
+уже включено. Перейдите на строку 2 командой
 =M-g g 2 RET=. Вместо строки с =\documentclass= вы увидите
 => LaTeX * article * 8 строк=. Нажмите =TAB=, чтобы развернуть настройки.
 Повторное нажатие в начале строки с =\documentclass= свернёт их снова.
@@ -275,7 +294,7 @@ PrettyTeX покажет обозначения статьи. Если выбо�
 аргумент. Поиск =C-s= внутри скрытых настроек раскрывает их. Перейдите
 в Source, чтобы увидеть весь исходник.
 
-В =singleton.org= уже включён =org-pretty-math-appearance-mode=.
+В =singleton.org= уже включён =prettytex-org-appearance-mode=.
 В начале буфера нажмите =M-<= и затем =TAB=. Подпись объединяет
 начальные директивы экспорта, если среди них есть =#+LATEX_CLASS:=,
 =#+LATEX_HEADER:=, другие директивы =#+LATEX_= или =#+SETUPFILE:=.
@@ -302,7 +321,8 @@ PrettyTeX покажет обозначения статьи. Если выбо�
 группе =metadata= скрываются префиксы =#+TITLE:= и =#+DATE:=.
 
 Откройте [[file:examples/singleton/chapters/general.tex][главу статьи]] с включённым =prettytex-latex-mode=. Выберите
-Pretty или Hybrid и выполните =M-x prettytex-latex-appearance-mode=.
+Pretty или Hybrid. Если оформление структуры выключено, включите его
+командой =M-x prettytex-latex-appearance-mode=.
 Поставьте курсор на строку после заголовка. Вместо команды
 =\section[Codes]{Linear codes over a finite field}= останется полный
 заголовок. Короткий вариант =Codes= по-прежнему попадёт в оглавление
@@ -341,7 +361,7 @@ Pretty или Hybrid и выполните =M-x prettytex-latex-appearance-mode=
 задайте =:argument 'required=, при отсутствии аргумента — =:argument nil=.
 Чтобы оставить завершающий маркер, укажите =:end-display 'source=.
 В Org правила окружений действуют для одноимённых блоков при включённом
-=org-pretty-math-appearance-mode= с оформлением блоков.
+=prettytex-org-appearance-mode= с оформлением блоков.
 
 [[file:ANALYSIS.org::#latex-structure][В отчёте]] приведены поддержанные декларации, условия показа номеров
 и результаты сравнения ссылок с двумя PDF.

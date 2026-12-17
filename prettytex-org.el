@@ -5,9 +5,9 @@
 (require 'org)
 (require 'org-element)
 (require 'org-fold)
-(require 'org-pretty-math-auto)
+(defgroup prettytex-org nil "Org integration for PrettyTeX." :group 'prettytex)
+(require 'prettytex-org-auto)
 
-(defgroup org-pretty-math nil "Org integration for PrettyTeX." :group 'prettytex)
 (defvar org-fragtog-ignore-predicates)
 (defvar prettytex-org-mode)
 (defun prettytex-org--make-fragment (beg end kind body)
@@ -90,7 +90,7 @@
         (unless (looking-at-p (rx (* blank) (or "\\[" "$$") (* blank) eol))
           (goto-char beg))))))
 
-(defun org-pretty-math--unfold-block (beg end hide &optional spec)
+(defun prettytex-org--unfold-block (beg end hide &optional spec)
   "Invalidate skipped math in an Org block revealed between BEG and END.
 HIDE and SPEC are the visibility flag and folding spec used by Org."
   ;; TAB on a block bypasses org-cycle-hook.  Org refreshes the boundary
@@ -105,9 +105,9 @@ HIDE and SPEC are the visibility flag and folding spec used by Org."
       (jit-lock-refontify (max beg start) (min end stop)))))
 
 (defvar prettytex-org--handlers
-  '((org-fold-core-region org-pretty-math--unfold-block :before)))
+  '((org-fold-core-region prettytex-org--unfold-block :before)))
 
-(defun org-pretty-math--cycle (&optional state)
+(defun prettytex-org--cycle (&optional state)
   (when prettytex-skip-hidden
     ;; JIT can mark hidden text fontified without rendering it.  Invalidate
     ;; the whole newly opened region, including lines below the window.
@@ -119,11 +119,11 @@ HIDE and SPEC are the visibility flag and folding spec used by Org."
      (t (dolist (window (get-buffer-window-list nil nil 'visible))
           (jit-lock-refontify (window-start window) (window-end window t)))))))
 
-(defun org-pretty-math--ignore-preview ()
+(defun prettytex-org--ignore-preview ()
   "Avoid a second, synchronous org-fragtog job with a different header."
   prettytex-org-mode)
 
-(defun org-pretty-math--emphasis (limit)
+(defun prettytex-org--emphasis (limit)
   "Let Org style emphasis up to LIMIT, skipping markers inside math.
 For example, the equals signs in two occurrences of x'=\\alpha can otherwise
 turn the intervening prose into verbatim text before Org fontifies LaTeX."
@@ -145,14 +145,14 @@ turn the intervening prose into verbatim text before Org fontifies LaTeX."
             (throw 'found t))
           (goto-char end))))))
 
-(defun org-pretty-math--font-lock (fontify &rest args)
+(defun prettytex-org--font-lock (fontify &rest args)
   "Run FONTIFY with ARGS and guard Org's emphasis matcher in this buffer."
   ;; Preserve keyword order and pick up changes by org-modern.  Do not
   ;; mutate Org's shared rules or the cached list used outside this pass.
   (let ((font-lock-keywords
          (mapcar (lambda (rule)
                    (if (eq (car-safe rule) 'org-do-emphasis-faces)
-                       (cons #'org-pretty-math--emphasis (cdr rule))
+                       (cons #'prettytex-org--emphasis (cdr rule))
                      rule))
                  font-lock-keywords)))
     (apply fontify args)))
@@ -161,23 +161,23 @@ turn the intervening prose into verbatim text before Org fontifies LaTeX."
   (make-prettytex-adapter
    :regexp (rx (or "\\(" "\\[" "$" (seq bol (* blank) "\\begin{")))
    :rewind #'prettytex-org--rewind :fragment #'prettytex-org--fragment
-   :preview-property 'org-pretty-math-hybrid
+   :preview-property 'prettytex-preview
    :discard #'prettytex--preview-modified
    :offer #'prettytex--preview-offer
    :clear #'prettytex--preview-clear :move #'prettytex--preview-move
-   :resize #'prettytex--preview-resize :rescan #'org-pretty-math--queue-preamble))
+   :resize #'prettytex--preview-resize :rescan #'prettytex-org--queue-preamble))
 
 (defun prettytex-org--disable ()
   (prettytex--release-handlers 'prettytex-org--handlers)
-  (remove-function (local 'font-lock-fontify-region-function) #'org-pretty-math--font-lock)
+  (remove-function (local 'font-lock-fontify-region-function) #'prettytex-org--font-lock)
   (font-lock-flush)
-  (org-pretty-math--auto-stop)
-  (remove-hook 'org-pretty-math--notation-updated-hook #'prettytex--update-notation t)
-  (remove-hook 'org-cycle-hook #'org-pretty-math--cycle t)
-  (remove-hook 'before-change-functions #'org-pretty-math--preview-invalidate t)
-  (remove-hook 'after-change-functions #'org-pretty-math--preview-invalidate t)
+  (prettytex-org--auto-stop)
+  (remove-hook 'prettytex-org--notation-updated-hook #'prettytex--update-notation t)
+  (remove-hook 'org-cycle-hook #'prettytex-org--cycle t)
+  (remove-hook 'before-change-functions #'prettytex-org--preview-invalidate t)
+  (remove-hook 'after-change-functions #'prettytex-org--preview-invalidate t)
   (remove-hook 'change-major-mode-hook #'prettytex-org--disable t)
-  (remove-hook 'org-fragtog-ignore-predicates #'org-pretty-math--ignore-preview t)
+  (remove-hook 'org-fragtog-ignore-predicates #'prettytex-org--ignore-preview t)
   (prettytex-core-stop)
   (prettytex--preview-disable))
 
@@ -198,16 +198,16 @@ turn the intervening prose into verbatim text before Org fontifies LaTeX."
     (prettytex--preview-enable prettytex-org--backend)
     (prettytex--use-handlers 'prettytex-org--handlers)
     (add-function :around (local 'font-lock-fontify-region-function)
-                  #'org-pretty-math--font-lock)
-    (add-hook 'before-change-functions #'org-pretty-math--preview-invalidate nil t)
-    (add-hook 'after-change-functions #'org-pretty-math--preview-invalidate nil t)
-    (add-hook 'org-cycle-hook #'org-pretty-math--cycle nil t)
-    (add-hook 'org-fragtog-ignore-predicates #'org-pretty-math--ignore-preview nil t)
+                  #'prettytex-org--font-lock)
+    (add-hook 'before-change-functions #'prettytex-org--preview-invalidate nil t)
+    (add-hook 'after-change-functions #'prettytex-org--preview-invalidate nil t)
+    (add-hook 'org-cycle-hook #'prettytex-org--cycle nil t)
+    (add-hook 'org-fragtog-ignore-predicates #'prettytex-org--ignore-preview nil t)
     (add-hook 'change-major-mode-hook #'prettytex-org--disable nil t)
     (condition-case err
         (progn
-          (org-pretty-math--auto-start)
-          (add-hook 'org-pretty-math--notation-updated-hook #'prettytex--update-notation nil t)
+          (prettytex-org--auto-start)
+          (add-hook 'prettytex-org--notation-updated-hook #'prettytex--update-notation nil t)
           (prettytex-core-start prettytex-org--adapter))
       ((error quit)
        (setq prettytex-org-mode nil)

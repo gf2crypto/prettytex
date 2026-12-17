@@ -20,7 +20,7 @@
           (prettytex--session-rules (make-hash-table :test #'equal))
           (prettytex-auto-profile-function nil)
           (prettytex-time-budget nil)
-          (org-pretty-math-preview-template-function nil)
+          (prettytex-org-preview-template-function nil)
           (inhibit-message t))
      (unwind-protect
          (progn
@@ -269,7 +269,7 @@
       (with-current-buffer dep (erase-buffer) (insert "\\def\\F{R}"))
       (prettytex--check-files org)
       (with-current-buffer org
-        (should org-pretty-math--preamble-timer)
+        (should prettytex-org--preamble-timer)
         (prettytex-refresh-preamble)
         (should (string-search "defs.tex" (prettytex-describe-command "F"))))
       (should (equal (prettytex-test--strings org) '("RZ"))))))

@@ -6,7 +6,7 @@
 
 (ert-deftest prettytex-core-dependencies ()
   (should (featurep 'org-entities))
-  (dolist (feature '(org org-element org-fold ox tex latex prettytex-org org-pretty-math))
+  (dolist (feature '(org org-element org-fold ox tex latex prettytex-org prettytex-org-auto))
     (should-not (featurep feature)))
   (should (equal (prettytex--render (prettytex--parse "\\alpha\\simeq\\epsilon\\ne\\varepsilon"))
                  "α≃ϵ≠ε"))
@@ -24,7 +24,7 @@
 (ert-deftest prettytex-core-typography-dependencies ()
   (prettytex-define-profile 'core-test :math-scale 1.2)
   (should (featurep 'prettytex-typography))
-  (dolist (feature '(org org-element ox tex latex prettytex-org org-pretty-math))
+  (dolist (feature '(org org-element ox tex latex prettytex-org prettytex-org-auto))
     (should-not (featurep feature))))
 
 (ert-deftest prettytex-core-tex-declarations ()

@@ -10,8 +10,8 @@
 (require 'face-remap)
 (require 'seq)
 (declare-function olivetti-set-buffer-windows "olivetti")
-(declare-function org-pretty-math-appearance-mode "org-pretty-math-appearance" (&optional arg))
-(defvar org-pretty-math-appearance-mode)
+(declare-function prettytex-org-appearance-mode "prettytex-org-appearance" (&optional arg))
+(defvar prettytex-org-appearance-mode)
 
 (defgroup prettytex-typography nil
   "Local typography for Org and AUCTeX buffers."
@@ -28,20 +28,20 @@
 Set to nil to keep the theme everywhere.  Reselect the profile to apply."
   :type '(repeat symbol))
 
-(defface org-pretty-math-metadata-face '((t :inherit shadow))
+(defface prettytex-metadata-face '((t :inherit shadow))
   "Org metadata and technical directives.")
-(defface org-pretty-math-source-face '((t nil))
+(defface prettytex-source-face '((t nil))
   "Unrendered LaTeX fragments.")
-(defface org-pretty-math-code-face '((t nil)) "Program source text.")
-(defface org-pretty-math-table-face '((t nil)) "Table cells.")
-(defface org-pretty-math-tag-face '((t nil)) "Headline tags.")
+(defface prettytex-code-face '((t nil)) "Program source text.")
+(defface prettytex-table-face '((t nil)) "Table cells.")
+(defface prettytex-tag-face '((t nil)) "Headline tags.")
 
 (defconst prettytex--builtin-profiles
   '((minimal)
     (classic :text-font "Victor Mono" :math-font "STIX Two Math"
              :code-font "Victor Mono"
              ;; Match the taller lowercase letters of Victor Mono.
-             :faces ((org-pretty-math-symbol-face :height 1.25)))
+             :faces ((prettytex-symbol-face :height 1.25)))
     (paper :text-font "STIX Two Text"
            :heading-font "Inter" :heading-weights (bold semi-bold)
            :heading-heights (1.24 1.14 1.06 1.0)
@@ -85,9 +85,9 @@ Set to nil to keep the theme everywhere.  Reselect the profile to apply."
                     (file-name-directory (or (locate-library "prettytex-typography.el")
                                              load-file-name buffer-file-name))))
 (defconst prettytex--math-faces
-  '(org-pretty-math-symbol-face org-pretty-math-variable-face
-    org-pretty-math-operator-face org-pretty-math-number-face
-    org-pretty-math-script-face))
+  '(prettytex-symbol-face prettytex-variable-face
+    prettytex-operator-face prettytex-number-face
+    prettytex-script-face))
 
 (defun prettytex-define-profile (name &rest props)
   "Define profile NAME from PROPS without changing any buffer.
@@ -125,8 +125,8 @@ integers are absolute heights in tenths of a point, as in Emacs faces."
       (kill-local-variable (car entry))))
   (when (assq 'olivetti-body-width prettytex--locals)
     (prettytex--width-update))
-  (when (assq 'org-pretty-math-appearance-features prettytex--locals)
-    (org-pretty-math-appearance-mode (if prettytex--appearance-was-on 1 -1)))
+  (when (assq 'prettytex-org-appearance-features prettytex--locals)
+    (prettytex-org-appearance-mode (if prettytex--appearance-was-on 1 -1)))
   (setq prettytex--cookies nil prettytex--locals nil))
 
 (defun prettytex--font (family sample)
@@ -158,20 +158,20 @@ Leave unspecified families alone, including those in the Minimal profile."
            (color-hsl-to-rgb (car hsl) (min 0.65 (cadr hsl)) lightness))))
 
 (defconst prettytex--org-roles
-  '((org-code . org-pretty-math-code-face)
-    (org-verbatim . org-pretty-math-code-face)
-    (org-block . org-pretty-math-code-face)
-    (org-latex-and-related . org-pretty-math-source-face)
-    (org-table . org-pretty-math-table-face)
-    (org-tag . org-pretty-math-tag-face)
-    (org-meta-line . org-pretty-math-metadata-face)
-    (org-block-begin-line . org-pretty-math-metadata-face)
-    (org-block-end-line . org-pretty-math-metadata-face)))
+  '((org-code . prettytex-code-face)
+    (org-verbatim . prettytex-code-face)
+    (org-block . prettytex-code-face)
+    (org-latex-and-related . prettytex-source-face)
+    (org-table . prettytex-table-face)
+    (org-tag . prettytex-tag-face)
+    (org-meta-line . prettytex-metadata-face)
+    (org-block-begin-line . prettytex-metadata-face)
+    (org-block-end-line . prettytex-metadata-face)))
 
 (defconst prettytex--latex-roles
-  '((font-latex-verbatim-face . org-pretty-math-code-face)
-    (font-latex-math-face . org-pretty-math-source-face)
-    (font-latex-sedate-face . org-pretty-math-metadata-face)))
+  '((font-latex-verbatim-face . prettytex-code-face)
+    (font-latex-math-face . prettytex-source-face)
+    (font-latex-sedate-face . prettytex-metadata-face)))
 
 (defun prettytex--heading-faces ()
   "Return groups of faces, starting with the top level of an article."
@@ -252,14 +252,14 @@ Leave unspecified families alone, including those in the Minimal profile."
                                     (when scale
                                       (list :inherit (or (plist-get settings :heading-base)
                                                          'default))))))
-    (prettytex--remap 'org-pretty-math-symbol-face math)
-    (prettytex--remap 'org-pretty-math-variable-face variables)
-    (prettytex--remap 'org-pretty-math-operator-face operators)
-    (prettytex--remap 'org-pretty-math-number-face operators)
+    (prettytex--remap 'prettytex-symbol-face math)
+    (prettytex--remap 'prettytex-variable-face variables)
+    (prettytex--remap 'prettytex-operator-face operators)
+    (prettytex--remap 'prettytex-number-face operators)
     (when settings
       (dolist (pair (if (derived-mode-p 'org-mode) prettytex--org-roles prettytex--latex-roles))
         (prettytex--remap
-         (car pair) (and (or muted (not (eq (cdr pair) 'org-pretty-math-metadata-face)))
+         (car pair) (and (or muted (not (eq (cdr pair) 'prettytex-metadata-face)))
                          (cdr pair))
          (and muted (eq (car pair) 'org-tag) 'shadow)
          mono (and small (list :height small)))))
@@ -306,11 +306,11 @@ Leave unspecified families alone, including those in the Minimal profile."
     (prettytex--bind 'word-wrap t)
     (prettytex--bind 'truncate-lines nil))
   (when (and (derived-mode-p 'org-mode) (plist-member settings :appearance-features))
-    (require 'org-pretty-math-appearance)
-    (setq prettytex--appearance-was-on org-pretty-math-appearance-mode)
-    (prettytex--bind 'org-pretty-math-appearance-features
+    (require 'prettytex-org-appearance)
+    (setq prettytex--appearance-was-on prettytex-org-appearance-mode)
+    (prettytex--bind 'prettytex-org-appearance-features
                      (copy-sequence (plist-get settings :appearance-features)))
-    (org-pretty-math-appearance-mode 1))
+    (prettytex-org-appearance-mode 1))
   (prettytex--faces settings)
   (when (and (plist-get settings :body-width) (bound-and-true-p olivetti-mode))
     (prettytex--bind 'olivetti-body-width (plist-get settings :body-width))
@@ -411,7 +411,7 @@ Leave unspecified families alone, including those in the Minimal profile."
 (defun prettytex-save-profile (file)
   "Save the current local profile as plain data in FILE."
   (interactive (list (read-file-name "Save profile: " nil nil nil
-                                     (format "%s.opm" prettytex-profile))))
+                                     (format "%s.prettytex" prettytex-profile))))
   (when (and (called-interactively-p 'interactive) (file-exists-p file)
              (not (yes-or-no-p (format "Replace %s? " file))))
     (user-error "Cancelled"))

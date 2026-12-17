@@ -356,8 +356,8 @@ names explicitly.  On ambiguity leave the remaining paragraph in source."
   (when (bound-and-true-p prettytex-latex-mode)
     (run-hook-with-args 'prettytex-latex--yield-hook beg end)
     (dolist (ov (overlays-in beg end))
-      (cond ((overlay-get ov 'org-pretty-math) (delete-overlay ov))
-            ((overlay-get ov 'org-pretty-math-hybrid) (prettytex--preview-modified ov))))))
+      (cond ((overlay-get ov 'prettytex-math) (delete-overlay ov))
+            ((overlay-get ov 'prettytex-preview) (prettytex--preview-modified ov))))))
 
 (defun prettytex-latex--unfold (overlays)
   (when (bound-and-true-p prettytex-latex-mode)
@@ -386,14 +386,14 @@ names explicitly.  On ambiguity leave the remaining paragraph in source."
       (when (and (overlay-buffer ov) (overlay-get ov 'prettytex-structure)
                  (text-property-not-all (overlay-start ov) (overlay-end ov) 'composition nil))
         (run-hook-with-args 'prettytex-latex--yield-hook (overlay-start ov) (overlay-end ov)))
-      (when (and (overlay-get ov 'org-pretty-math)
+      (when (and (overlay-get ov 'prettytex-math)
                  (text-property-not-all (overlay-start ov) (overlay-end ov) 'composition nil))
         (delete-overlay ov)))))
 
 (defconst prettytex-latex--adapter
   (make-prettytex-adapter
    :regexp prettytex-latex--delimiter
-   :preview-property 'org-pretty-math-hybrid
+   :preview-property 'prettytex-preview
    :discard #'prettytex--preview-modified
    :offer #'prettytex--preview-offer :move #'prettytex--preview-move
    :clear #'prettytex--preview-clear :resize #'prettytex--preview-resize

@@ -409,10 +409,10 @@ TeX. Использовать этот модуль следует через и
 условные имена, чтобы тест не зависел от персональных настроек.
 
 #+begin_src emacs-lisp :eval never
-(org-pretty-math-register "\\fieldletter" "𝔽")
-(org-pretty-math-register-macro "\\samplevec" 1 "\\symbfit{#1}")
-(org-pretty-math-register-macro "\\sampleop" 0 "\\operatorname{op}" 'article)
-(org-pretty-math-register-macro "\\sampleop" 1 "\\operatorname{op}(#1)" 'slides)
+(prettytex-register "\\fieldletter" "𝔽")
+(prettytex-register-macro "\\samplevec" 1 "\\symbfit{#1}")
+(prettytex-register-macro "\\sampleop" 0 "\\operatorname{op}" 'article)
+(prettytex-register-macro "\\sampleop" 1 "\\operatorname{op}(#1)" 'slides)
 #+end_src
 
 Последний необязательный аргумент задаёт профиль преамбулы. Отсутствие
@@ -624,7 +624,7 @@ Org для отдельного фрагмента и полное время п
 emacs -Q --batch -L . -l tools/check-corpus.el "${docs[@]}"
 emacs -Q --batch -L . -l tests/performance.el article.org lecture.org
 emacs -Q -L "$PWD" -l "$PWD/tests/scroll.el" \
-  --eval '(opm-scroll-report "article.org" "lecture.org")'
+  --eval '(prettytex-scroll-report "article.org" "lecture.org")'
 #+end_src
 
 * Проверка подключения и экспорта
@@ -700,7 +700,7 @@ Hybrid не осталось. Счётчик изменений текста б�
 
 #+begin_src sh :eval never
 emacs -Q -L "$PWD" -l "$PWD/examples/init.el" -l "$PWD/tests/check-hybrid.el" \
-  --eval '(opm-check-hybrid "../paper-d-codes/d-codes.org" t)'
+  --eval '(prettytex-check-hybrid "../paper-d-codes/d-codes.org" t)'
 #+end_src
 
 ** Повторный показ изображений
@@ -831,7 +831,7 @@ PostScript без Ghostscript. В преамбуле рисунков включ
 * Автоматический выбор обозначений
 
 В отдельном графическом Emacs 30.2 с Org 9.7.11 загрузили настройки
-экспорта автора и [[file:org-pretty-math-user.el][пользовательские правила]]. Для каждого из 23 документов
+экспорта автора и [[file:prettytex-user.el][пользовательские правила]]. Для каждого из 23 документов
 сравнили результат автоматического разбора с ручным выбором профиля.
 Учитывали настройки =paper-export= при пустой истории выбора шаблонов.
 Документы читали во временных буферах. LaTeX и Babel не запускали.
@@ -1077,7 +1077,7 @@ sh tools/check-ert.sh -L "$elpa/auctex-14.1.0" \
 #+end_src
 
 На версии =df671fd= прошли 130 из 131 теста, пропусков не было.
-В =opm-auto-reparse-only-dependent-formulas= после обновления преамбулы
+В =prettytex-auto-reparse-only-dependent-formulas= после обновления преамбулы
 вместо двух формул появилась только первая. Трассировка показала,
 что после истечения 8 мс обработчик поставил вторую формулу в очередь.
 Тест сравнивал наложения до продолжения работы. Для этой проверки кеша
@@ -1252,7 +1252,7 @@ Emacs Lisp также прошли все 144 теста с AUCTeX.
 С AUCTeX все прошли. Без него прошли 138 и пропущены 18, в том числе
 12 проверок нового адаптера.
 
-При повторном запуске =opm-skip-hidden-and-cache= иногда видел только
+При повторном запуске =prettytex-skip-hidden-and-cache= иногда видел только
 первые две формулы из трёх после раскрытия строки. Тест требовал полного
 первого прохода, хотя обработчик мог отложить его окончание через 8 мс.
 В этом тестовом буфере отключили ограничение времени. Теперь ещё до
@@ -1440,7 +1440,7 @@ emacs -Q -L "$PWD" -L "$HOME/.emacs.d/elpa/auctex-14.1.0" \
   -l "$PWD/tests/preview-real.el" --eval '(ert "^prettytex-real-")'
 #+end_src
 
-[[file:org-pretty-math-hybrid.el][Обработчик Org]] вызывает =org-create-formula-image= с конвертером
+[[file:prettytex-org-preview.el][Обработчик Org]] вызывает =org-create-formula-image= с конвертером
 =dvisvgm=. Для pdfLaTeX он получает DVI от =latex=, для XeLaTeX —
 XDV от =xelatex -no-pdf=. Для LuaLaTeX сохраняется исходник.
 [[file:prettytex-latex-preview.el][Обработчик AUCTeX]] вызывает
@@ -1925,15 +1925,11 @@ python3 tools/check-preservation.py -L "$auctex"
 
 ** Что сохранилось при переносе
 
-В рабочей конфигурации =init.el= загружает пример из прежнего репозитория.
-Кроме того, команда =my/enable-org-pretty-math= из =setup.el= сама загружает
-его, если ещё не определена функция =my/org-pretty-math-setup=. Поэтому
-[[file:examples/init.el][новый файл подключения]] сохраняет эту функцию. Подключать оба репозитория
-одновременно нельзя. [[file:README.org::#migration][В руководстве]] приведена замена одного блока
-в =init.el= и описан возврат к прежней версии. Рабочую конфигурацию
-и прежний репозиторий не меняли.
+На этапе 9 проверяли временную совместимость с прежними именами
+команд. В версии 0.3.0 эти имена удалены. Для нового подключения
+используйте [[file:README.org::#migration][текущую инструкцию]].
 
-Действующий =org-pretty-math-user.el= совпал побайтно с файлом из коммита
+На момент сравнения =org-pretty-math-user.el= совпал побайтно с файлом из коммита
 =7ae0ad1=. В отдельном Emacs загрузили его копию через прежние имена
 функций, затем [[file:prettytex-user.el][новый файл]] через =prettytex-reload-commands=. В каждом
 реестре оказалось 151 правило. Для каждой пары из профиля и имени
@@ -2039,3 +2035,29 @@ sh tools/check-migration.sh -L "$auctex"
 в Source. Экспорт Org совпал с экспортом до включения пакета.
 В пакетном режиме прошли 203 теста. Без AUCTeX прошёл 151 тест,
 пропущены 52.
+
+* Проверка самостоятельного пакета PrettyTeX 0.3.0
+:PROPERTIES:
+:CUSTOM_ID: standalone
+:END:
+
+Адаптер Org загружает собственные модули для разбора преамбулы,
+оформления и предпросмотра. Файлы совместимости, старые команды
+и псевдонимы переменных удалены. Для [[file:README.org::#migration][подключения обоих адаптеров]]
+достаточно добавить =prettytex-setup= в =org-mode-hook= и =LaTeX-mode-hook=.
+Файл обозначений загружается отдельно.
+
+В двух отдельных процессах Emacs проверили рабочую конфигурацию
+и её шаблон. В пакетном режиме загрузили общий файл настроек, затем
+выполнили интерактивный блок подключения PrettyTeX. Установка пакетов
+на время проверки была запрещена. В обоих случаях загрузилось 151 правило.
+В Org включился Hybrid, в AUCTeX — Pretty. В обоих буферах работало
+оформление структуры с профилем Minimal. Формула с вектором выводилась
+жирным курсивом без вызова TeX.
+
+В Emacs 30.2 с AUCTeX 14.1.0 прошли 203 теста. Без AUCTeX прошёл
+151 тест, пропущены 52. В графическом Emacs [[file:tests/preview-real.el][проверили три варианта
+предпросмотра]] с новым именем фоновой функции и новыми свойствами
+изображений. На вызов TeX отводилось 30 секунд. [[file:tools/check-migration.sh][В отдельном сеансе]]
+проверили правку и отмену, экспорт Org, три PDF и отключение пакета.
+Каждый проход pdfLaTeX был ограничен 60 секундами.

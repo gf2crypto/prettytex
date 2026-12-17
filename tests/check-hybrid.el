@@ -6,9 +6,9 @@
 ;; and may take several minutes.  Only aggregate counts are reported.
 
 ;;; Code:
-(require 'org-pretty-math)
+(require 'prettytex-org)
 
-(defun opm-check-hybrid--rows ()
+(defun prettytex-check-hybrid--rows ()
   (let (rows)
     (org-element-map (org-element-parse-buffer) '(latex-fragment latex-environment)
       (lambda (item)
@@ -25,15 +25,15 @@
       nil nil '(comment-block src-block example-block export-block))
     (nreverse rows)))
 
-(defun opm-check-hybrid--result (row)
+(defun prettytex-check-hybrid--result (row)
   (pcase-let* ((`(,beg ,end ,kind) row)
                (ovs (cl-remove-if-not
-                     (lambda (ov) (or (overlay-get ov 'org-pretty-math-hybrid)
-                                      (overlay-get ov 'org-pretty-math)))
+                     (lambda (ov) (or (overlay-get ov 'prettytex-preview)
+                                      (overlay-get ov 'prettytex-math)))
                      (overlays-at beg)))
                (ov (and (= 1 (length ovs)) (= beg (overlay-start (car ovs)))
                         (= end (overlay-end (car ovs))) (car ovs))))
-    (when (and ov (overlay-get ov 'org-pretty-math-hybrid))
+    (when (and ov (overlay-get ov 'prettytex-preview))
       (prettytex--preview-start ov)
       (while prettytex--preview-process
         (accept-process-output prettytex--preview-process 0.1)))
@@ -50,15 +50,15 @@
         kind)
        (t :failed)))))
 
-(defun opm-check-hybrid (file &optional trusted)
+(defun prettytex-check-hybrid (file &optional trusted)
   "Measure previews for FILE only with explicit consent TRUSTED."
   (interactive (let ((file (read-file-name "Org file: ")))
                  (list file (yes-or-no-p (format "Trust %s and its TeX dependencies? " file)))))
   (unless trusted (user-error "This test runs TeX and requires a trusted file"))
   (unless (display-graphic-p) (user-error "A graphical frame is required"))
   (let ((org-mode-hook nil) (org-inhibit-startup t)
-        (org-pretty-math-disk-cache nil) ; Audit actual generation without writing to FILE's project.
-        (org-pretty-math-time-budget nil) (gc-cons-threshold (* 100 1024 1024)))
+        (prettytex-org-disk-cache nil) ; Audit actual generation without writing to FILE's project.
+        (prettytex-time-budget nil) (gc-cons-threshold (* 100 1024 1024)))
     (with-temp-buffer
       (org-mode)
       (insert-file-contents file)
@@ -66,22 +66,22 @@
       (setq-local default-directory (file-name-directory buffer-file-name))
       (goto-char (point-max))
       (let ((tick (buffer-chars-modified-tick))
-            (rows (opm-check-hybrid--rows))
+            (rows (prettytex-check-hybrid--rows))
             (counts (list :strings 0 :fragments 0 :environments 0 :figures 0 :failed 0)))
         (unwind-protect
             (progn
-              (org-pretty-math-set-display 'hybrid)
+              (prettytex-set-display 'hybrid)
               (prettytex-refresh-preamble)
               (prettytex-trust-build)
               ;; Realize frame faces before querying thousands of glyphs.
               (redisplay t)
               (prettytex--fontify (point-min) (point-max))
               (dolist (row rows)
-                (cl-incf (plist-get counts (opm-check-hybrid--result row))))
+                (cl-incf (plist-get counts (prettytex-check-hybrid--result row))))
               (cl-assert (= tick (buffer-chars-modified-tick)))
               (message "Total %d, %S" (length rows) counts)
               counts)
-          (org-pretty-math-mode -1)
+          (prettytex-org-mode -1)
           (setq-local buffer-file-name nil))))))
 
 (provide 'check-hybrid)

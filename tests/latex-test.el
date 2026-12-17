@@ -20,7 +20,7 @@
 
 (defun prettytex-test-math ()
   (mapcar (lambda (ov) (overlay-get ov 'display))
-          (sort (cl-remove-if-not (lambda (ov) (overlay-get ov 'org-pretty-math))
+          (sort (cl-remove-if-not (lambda (ov) (overlay-get ov 'prettytex-math))
                                   (overlays-in (point-min) (point-max)))
                 (lambda (a b) (< (overlay-start a) (overlay-start b))))))
 
@@ -230,7 +230,7 @@
   (mapcar (lambda (ov)
             (list (overlay-get ov 'before-string) (overlay-get ov 'display)
                   (when (display-graphic-p) (prettytex-test-formula-size ov))))
-          (sort (cl-remove-if-not (lambda (ov) (overlay-get ov 'org-pretty-math))
+          (sort (cl-remove-if-not (lambda (ov) (overlay-get ov 'prettytex-math))
                                   (overlays-in 1 (point-max)))
                 (lambda (a b) (< (overlay-start a) (overlay-start b))))))
 
@@ -268,7 +268,7 @@
   (require 'prettytex-latex)
   (let ((prettytex--rules (make-hash-table :test #'equal))
         (prettytex-time-budget nil)
-        (org-pretty-math-auto-preamble auto)
+        (prettytex-org-auto-preamble auto)
         (prettytex-auto-profile-function nil)
         (native-comp-jit-compilation nil)
         calls)

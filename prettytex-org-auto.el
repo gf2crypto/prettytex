@@ -1,4 +1,4 @@
-;;; org-pretty-math-auto.el --- Local notation from document headers -*- lexical-binding: t; -*-
+;;; prettytex-org-auto.el --- Local notation from document headers -*- lexical-binding: t; -*-
 
 ;;; Commentary:
 ;; Cache declarations, not expanded macros.  The same setup file can be
@@ -6,33 +6,32 @@
 ;; file-local variables or external programs are run by this reader.
 
 ;;; Code:
-(require 'org-pretty-math-preamble)
-(require 'org-pretty-math-hybrid)
+(require 'prettytex-org-preamble)
+(require 'prettytex-org-preview)
 (require 'prettytex-deps)
 
-(defcustom org-pretty-math-auto-preamble t
+(defcustom prettytex-org-auto-preamble t
   "Read simple math declarations and local dependencies when enabling the mode."
-  :type 'boolean :group 'org-pretty-math)
+  :type 'boolean :group 'prettytex-org)
 
 (defvar org-latex-classes)
 (defvar org-latex-default-class)
-(defvaralias 'org-pretty-math--file-cache 'prettytex--file-cache)
-(defvar org-pretty-math--header-cache (make-hash-table :test #'equal))
-(defvar-local org-pretty-math--dependencies nil)
-(defvar-local org-pretty-math--preamble-timer nil)
-(defvar-local org-pretty-math--preamble-job nil)
-(defvar-local org-pretty-math--export-class nil
+(defvar prettytex-org--header-cache (make-hash-table :test #'equal))
+(defvar-local prettytex-org--dependencies nil)
+(defvar-local prettytex-org--preamble-timer nil)
+(defvar-local prettytex-org--preamble-job nil)
+(defvar-local prettytex-org--export-class nil
   "Class selected by the latest completed scan, including setup files.")
-(defvar-local org-pretty-math--notation-active nil)
-(defvar org-pretty-math--notation-updated-hook nil)
+(defvar-local prettytex-org--notation-active nil)
+(defvar prettytex-org--notation-updated-hook nil)
 
 ;; The work queue starts with Org keywords, then processes the class,
 ;; ordinary headers and extra headers in export order.
-(cl-defstruct (org-pretty-math--job (:constructor org-pretty-math--make-job))
+(cl-defstruct (prettytex-org--job (:constructor prettytex-org--make-job))
               queue template class headers extras bindings
               (graph (make-prettytex--graph)))
 
-(defun org-pretty-math--org-events ()
+(defun prettytex-org--org-events ()
   "Read header directives without visiting files or running Org startup."
   (save-excursion
     (goto-char (point-min))
@@ -81,12 +80,12 @@
              (t (push (list (if (equal key "latex_header") 'header 'extra) value) events))))))
       (nreverse events))))
 
-(defun org-pretty-math--enqueue (job events dir &optional path)
-  (setf (org-pretty-math--job-queue job)
+(defun prettytex-org--enqueue (job events dir &optional path)
+  (setf (prettytex-org--job-queue job)
         (nconc (mapcar (lambda (ev) (cons dir (cons path ev))) events)
-               (org-pretty-math--job-queue job))))
+               (prettytex-org--job-queue job))))
 
-(defun org-pretty-math--header-events (lines)
+(defun prettytex-org--header-events (lines)
   "Keep consecutive headers from one source together for multiline declarations."
   (let (events)
     (while lines
@@ -96,155 +95,152 @@
         (push (list dir path 'tex (mapconcat #'identity (nreverse chunk) "\n")) events)))
     (nreverse events)))
 
-(defun org-pretty-math--step (job)
-  (let ((graph (org-pretty-math--job-graph job)))
-    (pcase (pop (org-pretty-math--job-queue job))
+(defun prettytex-org--step (job)
+  (let ((graph (prettytex-org--job-graph job)))
+    (pcase (pop (prettytex-org--job-queue job))
       (`(,dir ,path file ,name "org")
        (if-let* ((file (prettytex--local-path dir name "org")))
-           (when-let* ((node (prettytex--load-node graph file path #'org-pretty-math--org-events)))
-             (org-pretty-math--enqueue job (cdr node) (file-name-directory file) (cons file path)))
+           (when-let* ((node (prettytex--load-node graph file path #'prettytex-org--org-events)))
+             (prettytex-org--enqueue job (cdr node) (file-name-directory file) (cons file path)))
          (prettytex--problem graph 'dynamic name)))
       (`(,dir ,path header ,text)
-       (push (list dir path text) (org-pretty-math--job-headers job)))
+       (push (list dir path text) (prettytex-org--job-headers job)))
       (`(,dir ,path extra ,text)
-       (push (list dir path text) (org-pretty-math--job-extras job)))
-      (`(,_ ,_ class ,name) (setf (org-pretty-math--job-class job) name))
+       (push (list dir path text) (prettytex-org--job-extras job)))
+      (`(,_ ,_ class ,name) (setf (prettytex-org--job-class job) name))
       (`(,_ ,path tex ,text)
        (let* ((key (secure-hash 'sha256 text))
-              (template (org-pretty-math--job-template job))
+              (template (prettytex-org--job-template job))
               ;; SETUPFILE is relative to the Org source.  Its TeX inputs
               ;; are relative to the directory of the resulting build.
               (dir (if template (file-name-directory template) default-directory)))
-         (when (>= (hash-table-count org-pretty-math--header-cache) 256)
-           (clrhash org-pretty-math--header-cache))
-         (let ((events (cdr (or (gethash key org-pretty-math--header-cache)
+         (when (>= (hash-table-count prettytex-org--header-cache) 256)
+           (clrhash prettytex-org--header-cache))
+         (let ((events (cdr (or (gethash key prettytex-org--header-cache)
                                 (puthash key (cons t (prettytex-tex-events text t))
-                                         org-pretty-math--header-cache)))))
-           (setf (org-pretty-math--job-bindings job)
+                                         prettytex-org--header-cache)))))
+           (setf (prettytex-org--job-bindings job)
                  (prettytex--walk-tex graph (cons (car path) events) dir
-                                      (org-pretty-math--job-bindings job))))))
+                                      (prettytex-org--job-bindings job))))))
       ('headers
-       (let* ((class (or (org-pretty-math--job-class job) (bound-and-true-p org-latex-default-class)))
+       (let* ((class (or (prettytex-org--job-class job) (bound-and-true-p org-latex-default-class)))
               (header (and class (cadr (assoc class (bound-and-true-p org-latex-classes)))))
-              (template (org-pretty-math--job-template job))
+              (template (prettytex-org--job-template job))
               (dir (if template (file-name-directory template) default-directory)))
-         (setf (org-pretty-math--job-queue job)
+         (setf (prettytex-org--job-queue job)
                (append (when class
                          (list (list dir nil 'tex
                                      (or header (concat "\\documentclass{" class "}")))))
-                       (org-pretty-math--header-events (nreverse (org-pretty-math--job-headers job)))
-                       (org-pretty-math--header-events (nreverse (org-pretty-math--job-extras job))))))))))
+                       (prettytex-org--header-events (nreverse (prettytex-org--job-headers job)))
+                       (prettytex-org--header-events (nreverse (prettytex-org--job-extras job))))))))))
 
-(defalias 'org-pretty-math--check-files #'prettytex--check-files)
 
-(defun org-pretty-math--commit-job (job)
+(defun prettytex-org--commit-job (job)
   "Publish complete rules and dependency metadata in one step."
-  (let* ((graph (org-pretty-math--job-graph job))
+  (let* ((graph (prettytex-org--job-graph job))
          (files (prettytex--graph-files graph))
-         (changed (not (equal org-pretty-math--dependencies files)))
+         (changed (not (equal prettytex-org--dependencies files)))
          (old prettytex--auto-rules)
-         (environment (prettytex--materialize (org-pretty-math--job-bindings job)
-                                             (org-pretty-math--job-template job)))
+         (environment (prettytex--materialize (prettytex-org--job-bindings job)
+                                             (prettytex-org--job-template job)))
          (rules (car environment)))
     (setq prettytex--auto-profile (nth 2 environment) prettytex--auto-rules rules
           prettytex--sources (cadr environment)
           prettytex-build-diagnostics (prettytex--graph-problems graph)
-          org-pretty-math--export-class (org-pretty-math--job-class job)
-          org-pretty-math--dependencies files org-pretty-math--preamble-job nil)
+          prettytex-org--export-class (prettytex-org--job-class job)
+          prettytex-org--dependencies files prettytex-org--preamble-job nil)
     (when changed
       (let ((print-length nil) (print-level nil))
-        (setq org-pretty-math--preview-dependency-key
+        (setq prettytex-org--preview-dependency-key
               (when files (secure-hash 'sha256 (prin1-to-string files)))))
-      (prettytex--watch files #'org-pretty-math--queue-preamble))
-    (run-hook-with-args 'org-pretty-math--notation-updated-hook old rules changed)
+      (prettytex--watch files #'prettytex-org--queue-preamble))
+    (run-hook-with-args 'prettytex-org--notation-updated-hook old rules changed)
     (prettytex--preview-schedule)))
 
-(defun org-pretty-math--start-job ()
+(defun prettytex-org--start-job ()
   (save-restriction
     (widen)
     (let* ((prettytex--auto-rules nil)
-           (template (when (and org-pretty-math-preview-template-function
+           (template (when (and prettytex-org-preview-template-function
                                 (not (file-remote-p default-directory)))
-                       (ignore-errors (funcall org-pretty-math-preview-template-function))))
+                       (ignore-errors (funcall prettytex-org-preview-template-function))))
            (path (and template (not (file-remote-p template)) (expand-file-name template)))
-           (job (org-pretty-math--make-job :template path :queue '(headers))))
-      (when path (org-pretty-math--enqueue job (list (list 'file path "org")) default-directory))
-      (org-pretty-math--enqueue job (org-pretty-math--org-events) default-directory
+           (job (prettytex-org--make-job :template path :queue '(headers))))
+      (when path (prettytex-org--enqueue job (list (list 'file path "org")) default-directory))
+      (prettytex-org--enqueue job (prettytex-org--org-events) default-directory
                                  (when buffer-file-name (list buffer-file-name)))
       job)))
 
-(defun org-pretty-math--advance (buffer &optional sync)
+(defun prettytex-org--advance (buffer &optional sync)
   "Run one slice of BUFFER's preamble scan or finish it when SYNC."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
-      (setq org-pretty-math--preamble-timer nil)
-      (when org-pretty-math--notation-active
+      (setq prettytex-org--preamble-timer nil)
+      (when prettytex-org--notation-active
         (save-excursion
           (save-match-data
             (condition-case err
-                (let* ((job (or org-pretty-math--preamble-job
-                                (setq org-pretty-math--preamble-job (org-pretty-math--start-job))))
+                (let* ((job (or prettytex-org--preamble-job
+                                (setq prettytex-org--preamble-job (prettytex-org--start-job))))
                        (deadline (+ (float-time) 0.008)))
                   (let ((prettytex--auto-rules nil)
                         (prettytex-preamble-profile nil))
-                    (while (and (org-pretty-math--job-queue job)
+                    (while (and (prettytex-org--job-queue job)
                                 (or sync (and (not (input-pending-p)) (< (float-time) deadline))))
-                      (org-pretty-math--step job)))
-                  (if (org-pretty-math--job-queue job)
-                      (setq org-pretty-math--preamble-timer
-                            (run-at-time 0.03 nil #'org-pretty-math--advance buffer))
+                      (prettytex-org--step job)))
+                  (if (prettytex-org--job-queue job)
+                      (setq prettytex-org--preamble-timer
+                            (run-at-time 0.03 nil #'prettytex-org--advance buffer))
                     (if (and (not sync)
                              (prettytex--versions-changed-p
-                              (prettytex--graph-files (org-pretty-math--job-graph job))))
-                        (org-pretty-math--queue-preamble)
-                      (org-pretty-math--commit-job job))))
+                              (prettytex--graph-files (prettytex-org--job-graph job))))
+                        (prettytex-org--queue-preamble)
+                      (prettytex-org--commit-job job))))
               (error
-               (setq org-pretty-math--preamble-job nil)
+               (setq prettytex-org--preamble-job nil)
                (prettytex--preview-schedule)
                (if sync (signal (car err) (cdr err))
                  (message "Org math preamble: %s" (error-message-string err)))))))))))
 
-(defun org-pretty-math--cancel-scan ()
-  (when org-pretty-math--preamble-timer (cancel-timer org-pretty-math--preamble-timer))
-  (setq org-pretty-math--preamble-timer nil org-pretty-math--preamble-job nil))
+(defun prettytex-org--cancel-scan ()
+  (when prettytex-org--preamble-timer (cancel-timer prettytex-org--preamble-timer))
+  (setq prettytex-org--preamble-timer nil prettytex-org--preamble-job nil))
 
-(defun org-pretty-math--queue-preamble ()
+(defun prettytex-org--queue-preamble ()
   "Coalesce header edits before rescanning the current buffer."
-  (when org-pretty-math--notation-active
-    (org-pretty-math--cancel-scan)
+  (when prettytex-org--notation-active
+    (prettytex-org--cancel-scan)
     ;; A notification can arrive in an already idle session.  In that
     ;; case another idle timer might wait for the next keypress.
-    (setq org-pretty-math--preamble-timer
+    (setq prettytex-org--preamble-timer
           (funcall (if (current-idle-time) #'run-at-time #'run-with-idle-timer)
-                   0.1 nil #'org-pretty-math--advance (current-buffer)))))
+                   0.1 nil #'prettytex-org--advance (current-buffer)))))
 
-;;;###autoload
-(defun org-pretty-math-refresh-preamble ()
+(defun prettytex-org--refresh-preamble ()
   "Recompute automatic notation now, keeping manually selected rules."
-  (interactive)
-  (unless org-pretty-math--notation-active (user-error "Automatic notation is disabled"))
-  (org-pretty-math--cancel-scan)
-  (org-pretty-math--advance (current-buffer) t))
+  (unless prettytex-org--notation-active (user-error "Automatic notation is disabled"))
+  (prettytex-org--cancel-scan)
+  (prettytex-org--advance (current-buffer) t))
 
-(defun org-pretty-math--auto-stop ()
-  (org-pretty-math--cancel-scan)
+(defun prettytex-org--auto-stop ()
+  (prettytex-org--cancel-scan)
   (prettytex--unwatch)
-  (setq org-pretty-math--notation-active nil org-pretty-math--export-class nil
+  (setq prettytex-org--notation-active nil prettytex-org--export-class nil
         prettytex--sources nil prettytex-build-diagnostics nil
-        org-pretty-math--dependencies nil org-pretty-math--preview-dependency-key nil
+        prettytex-org--dependencies nil prettytex-org--preview-dependency-key nil
         prettytex--auto-rules nil prettytex--auto-profile nil)
-  (remove-hook 'after-set-visited-file-name-hook #'org-pretty-math--queue-preamble t)
-  (remove-hook 'kill-buffer-hook #'org-pretty-math--auto-stop t)
-  (remove-hook 'org-pretty-math--header-change-hook #'org-pretty-math--queue-preamble t))
+  (remove-hook 'after-set-visited-file-name-hook #'prettytex-org--queue-preamble t)
+  (remove-hook 'kill-buffer-hook #'prettytex-org--auto-stop t)
+  (remove-hook 'prettytex-org--header-change-hook #'prettytex-org--queue-preamble t))
 
-(defun org-pretty-math--auto-start ()
-  (when org-pretty-math-auto-preamble
-    (setq org-pretty-math--notation-active t)
-    (add-hook 'org-pretty-math--header-change-hook #'org-pretty-math--queue-preamble nil t)
-    (add-hook 'kill-buffer-hook #'org-pretty-math--auto-stop nil t)
-    (add-hook 'after-set-visited-file-name-hook #'org-pretty-math--queue-preamble nil t)
-    (if noninteractive (org-pretty-math-refresh-preamble)
-      (org-pretty-math--queue-preamble))))
+(defun prettytex-org--auto-start ()
+  (when prettytex-org-auto-preamble
+    (setq prettytex-org--notation-active t)
+    (add-hook 'prettytex-org--header-change-hook #'prettytex-org--queue-preamble nil t)
+    (add-hook 'kill-buffer-hook #'prettytex-org--auto-stop nil t)
+    (add-hook 'after-set-visited-file-name-hook #'prettytex-org--queue-preamble nil t)
+    (if noninteractive (prettytex-org--refresh-preamble)
+      (prettytex-org--queue-preamble))))
 
-(provide 'org-pretty-math-auto)
-;;; org-pretty-math-auto.el ends here
+(provide 'prettytex-org-auto)
+;;; prettytex-org-auto.el ends here

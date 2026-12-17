@@ -63,7 +63,7 @@ def main():
     os.environ.update(HOME=str(work), TMPDIR=str(work) + "/", PRETTYTEX_CHECK=str(work))
     compiled = work / "compiled"
     compiled.mkdir()
-    sources = sorted(root.glob("prettytex*.el")) + sorted(root.glob("org-pretty-math*.el"))
+    sources = sorted(root.glob("prettytex*.el"))
     run(["emacs", "-Q", "--batch", "-L", str(root), "--eval",
          '(setq byte-compile-dest-file-function (lambda (file) '
          '(expand-file-name (concat "compiled/" (file-name-nondirectory file) "c") '

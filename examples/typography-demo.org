@@ -64,7 +64,7 @@
   S_n\stackrel{\mathrm{def}}{=}\sum\limits_{i=1}^{n} x_i.
 \]
 
-Командой =M-x org-pretty-math-set-fraction-style= сравните варианты
+Командой =M-x prettytex-set-fraction-style= сравните варианты
 =compact=, =linear= и =latex= на следующих примерах. Выберите =default=,
 чтобы вернуться к общему стилю.
 
@@ -349,7 +349,7 @@ The word \(\vect{x}=(1,0,1)\) has weight two.
 Сравните \(x\sample X\), \(x\getsR X\) и \(x\gets X\). В первых двух
 формулах знак доллара у стрелки обозначает случайный выбор.
 
-Переключите профиль командой =M-x org-pretty-math-select-preamble=.
+Переключите профиль командой =M-x prettytex-select-preamble=.
 Проследите, как меняется \(\negl\) при переходе от =coding-slides=
 к =crypto-slides=.
 

@@ -3,8 +3,8 @@
 ;;; Code:
 (require 'prettytex-render)
 
-(defvar org-pretty-math-preview-template-function)
-(declare-function org-pretty-math--queue-preamble "org-pretty-math-auto" ())
+(defvar prettytex-org-preview-template-function)
+(declare-function prettytex-org--queue-preamble "prettytex-org-auto" ())
 
 ;; Palette of the course slides in pres_header.sty.
 (dolist (entry '(("Secondary" . "#2563EB") ("Accent" . "#F59E0B") ("Muted" . "#6B7280")))
@@ -25,7 +25,7 @@
       (unless (equal name "-")
         (cdr (assoc name (my/paper--templates (my/paper--source-beamer-p))))))))
 
-(setq org-pretty-math-preview-template-function #'prettytex-user--paper-template)
+(setq prettytex-org-preview-template-function #'prettytex-user--paper-template)
 
 (prettytex-register-macro "\\vect" 1 "\\symbfit{#1}")
 (prettytex-register-macro "\\matr" 1 "\\symbfit{#1}")
@@ -204,7 +204,7 @@
 
 (defun prettytex-user--template-changed (property _value)
   (when (and (eq property :template) (bound-and-true-p prettytex-org-mode))
-    (org-pretty-math--queue-preamble)))
+    (prettytex-org--queue-preamble)))
 
 (defvar prettytex-org--handlers)
 (declare-function prettytex--handlers-active-p "prettytex-core" (group))

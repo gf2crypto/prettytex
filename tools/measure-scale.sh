@@ -17,7 +17,7 @@ printf 'Results: %s/scale.tsv\n' "$run"
                   (lambda (file)
                     (expand-file-name (concat "compiled/" (file-name-nondirectory file) "c")
                                       (getenv "PRETTYTEX_RUN"))))' \
-    -f batch-byte-compile prettytex*.el org-pretty-math*.el
+    -f batch-byte-compile prettytex*.el
 "$timer" -k 5s 300s emacs -Q -L "$run/compiled" -L "$PWD" "$@" -L "$PWD/tests" \
     --eval '(setq native-comp-jit-compilation nil)' -l scale-bench \
     --eval '(prettytex-scale-run-and-exit (expand-file-name "scale.tsv" (getenv "PRETTYTEX_RUN")))'

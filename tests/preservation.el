@@ -28,9 +28,9 @@
                    (not (buffer-modified-p)) (eq history buffer-undo-list)
                    (equal faces face-remapping-alist)
                    (not (cl-some
-                         (lambda (ov) (or (overlay-get ov 'org-pretty-math)
-                                          (overlay-get ov 'org-pretty-math-owned)
-                                          (overlay-get ov 'org-pretty-math-appearance)
+                         (lambda (ov) (or (overlay-get ov 'prettytex-math)
+                                          (overlay-get ov 'prettytex-owned)
+                                          (overlay-get ov 'prettytex-org-appearance)
                                           (overlay-get ov 'prettytex-appearance)))
                          (overlays-in 1 (point-max)))))
         (error "State not restored in %s" file))

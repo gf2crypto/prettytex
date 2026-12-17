@@ -3,7 +3,7 @@
 (require 'org)
 (require 'json)
 
-(defun opm-inventory-file (file)
+(defun prettytex-inventory-file (file)
   "Read FILE as text.  Return math and preamble data to the local driver."
   (with-temp-buffer
     ;; Initialize Org before inserting content.  Never visit the file or
@@ -41,7 +41,7 @@
   (let ((coding-system-for-write 'utf-8-unix)
         (gc-cons-threshold (* 64 1024 1024)))
     (dolist (file command-line-args-left)
-      (princ (json-encode (opm-inventory-file file)))
+      (princ (json-encode (prettytex-inventory-file file)))
       (terpri))
     (setq command-line-args-left nil)))
 

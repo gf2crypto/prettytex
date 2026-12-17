@@ -7,43 +7,43 @@
   "Titles and faces of mathematical environments."
   :group 'prettytex)
 
-(defcustom org-pretty-math-block-language 'auto
+(defcustom prettytex-block-language 'auto
   "Choose label language from the document or explicitly."
   :type '(choice (const auto) (const ru) (const en)))
-(defcustom org-pretty-math-block-labels
-  '(("definition" "Определение" "Definition" org-pretty-math-definition-face)
-    ("theorem" "Теорема" "Theorem" org-pretty-math-theorem-face)
-    ("lemma" "Лемма" "Lemma" org-pretty-math-lemma-face)
-    ("proposition" "Предложение" "Proposition" org-pretty-math-proposition-face)
-    ("corollary" "Следствие" "Corollary" org-pretty-math-corollary-face)
-    ("problem" "Задача" "Problem" org-pretty-math-problem-face)
-    ("proof" "Доказательство" "Proof" org-pretty-math-proof-face)
-    ("remark" "Замечание" "Remark" org-pretty-math-remark-face)
-    ("exmpl" "Пример" "Example" org-pretty-math-example-face))
+(defcustom prettytex-block-labels
+  '(("definition" "Определение" "Definition" prettytex-definition-face)
+    ("theorem" "Теорема" "Theorem" prettytex-theorem-face)
+    ("lemma" "Лемма" "Lemma" prettytex-lemma-face)
+    ("proposition" "Предложение" "Proposition" prettytex-proposition-face)
+    ("corollary" "Следствие" "Corollary" prettytex-corollary-face)
+    ("problem" "Задача" "Problem" prettytex-problem-face)
+    ("proof" "Доказательство" "Proof" prettytex-proof-face)
+    ("remark" "Замечание" "Remark" prettytex-remark-face)
+    ("exmpl" "Пример" "Example" prettytex-example-face))
   "Names of special blocks with Russian and English titles and label faces."
   :type '(repeat (list string string string face)))
-(defcustom org-pretty-math-proof-end "□"
+(defcustom prettytex-proof-end "□"
   "End mark for proofs.  Nil disables it."
   :type '(choice (const nil) string))
-(defface org-pretty-math-theorem-face '((t :inherit (success default) :weight bold))
+(defface prettytex-theorem-face '((t :inherit (success default) :weight bold))
   "Theorem heading.")
-(defface org-pretty-math-definition-face '((t :inherit (font-lock-type-face default) :weight bold))
+(defface prettytex-definition-face '((t :inherit (font-lock-type-face default) :weight bold))
   "Definition heading.")
-(defface org-pretty-math-lemma-face '((t :inherit org-pretty-math-theorem-face))
+(defface prettytex-lemma-face '((t :inherit prettytex-theorem-face))
   "Lemma heading.")
-(defface org-pretty-math-proposition-face '((t :inherit org-pretty-math-theorem-face))
+(defface prettytex-proposition-face '((t :inherit prettytex-theorem-face))
   "Proposition heading.")
-(defface org-pretty-math-corollary-face '((t :inherit org-pretty-math-theorem-face))
+(defface prettytex-corollary-face '((t :inherit prettytex-theorem-face))
   "Corollary heading.")
-(defface org-pretty-math-problem-face '((t :inherit (font-lock-constant-face default) :weight bold))
+(defface prettytex-problem-face '((t :inherit (font-lock-constant-face default) :weight bold))
   "Problem heading.")
-(defface org-pretty-math-proof-face '((t :inherit default :slant italic))
+(defface prettytex-proof-face '((t :inherit default :slant italic))
   "Proof heading.")
-(defface org-pretty-math-proof-end-face '((t :inherit default :slant normal))
+(defface prettytex-proof-end-face '((t :inherit default :slant normal))
   "End mark, kept upright even when the proof heading is italic.")
-(defface org-pretty-math-remark-face '((t :inherit (font-lock-constant-face default) :slant italic))
+(defface prettytex-remark-face '((t :inherit (font-lock-constant-face default) :slant italic))
   "Remark heading.")
-(defface org-pretty-math-example-face '((t :inherit org-pretty-math-remark-face))
+(defface prettytex-example-face '((t :inherit prettytex-remark-face))
   "Example heading.")
 (defconst prettytex--proof-mark-regexp
   (rx (or "□" "∎" "▯" (seq "\\" (or "qed" "qedhere" "square" "Box") word-end))))
@@ -86,11 +86,11 @@ A :kind may also select an existing handler such as heading or ref."
 (defun prettytex--block-role (name)
   (when (stringp name)
     (let ((key (downcase (string-remove-suffix "*" name))))
-      (or (assoc key org-pretty-math-block-labels)
+      (or (assoc key prettytex-block-labels)
           (cl-find-if (lambda (item)
                         (or (equal key (downcase (nth 1 item)))
                             (equal key (downcase (nth 2 item)))))
-                      org-pretty-math-block-labels)))))
+                      prettytex-block-labels)))))
 
 (defun prettytex--resolve-environment (name bindings &optional seen)
   "Resolve NAME in BINDINGS.  An opaque declaration blocks the fallback."
@@ -111,11 +111,11 @@ A :kind may also select an existing handler such as heading or ref."
                          (prettytex--block-role title))))
           (when (or role title)
             (append props
-                    (list :title (or title (nth (if (eq org-pretty-math-block-language 'ru) 1 2)
+                    (list :title (or title (nth (if (eq prettytex-block-language 'ru) 1 2)
                                                  role))
                           :face (or (nth 3 role)
                                     (if (member (plist-get props :style) '("remark" "textit" "emph"))
-                                        'org-pretty-math-remark-face 'org-pretty-math-theorem-face))
+                                        'prettytex-remark-face 'prettytex-theorem-face))
                           :argument 'optional :proof (equal (car role) "proof"))))))))))
 
 (provide 'prettytex-environments)

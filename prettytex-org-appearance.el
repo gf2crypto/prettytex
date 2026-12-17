@@ -1,4 +1,4 @@
-;;; org-pretty-math-appearance.el --- Optional presentation of Org markup -*- lexical-binding: t; -*-
+;;; prettytex-org-appearance.el --- Optional presentation of Org markup -*- lexical-binding: t; -*-
 
 ;;; Commentary:
 ;; One line at a time, independently of math parsing and typography.
@@ -10,110 +10,110 @@
 (require 'jit-lock)
 (require 'cl-lib)
 
-(defgroup org-pretty-math-appearance nil
+(defgroup prettytex-org-appearance nil
   "Optional presentation of Org markup."
-  :group 'org)
+  :group 'prettytex)
 
 (require 'prettytex-environments)
 (require 'prettytex-fold)
 (defvar org-latex-default-class)
 
-(defcustom org-pretty-math-block-start 'label
+(defcustom prettytex-block-start 'label
   "How to show beginning lines."
   :type '(choice (const label) (const source) (const hide)))
-(defcustom org-pretty-math-block-end 'hide
+(defcustom prettytex-block-end 'hide
   "How to show closing lines."
   :type '(choice (const hide) (const source) (const label)))
-(defcustom org-pretty-math-block-border t
+(defcustom prettytex-block-border t
   "Show a left rule in the color of the block heading."
   :type 'boolean)
-(defcustom org-pretty-math-block-indent 0
+(defcustom prettytex-block-indent 0
   "Number of additional spaces before block lines."
   :type 'natnum)
-(defcustom org-pretty-math-appearance-features '(blocks preamble)
+(defcustom prettytex-org-appearance-features '(blocks preamble)
   "Select independent changes to the current buffer's Org presentation."
   :type '(set (const blocks) (const stars) (const tags) (const muted-tags)
               (const preamble) (const export) (const properties)
               (const drawers) (const comments) (const emphasis)
               (const metadata) (const prose)))
 
-(defface org-pretty-math-block-border-face '((t nil))
+(defface prettytex-block-border-face '((t nil))
   "Optional override for the color of all block borders.")
 
-(defvar org-pretty-math-appearance-mode)
-(defvar-local org-pretty-math--labels-ru nil)
-(defvar-local org-pretty-math--revealed nil)
-(defvar-local org-pretty-math--saved-emphasis nil)
+(defvar prettytex-org-appearance-mode)
+(defvar-local prettytex-org--labels-ru nil)
+(defvar-local prettytex-org--revealed nil)
+(defvar-local prettytex-org--saved-emphasis nil)
 
-(defun org-pretty-math--appearance-mark (beg end text &optional face)
+(defun prettytex-org--appearance-mark (beg end text &optional face)
   (when (< beg end)
     (let ((ov (make-overlay beg end nil t nil)))
-      (overlay-put ov 'org-pretty-math-appearance t)
+      (overlay-put ov 'prettytex-org-appearance t)
       (overlay-put ov 'evaporate t)
       (overlay-put ov 'priority '(nil . 30))
-      (overlay-put ov 'org-pretty-math-label text)
+      (overlay-put ov 'prettytex-org-label text)
       (when text (overlay-put ov 'display text))
       (when face (overlay-put ov 'face face))
       ov)))
 
-(defun org-pretty-math--appearance-move ()
+(defun prettytex-org--appearance-move ()
   "Reveal markup anywhere on the line being edited."
   (let ((beg (line-beginning-position)) (end (line-end-position)))
-    (dolist (ov org-pretty-math--revealed)
+    (dolist (ov prettytex-org--revealed)
       (when (overlay-buffer ov)
         (overlay-put ov 'invisible nil)
-        (overlay-put ov 'display (overlay-get ov 'org-pretty-math-label))))
-    (setq org-pretty-math--revealed nil)
+        (overlay-put ov 'display (overlay-get ov 'prettytex-org-label))))
+    (setq prettytex-org--revealed nil)
     (dolist (ov (overlays-in beg end))
-      (when (and (overlay-get ov 'org-pretty-math-appearance)
-                 (overlay-get ov 'org-pretty-math-label)
-                 (or (not (overlay-get ov 'org-pretty-math-dash))
+      (when (and (overlay-get ov 'prettytex-org-appearance)
+                 (overlay-get ov 'prettytex-org-label)
+                 (or (not (overlay-get ov 'prettytex-org-dash))
                      (<= (overlay-start ov) (point) (overlay-end ov))))
-        (push ov org-pretty-math--revealed)
+        (push ov prettytex-org--revealed)
         ;; org-modern hides the directive prefix with a text property.
         ;; Mask that category only while editing, leaving Org folds alone.
         (when (eq (get-text-property (overlay-start ov) 'invisible) 'org-modern)
-          (overlay-put ov 'invisible 'org-pretty-math-visible))
+          (overlay-put ov 'invisible 'prettytex-org-visible))
         (overlay-put ov 'display nil)))))
 
-(defun org-pretty-math--proof-mark (block)
-  (and org-pretty-math-proof-end
+(defun prettytex-org--proof-mark (block)
+  (and prettytex-proof-end
        (save-excursion
          (goto-char (or (org-element-property :contents-begin block) (point)))
          (not (re-search-forward
                prettytex--proof-mark-regexp
                (or (org-element-property :contents-end block) (point)) t)))
-       org-pretty-math-proof-end))
+       prettytex-proof-end))
 
-(defun org-pretty-math--block-prefix (face)
+(defun prettytex-org--block-prefix (face)
   "Build a single rule for both physical and wrapped lines."
   (concat
-   (when org-pretty-math-block-border
-     (let ((style (list 'org-pretty-math-block-border-face face)))
+   (when prettytex-block-border
+     (let ((style (list 'prettytex-block-border-face face)))
        (if (and (display-graphic-p) (fboundp 'define-fringe-bitmap)
                 (> (car (window-fringes)) 0))
            (progn
-             (unless (fringe-bitmap-p 'org-pretty-math--rule)
-               (define-fringe-bitmap 'org-pretty-math--rule [60] nil 8 '(top t)))
+             (unless (fringe-bitmap-p 'prettytex-org--rule)
+               (define-fringe-bitmap 'prettytex-org--rule [60] nil 8 '(top t)))
              (concat
               (propertize " " 'display
-                          (list 'left-fringe 'org-pretty-math--rule
-                                (if (eq (face-attribute 'org-pretty-math-block-border-face
+                          (list 'left-fringe 'prettytex-org--rule
+                                (if (eq (face-attribute 'prettytex-block-border-face
                                                         :foreground) 'unspecified)
-                                    face 'org-pretty-math-block-border-face)))
+                                    face 'prettytex-block-border-face)))
               " "))
          (propertize "│ " 'face style))))
-   (make-string org-pretty-math-block-indent ?\s)))
+   (make-string prettytex-block-indent ?\s)))
 
-(defun org-pretty-math--block-rule (name)
-  (when (or (assoc name org-pretty-math-block-labels)
+(defun prettytex-org--block-rule (name)
+  (when (or (assoc name prettytex-block-labels)
             (assoc name prettytex-environment-rules))
-    (let ((org-pretty-math-block-language (if org-pretty-math--labels-ru 'ru 'en)))
+    (let ((prettytex-block-language (if prettytex-org--labels-ru 'ru 'en)))
       (prettytex--resolve-environment name nil))))
 
-(defun org-pretty-math--decorate-block (block beg end compact)
+(defun prettytex-org--decorate-block (block beg end compact)
   (when-let* ((name (downcase (org-element-property :type block)))
-              (entry (org-pretty-math--block-rule name))
+              (entry (prettytex-org--block-rule name))
               ;; Org includes affiliated keywords and trailing blank lines.
               (start (org-element-property :post-affiliated block))
               ((>= beg start))
@@ -123,28 +123,28 @@
            (close (and (not open) (>= beg (or (org-element-property :contents-end block) start))))
            (custom-end (and close (plist-member entry :end-display)))
            (ending (plist-get entry :end-display))
-           (style (cond (open org-pretty-math-block-start)
+           (style (cond (open prettytex-block-start)
                         (custom-end (if (eq ending 'source) 'source 'hide))
-                        (close org-pretty-math-block-end)))
+                        (close prettytex-block-end)))
            (face (plist-get entry :face))
            (title (plist-get entry :title))
            (mark (cond ((and close (plist-get entry :proof))
-                        (let ((org-pretty-math-proof-end
-                               (if custom-end ending org-pretty-math-proof-end)))
-                          (org-pretty-math--proof-mark block)))
+                        (let ((prettytex-proof-end
+                               (if custom-end ending prettytex-proof-end)))
+                          (prettytex-org--proof-mark block)))
                        (custom-end ending)))
            (label (cond ((eq style 'source) nil)
                         (mark mark)
                         ((eq style 'hide) "")
                         ((eq style 'label) (concat title "."))))
-           (prefix (if (equal label "") "" (org-pretty-math--block-prefix face)))
+           (prefix (if (equal label "") "" (prettytex-org--block-prefix face)))
            (ov (when (or label (not (string-empty-p prefix)))
-                 (org-pretty-math--appearance-mark
+                 (prettytex-org--appearance-mark
                   beg (if (or (null label) (and compact (equal label "")))
                           (min (point-max) (1+ end)) end)
                   (when label
-                    (propertize label 'face (if mark 'org-pretty-math-proof-end-face face)))))))
-      (when (and ov (or org-pretty-math-block-border (> org-pretty-math-block-indent 0)))
+                    (propertize label 'face (if mark 'prettytex-proof-end-face face)))))))
+      (when (and ov (or prettytex-block-border (> prettytex-block-indent 0)))
         ;; Override org-modern's fringe only here.  Its properties remain
         ;; intact beneath the overlay and reappear when the mode is disabled.
         (dolist (prop '(line-prefix wrap-prefix))
@@ -152,7 +152,7 @@
                              (get-text-property beg prop))))
             (overlay-put ov prop (if (stringp indent) (concat prefix indent) prefix))))))))
 
-(defun org-pretty-math--prose-line (item end)
+(defun prettytex-org--prose-line (item end)
   "Join soft line breaks and typeset dashes inside ordinary Org paragraphs."
   (let ((case-fold-search nil))
     (while (re-search-forward (rx "--" (? "-")) end t)
@@ -166,8 +166,8 @@
         (when (and dash (save-excursion
                           (goto-char a)
                           (eq (org-element-type (org-element-context item)) 'paragraph)))
-          (overlay-put (org-pretty-math--appearance-mark a b dash)
-                       'org-pretty-math-dash t)))))
+          (overlay-put (prettytex-org--appearance-mark a b dash)
+                       'prettytex-org-dash t)))))
   (goto-char end)
   (when (and (< (1+ end) (min (point-max) (org-element-property :contents-end item)))
              (not (memq (char-after (1+ end)) '(?\s ?\t ?\n)))
@@ -182,7 +182,7 @@
              (let ((context (org-element-context item)))
                (or (eq (org-element-type context) 'paragraph)
                    (<= (org-element-property :end context) end))))
-    (org-pretty-math--appearance-mark end (1+ end) " ")))
+    (prettytex-org--appearance-mark end (1+ end) " ")))
 
 (defun prettytex-org--fold-region ()
   "Group leading LaTeX export settings without reading body or source blocks."
@@ -208,38 +208,38 @@
                  (setq latex t)
                  (when (equal key "latex_class") (setq class value)))))))
     (when latex
-      (list start end (or class (bound-and-true-p org-pretty-math--export-class)
+      (list start end (or class (bound-and-true-p prettytex-org--export-class)
                           (bound-and-true-p org-latex-default-class) "article")
             (nreverse keep)))))
 
 (defun prettytex-org--fold-class (&rest _)
   "Reflect an asynchronous change of export class in the header."
   (when (and prettytex--fold-region (not prettytex--fold-dirty))
-    (let ((class (or (bound-and-true-p org-pretty-math--export-class)
+    (let ((class (or (bound-and-true-p prettytex-org--export-class)
                      (bound-and-true-p org-latex-default-class) "article")))
       (unless (equal class (nth 2 prettytex--fold-region))
         (setf (nth 2 prettytex--fold-region) class)
         (prettytex--fold-draw)))))
 
-(defun org-pretty-math--appearance-line (features)
+(defun prettytex-org--appearance-line (features)
   (let ((beg (point)) (end (line-end-position)) (case-fold-search t))
     (cond
      ((looking-at org-complex-heading-regexp)
       (when (match-beginning 5)
         (cond ((memq 'tags features)
-               (org-pretty-math--appearance-mark (match-beginning 5) (match-end 5) ""))
+               (prettytex-org--appearance-mark (match-beginning 5) (match-end 5) ""))
               ((memq 'muted-tags features)
-               (org-pretty-math--appearance-mark (match-beginning 5) (match-end 5) nil 'shadow))))
+               (prettytex-org--appearance-mark (match-beginning 5) (match-end 5) nil 'shadow))))
       (when (memq 'stars features)
         (cond
          ((memq 'prose features)
-          (org-pretty-math--appearance-mark beg (min end (1+ (match-end 1))) ""))
+          (prettytex-org--appearance-mark beg (min end (1+ (match-end 1))) ""))
          ((not (bound-and-true-p org-modern-mode))
-          (org-pretty-math--appearance-mark beg (match-end 1) "›")))))
+          (prettytex-org--appearance-mark beg (match-end 1) "›")))))
      ((or (looking-at-p "[ \t]*#") (memq 'prose features)
           (memq 'drawers features) (memq 'properties features) (memq 'comments features)
           (and (memq 'blocks features)
-               (or org-pretty-math-block-border (> org-pretty-math-block-indent 0))))
+               (or prettytex-block-border (> prettytex-block-indent 0))))
       (let* ((item (org-element-at-point))
              (type (org-element-type item))
              (drawer (org-element-lineage item '(drawer property-drawer) t))
@@ -251,7 +251,7 @@
         (when (and (memq 'prose features) (eq type 'paragraph)
                    (>= beg (org-element-property :contents-begin item))
                    (not (org-element-lineage item '(item verse-block))))
-          (save-excursion (org-pretty-math--prose-line item end)))
+          (save-excursion (prettytex-org--prose-line item end)))
         (cond
          ((and prettytex--fold-region
                (<= (car prettytex--fold-region) beg)
@@ -259,17 +259,17 @@
           (when (and (not (eq prettytex-display 'source))
                      (looking-at (rx (* blank) "#+" (or "title" "author" "date" "subtitle")
                                      ":" (* blank))))
-            (org-pretty-math--appearance-mark beg (match-end 0) "")))
+            (prettytex-org--appearance-mark beg (match-end 0) "")))
          ((and (not (eq prettytex-display 'source)) compact directive
                (looking-at-p (rx (* blank) "#+" (or "name" "attr_latex" "startup" "language") ":")))
-          (org-pretty-math--appearance-mark beg next ""))
+          (prettytex-org--appearance-mark beg next ""))
          ((and (not (eq prettytex-display 'source)) compact directive
                (looking-at (rx (* blank) "#+" (or "title" "date" "author" "subtitle" "caption") ":" (* blank))))
-          (org-pretty-math--appearance-mark beg (match-end 0) ""))
+          (prettytex-org--appearance-mark beg (match-end 0) ""))
          ((memq type '(src-block example-block export-block fixed-width)) nil)
          ((and (memq 'prose features) (= beg end) (< end next)
                (memq type '(paragraph headline special-block keyword section)))
-          (let ((ov (org-pretty-math--appearance-mark beg next nil '(:height 0.50))))
+          (let ((ov (prettytex-org--appearance-mark beg next nil '(:height 0.50))))
             (overlay-put ov 'line-spacing 0)))
          ((or (and drawer (memq (if (eq (org-element-type drawer) 'drawer)
                                     'drawers 'properties) features))
@@ -280,11 +280,11 @@
                               (string-match-p "^[[:blank:]]*\\(SETUPFILE\\|LATEX_.*\\)$" key))
                          (and (memq 'export features)
                               (string-match-p "^\\(OPTIONS\\|EXPORT_.*\\|SELECT_TAGS\\|EXCLUDE_TAGS\\|REQUIRED_TAGS\\|CITE_EXPORT\\)$" key))))))
-          (org-pretty-math--appearance-mark beg (if compact next end) ""))
+          (prettytex-org--appearance-mark beg (if compact next end) ""))
          ((and block (memq 'blocks features))
-          (org-pretty-math--decorate-block block beg end compact))))))))
+          (prettytex-org--decorate-block block beg end compact))))))))
 
-(defun org-pretty-math--appearance-fontify (start end)
+(defun prettytex-org--appearance-fontify (start end)
   (prettytex--fold-update)
   (save-match-data
     (save-excursion
@@ -293,36 +293,36 @@
       (goto-char start)
       (beginning-of-line)
       (setq end (min (point-max) (1+ end)))
-      (remove-overlays (point) end 'org-pretty-math-appearance t)
+      (remove-overlays (point) end 'prettytex-org-appearance t)
       (while (< (point) end)
-        (save-excursion (org-pretty-math--appearance-line org-pretty-math-appearance-features))
+        (save-excursion (prettytex-org--appearance-line prettytex-org-appearance-features))
         (forward-line))))
-  (org-pretty-math--appearance-move)
+  (prettytex-org--appearance-move)
   nil)
 
-(defun org-pretty-math--appearance-change (beg end _len)
+(defun prettytex-org--appearance-change (beg end _len)
   (save-excursion
     (goto-char beg)
-    (let ((from (line-beginning-position (if (memq 'prose org-pretty-math-appearance-features) 0 1))))
+    (let ((from (line-beginning-position (if (memq 'prose prettytex-org-appearance-features) 0 1))))
       (goto-char end)
-      (let* ((block (and (memq 'blocks org-pretty-math-appearance-features)
+      (let* ((block (and (memq 'blocks prettytex-org-appearance-features)
                          (org-element-lineage (org-element-at-point) 'special-block t)))
              (to (or (and block (org-element-property :end block))
                      (min (point-max) (1+ (line-end-position))))))
-        (remove-overlays from to 'org-pretty-math-appearance t)
+        (remove-overlays from to 'prettytex-org-appearance t)
         (jit-lock-refontify from to)))))
 
-(defun org-pretty-math--refresh-block-rules ()
+(defun prettytex-org--refresh-block-rules ()
   (dolist (buffer (buffer-list))
     (with-current-buffer buffer
-      (when org-pretty-math-appearance-mode
+      (when prettytex-org-appearance-mode
         (save-restriction
           (widen)
-          (remove-overlays (point-min) (point-max) 'org-pretty-math-appearance t)
+          (remove-overlays (point-min) (point-max) 'prettytex-org-appearance t)
           (jit-lock-refontify))))))
 
-(defconst org-pretty-math--appearance-handlers
-  '((prettytex--structure-changed-hook org-pretty-math--refresh-block-rules)))
+(defconst prettytex-org--appearance-handlers
+  '((prettytex--structure-changed-hook prettytex-org--refresh-block-rules)))
 
 (defun prettytex-org--show-preamble-source ()
   ;; Source does not request another JIT pass.  Retire hidden keyword
@@ -331,31 +331,31 @@
     (save-restriction
       (widen)
       (remove-overlays (car prettytex--fold-region) (nth 1 prettytex--fold-region)
-                       'org-pretty-math-appearance t))))
+                       'prettytex-org-appearance t))))
 
-(defun org-pretty-math--appearance-off ()
+(defun prettytex-org--appearance-off ()
   (prettytex--fold-stop)
-  (remove-hook 'org-pretty-math--notation-updated-hook #'prettytex-org--fold-class t)
+  (remove-hook 'prettytex-org--notation-updated-hook #'prettytex-org--fold-class t)
   (remove-hook 'prettytex--before-refresh-hook #'prettytex-org--show-preamble-source t)
-  (prettytex--release-handlers 'org-pretty-math--appearance-handlers)
-  (remove-hook 'change-major-mode-hook #'org-pretty-math--appearance-off t)
-  (remove-hook 'post-command-hook #'org-pretty-math--appearance-move t)
-  (remove-hook 'after-change-functions #'org-pretty-math--appearance-change t)
-  (jit-lock-unregister #'org-pretty-math--appearance-fontify)
+  (prettytex--release-handlers 'prettytex-org--appearance-handlers)
+  (remove-hook 'change-major-mode-hook #'prettytex-org--appearance-off t)
+  (remove-hook 'post-command-hook #'prettytex-org--appearance-move t)
+  (remove-hook 'after-change-functions #'prettytex-org--appearance-change t)
+  (jit-lock-unregister #'prettytex-org--appearance-fontify)
   (save-restriction
     (widen)
-    (remove-overlays (point-min) (point-max) 'org-pretty-math-appearance t))
-  (setq org-pretty-math--revealed nil)
-  (when org-pretty-math--saved-emphasis
-    (if (car org-pretty-math--saved-emphasis)
-        (setq-local org-hide-emphasis-markers (cdr org-pretty-math--saved-emphasis))
+    (remove-overlays (point-min) (point-max) 'prettytex-org-appearance t))
+  (setq prettytex-org--revealed nil)
+  (when prettytex-org--saved-emphasis
+    (if (car prettytex-org--saved-emphasis)
+        (setq-local org-hide-emphasis-markers (cdr prettytex-org--saved-emphasis))
       (kill-local-variable 'org-hide-emphasis-markers))
-    (setq org-pretty-math--saved-emphasis nil)
+    (setq prettytex-org--saved-emphasis nil)
     (font-lock-flush)))
 
-(defun org-pretty-math--russian-labels-p ()
+(defun prettytex-org--russian-labels-p ()
   "Prefer explicit language to a Cyrillic document title."
-  (pcase org-pretty-math-block-language
+  (pcase prettytex-block-language
     ('ru t)
     ('auto
      (save-excursion
@@ -374,44 +374,44 @@
              (and title (string-match-p "[А-Яа-яЁё]" title)))))))))
 
 ;;;###autoload
-(define-minor-mode org-pretty-math-appearance-mode
+(define-minor-mode prettytex-org-appearance-mode
   "Display selected Org markup without changing source or export."
   :lighter nil
-  (when (or (not org-pretty-math-appearance-mode)
-            (memq #'org-pretty-math--appearance-fontify jit-lock-functions))
-    (org-pretty-math--appearance-off))
-  (when org-pretty-math-appearance-mode
+  (when (or (not prettytex-org-appearance-mode)
+            (memq #'prettytex-org--appearance-fontify jit-lock-functions))
+    (prettytex-org--appearance-off))
+  (when prettytex-org-appearance-mode
     (unless (derived-mode-p 'org-mode)
-      (setq org-pretty-math-appearance-mode nil)
+      (setq prettytex-org-appearance-mode nil)
       (user-error "This mode requires Org"))
-    (setq org-pretty-math--labels-ru (org-pretty-math--russian-labels-p))
-    (when (memq 'preamble org-pretty-math-appearance-features)
-      (add-hook 'org-pretty-math--notation-updated-hook #'prettytex-org--fold-class nil t)
+    (setq prettytex-org--labels-ru (prettytex-org--russian-labels-p))
+    (when (memq 'preamble prettytex-org-appearance-features)
+      (add-hook 'prettytex-org--notation-updated-hook #'prettytex-org--fold-class nil t)
       (add-hook 'prettytex--before-refresh-hook #'prettytex-org--show-preamble-source nil t)
       (prettytex--fold-start #'prettytex-org--fold-region))
-    (when (memq 'emphasis org-pretty-math-appearance-features)
-      (setq org-pretty-math--saved-emphasis
+    (when (memq 'emphasis prettytex-org-appearance-features)
+      (setq prettytex-org--saved-emphasis
             (cons (local-variable-p 'org-hide-emphasis-markers) org-hide-emphasis-markers))
       (setq-local org-hide-emphasis-markers t)
       (font-lock-flush))
-    (prettytex--use-handlers 'org-pretty-math--appearance-handlers)
-    (add-hook 'post-command-hook #'org-pretty-math--appearance-move nil t)
-    (add-hook 'after-change-functions #'org-pretty-math--appearance-change 80 t)
-    (add-hook 'change-major-mode-hook #'org-pretty-math--appearance-off nil t)
-    (jit-lock-register #'org-pretty-math--appearance-fontify)
+    (prettytex--use-handlers 'prettytex-org--appearance-handlers)
+    (add-hook 'post-command-hook #'prettytex-org--appearance-move nil t)
+    (add-hook 'after-change-functions #'prettytex-org--appearance-change 80 t)
+    (add-hook 'change-major-mode-hook #'prettytex-org--appearance-off nil t)
+    (jit-lock-register #'prettytex-org--appearance-fontify)
     (jit-lock-refontify)))
 
-(defun org-pretty-math-toggle-appearance-feature (feature)
+(defun prettytex-org-toggle-appearance-feature (feature)
   "Toggle FEATURE in the current Org buffer only."
   (interactive
    (list (intern (completing-read
                   "Toggle: " '(blocks stars tags muted-tags preamble export
                                properties drawers comments emphasis metadata prose) nil t))))
-  (setq-local org-pretty-math-appearance-features
-              (if (memq feature org-pretty-math-appearance-features)
-                  (remq feature org-pretty-math-appearance-features)
-                (cons feature org-pretty-math-appearance-features)))
-  (org-pretty-math-appearance-mode 1))
+  (setq-local prettytex-org-appearance-features
+              (if (memq feature prettytex-org-appearance-features)
+                  (remq feature prettytex-org-appearance-features)
+                (cons feature prettytex-org-appearance-features)))
+  (prettytex-org-appearance-mode 1))
 
-(provide 'org-pretty-math-appearance)
-;;; org-pretty-math-appearance.el ends here
+(provide 'prettytex-org-appearance)
+;;; prettytex-org-appearance.el ends here

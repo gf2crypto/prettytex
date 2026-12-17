@@ -49,7 +49,7 @@
   (prettytex-test-theme 'dracula-pro-nosferatu)
   (set-face-attribute 'default nil :font "Victor Mono" :height 180 :weight 'extralight)
   (let ((prettytex-time-budget nil) (prettytex-auto-profile-function nil)
-        (org-pretty-math-auto-preamble t)
+        (prettytex-org-auto-preamble t)
         (prettytex--rules (make-hash-table :test #'equal)))
     (save-window-excursion
       (delete-other-windows)

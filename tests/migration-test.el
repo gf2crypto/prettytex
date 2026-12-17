@@ -9,10 +9,10 @@
 (defvar prettytex-time-budget)
 (defvar prettytex-migration-build-function nil) ; Only set by migration-real.el.
 
-(ert-deftest prettytex-migration-legacy-rules ()
+(ert-deftest prettytex-migration-personal-rules ()
   (let ((org-mode-hook nil) (LaTeX-mode-hook nil)
         (prettytex-example-rules-file (make-temp-file "notation-" nil ".el"))
-        (rules "(org-pretty-math-register \"\\\\old\" \"Ω\")\n"))
+        (rules "(prettytex-register \"\\\\old\" \"Ω\")\n"))
     (unwind-protect
         (progn
           (with-temp-file prettytex-example-rules-file (insert rules))
@@ -26,10 +26,10 @@
                                  (buffer-string))))
           (with-temp-buffer
             (org-mode)
-            (should (and org-pretty-math-mode prettytex-org-mode))
-            (should (advice-member-p #'org-pretty-math--unfold-block 'org-fold-core-region))
+            (should prettytex-org-mode)
+            (should (advice-member-p #'prettytex-org--unfold-block 'org-fold-core-region))
             (fundamental-mode)
-            (should-not (advice-member-p #'org-pretty-math--unfold-block 'org-fold-core-region)))
+            (should-not (advice-member-p #'prettytex-org--unfold-block 'org-fold-core-region)))
           (with-current-buffer (generate-new-buffer " *migration*")
             (org-mode)
             (kill-buffer (current-buffer)))
@@ -67,15 +67,15 @@
 
 (defun prettytex-migration-check-local ()
   (dolist (name '(prettytex-org-mode prettytex-latex-mode prettytex-typography-mode
-                  prettytex-latex-appearance-mode org-pretty-math-appearance-mode
+                  prettytex-latex-appearance-mode prettytex-org-appearance-mode
                   prettytex--handlers prettytex--adapter prettytex--backend prettytex--cache
                   prettytex--fold-overlays prettytex--fold-region prettytex--fold-reader
                   prettytex--scroll-timer prettytex--resume-timer prettytex--watch-timer
                   prettytex--watch-handles prettytex--master-timer prettytex--preview-timer
-                  prettytex--preview-process org-pretty-math--preamble-timer))
+                  prettytex--preview-process prettytex-org--preamble-timer))
     (should-not (and (boundp name) (symbol-value name))))
   (dolist (ov (overlays-in 1 (point-max)))
-    (dolist (key '(org-pretty-math org-pretty-math-owned org-pretty-math-appearance
+    (dolist (key '(prettytex-math prettytex-owned prettytex-org-appearance
                    prettytex-structure prettytex-appearance prettytex-fold))
       (should-not (overlay-get ov key))))
   (dolist (var (buffer-local-variables))
@@ -83,10 +83,10 @@
                                            (symbol-name (car var))))
       (dolist (fn (cdr var))
         (when (and (symbolp fn)
-                   (string-match-p (rx bos (or "prettytex-" "org-pretty-math-"))
+                   (string-match-p (rx bos "prettytex-")
                                    (symbol-name fn)))
           (ert-fail (list (buffer-name) (car var) fn))))))
-  (dolist (fn '(org-pretty-math--font-lock prettytex-latex--fontified))
+  (dolist (fn '(prettytex-org--font-lock prettytex-latex--fontified))
     (should-not (advice-function-member-p fn font-lock-fontify-region-function))))
 
 (defun prettytex-migration-check-global ()
@@ -96,7 +96,7 @@
   (dolist (group '(prettytex--core-handlers prettytex--preview-handlers
                    prettytex-org--handlers prettytex-latex--handlers
                    prettytex--typography-handlers prettytex--structure-handlers
-                   org-pretty-math--appearance-handlers))
+                   prettytex-org--appearance-handlers))
     (dolist (entry (symbol-value group))
       (let ((target (car entry)) (fn (cadr entry)))
         (if (nth 2 entry)
@@ -111,7 +111,7 @@
     (unwind-protect
         (let* ((buffers prettytex-example-buffers)
                (dir (buffer-local-value 'default-directory (car buffers)))
-               (profile (expand-file-name "paper.opm" dir)))
+               (profile (expand-file-name "paper.prettytex" dir)))
           (should (= (length buffers) 4))
           (should (advice-member-p #'prettytex-user--template-changed 'my/paper--remember))
           (cl-mapc
@@ -119,11 +119,12 @@
              (switch-to-buffer buf)
              (if master
                  (progn
-                   (should prettytex-latex-mode)
+                   (should (and prettytex-latex-mode prettytex-latex-appearance-mode))
+                   (should (eq prettytex-display 'pretty))
                    (should (equal prettytex-current-master (expand-file-name master dir)))
-                   (prettytex-latex-appearance-mode 1)
                    (prettytex-load-profile profile))
-               (should (and prettytex-org-mode org-pretty-math-appearance-mode))
+               (should (and prettytex-org-mode prettytex-org-appearance-mode))
+               (should (eq prettytex-display 'hybrid))
                (prettytex-select-profile 'paper)
                (prettytex-save-profile profile))
              (should (eq prettytex-profile 'paper))
@@ -144,7 +145,7 @@
               (prettytex-disable)
               (when (eq buf (car buffers))
                 (should (advice-member-p #'prettytex-latex--yield 'TeX-fold-make-overlay))
-                (should-not (advice-member-p #'org-pretty-math--unfold-block 'org-fold-core-region)))
+                (should-not (advice-member-p #'prettytex-org--unfold-block 'org-fold-core-region)))
               (should (overlay-buffer foreign))
               (should (eq undo buffer-undo-list))
               (should (equal master TeX-master))
@@ -152,8 +153,8 @@
               (should-not (buffer-modified-p))
               (should (verify-visited-file-modtime buf))))
           (prettytex-example-stop)
-          (should-not (memq #'my/org-pretty-math-setup org-mode-hook))
-          (should-not (memq #'prettytex-latex-mode LaTeX-mode-hook))
+          (should-not (memq #'prettytex-setup org-mode-hook))
+          (should-not (memq #'prettytex-setup LaTeX-mode-hook))
           (dolist (buf (prettytex-example-documents))
             (with-current-buffer buf (prettytex-migration-check-local)))
           (prettytex-migration-check-global))

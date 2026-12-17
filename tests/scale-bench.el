@@ -109,7 +109,7 @@ Report recovery separately so an unfinished screen cannot look fast."
                             (write-region (prettytex-scale-defs "2") nil field nil 'silent)
                             (when mode
                               (prettytex--check-files (current-buffer))
-                              (when org-pretty-math--preamble-timer
+                              (when prettytex-org--preamble-timer
                                 (prettytex-refresh-preamble)))) 1 "2")))
             (when (and mode (zerop prettytex-scale--seen)) (error "No visible formulas"))
             (when (and mode (not (string-prefix-p "y" (or (get-char-property pos 'display) ""))))
@@ -131,7 +131,7 @@ Report recovery separately so an unfinished screen cannot look fast."
         (modes '(nil pretty full))
         (files '("codes.org" "single.tex" "part.tex"))
         (org-element-cache-persistent nil)
-        (org-pretty-math-disk-cache nil))
+        (prettytex-org-disk-cache nil))
     (message "Emacs %s Org %s AUCTeX %s window %dx%d file %s"
              emacs-version (org-version) AUCTeX-version (window-body-width)
              (window-body-height) (symbol-file 'prettytex--parse))

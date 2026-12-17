@@ -1,18 +1,18 @@
-;;; configuration.el --- Try org-pretty-math in one buffer -*- lexical-binding: t; -*-
+;;; configuration.el --- Try PrettyTeX in one buffer -*- lexical-binding: t; -*-
 
 ;; Run from the repository with emacs -Q -l examples/configuration.el.
 (let ((here (file-name-directory (or load-file-name buffer-file-name))))
   (add-to-list 'load-path (file-name-directory (directory-file-name here)))
-  (require 'org-pretty-math)
-  (require 'org-pretty-math-typography)
-  (require 'org-pretty-math-appearance)
-  (org-pretty-math-reload-commands
-   (expand-file-name "../org-pretty-math-user.el" here))
+  (require 'prettytex-org)
+  (require 'prettytex-typography)
+  (require 'prettytex-org-appearance)
+  (prettytex-reload-commands
+   (expand-file-name "../prettytex-user.el" here))
   (find-file (expand-file-name "typography-demo.org" here))
   (setq-local org-format-latex-options
               (plist-put (copy-sequence org-format-latex-options) :scale 2))
-  (org-pretty-math-mode 1)
-  (org-pretty-math-select-profile 'paper)
-  (org-pretty-math-appearance-mode 1))
+  (prettytex-org-mode 1)
+  (prettytex-select-profile 'paper)
+  (prettytex-org-appearance-mode 1))
 
 ;;; configuration.el ends here

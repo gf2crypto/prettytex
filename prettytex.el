@@ -1,11 +1,15 @@
 ;;; prettytex.el --- Math display for Emacs -*- lexical-binding: t; -*-
 
 ;; Package-Requires: ((emacs "29.1") (org "9.6"))
-;; Version: 0.2.0
+;; Version: 0.3.0
 
 ;;; Code:
 (require 'prettytex-hybrid)
 (autoload 'prettytex-org-mode "prettytex-org" nil t)
+(autoload 'prettytex-org-appearance-mode "prettytex-org-appearance" nil t)
+(autoload 'prettytex-org-toggle-appearance-feature "prettytex-org-appearance" nil t)
+(autoload 'prettytex-report-unsupported "prettytex-org-preamble" nil t)
+(autoload 'prettytex-scan-preamble "prettytex-org-preamble" nil t)
 (autoload 'prettytex-toggle-preamble "prettytex-fold" nil t)
 (autoload 'prettytex-register-environment "prettytex-environments")
 (autoload 'prettytex-register-text-command "prettytex-environments")
@@ -30,8 +34,25 @@
 (autoload 'prettytex-select-master "prettytex-master" nil t)
 (autoload 'prettytex-describe-build "prettytex-master" nil t)
 (declare-function prettytex--master-rebuild "prettytex-master" ())
-(declare-function org-pretty-math-refresh-preamble "org-pretty-math-auto" ())
-(declare-function org-pretty-math-appearance-mode "org-pretty-math-appearance" (&optional arg))
+(declare-function prettytex-org--refresh-preamble "prettytex-org-auto" ())
+
+(defcustom prettytex-org-default-display 'hybrid
+  "Initial math display for Org buffers opened with `prettytex-setup'.
+Hybrid requires explicit trust before it can request a preview."
+  :group 'prettytex :type '(choice (const hybrid) (const pretty) (const source)))
+
+(defcustom prettytex-latex-default-display 'pretty
+  "Initial math display for AUCTeX buffers opened with `prettytex-setup'."
+  :group 'prettytex :type '(choice (const pretty) (const hybrid) (const source)))
+
+(defcustom prettytex-default-profile 'minimal
+  "Initial typography profile for `prettytex-setup'.  Nil leaves typography off."
+  :group 'prettytex :type '(choice (const nil) (const minimal) (const classic)
+                                  (const paper) (const book) (const reading) symbol))
+
+(defcustom prettytex-setup-appearance '(org latex)
+  "Formats in which `prettytex-setup' also enables markup display."
+  :group 'prettytex :type '(set (const org) (const latex)))
 
 ;;;###autoload
 (defun prettytex-disable ()
@@ -41,15 +62,15 @@
   (when (bound-and-true-p prettytex-org-mode) (prettytex-org-mode -1))
   ;; Leaving Reading can restore a previously active Org appearance mode.
   (when (bound-and-true-p prettytex-typography-mode) (prettytex-typography-mode -1))
-  (when (bound-and-true-p org-pretty-math-appearance-mode)
-    (org-pretty-math-appearance-mode -1)))
+  (when (bound-and-true-p prettytex-org-appearance-mode)
+    (prettytex-org-appearance-mode -1)))
 
 ;;;###autoload
 (defun prettytex-refresh-preamble ()
   "Refresh this buffer's dependencies and effective definitions now."
   (interactive)
   (cond ((bound-and-true-p prettytex-latex-mode) (prettytex--master-rebuild))
-        ((bound-and-true-p prettytex-org-mode) (org-pretty-math-refresh-preamble))
+        ((bound-and-true-p prettytex-org-mode) (prettytex-org--refresh-preamble))
         (t (user-error "Enable PrettyTeX in this buffer first"))))
 
 ;;;###autoload
@@ -65,6 +86,27 @@ Pretty keeps the source.  Hybrid can request a preview for a trusted build."
   (cond (prettytex--adapter (prettytex--refresh))
         ((derived-mode-p 'org-mode) (prettytex-org-mode 1))
         (t (prettytex-latex-mode 1))))
+
+;;;###autoload
+(defun prettytex-setup ()
+  "Apply the configured display in Org or AUCTeX, keeping an active profile.
+Suitable for `org-mode-hook' and `LaTeX-mode-hook'.  Skip temporary
+Org buffers used to expand INCLUDE during export."
+  (interactive)
+  (let ((orgp (derived-mode-p 'org-mode)))
+    (unless (or orgp (derived-mode-p 'LaTeX-mode))
+      (user-error "PrettyTeX requires Org or AUCTeX"))
+    (unless (and orgp (bound-and-true-p org-export-current-backend))
+      (prettytex-set-display (if orgp prettytex-org-default-display
+                              prettytex-latex-default-display))
+      (when (and prettytex-default-profile (not (bound-and-true-p prettytex-typography-mode)))
+        (prettytex-select-profile prettytex-default-profile))
+      (cond ((and orgp (memq 'org prettytex-setup-appearance)
+                  (not (bound-and-true-p prettytex-org-appearance-mode)))
+             (prettytex-org-appearance-mode 1))
+            ((and (not orgp) (memq 'latex prettytex-setup-appearance)
+                  (not (bound-and-true-p prettytex-latex-appearance-mode)))
+             (prettytex-latex-appearance-mode 1))))))
 
 (provide 'prettytex)
 ;;; prettytex.el ends here

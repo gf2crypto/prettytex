@@ -52,16 +52,16 @@
 Recorded before extracting the shared engine.  A nil result leaves source visible.")
 
 (ert-deftest prettytex-org-math-baseline ()
-  (opm-test-with-registry
-    (let ((org-pretty-math-auto-profile-function nil)
-          (org-pretty-math-preview-template-function nil)
-          (org-pretty-math-colors (copy-tree org-pretty-math-colors)))
-      (org-pretty-math-reload-commands (locate-library "org-pretty-math-user.el"))
+  (prettytex-test-with-registry
+    (let ((prettytex-auto-profile-function nil)
+          (prettytex-org-preview-template-function nil)
+          (prettytex-colors (copy-tree prettytex-colors)))
+      (prettytex-reload-commands (locate-library "prettytex-user.el"))
       (cl-letf (((symbol-function 'char-displayable-p) (lambda (_) t)))
         (pcase-dolist (`(,profile ,body ,tree ,terminal ,graphical ,offsets)
                        prettytex-test-baseline)
           (ert-info ((format "%S: %s" profile body))
-            (org-pretty-math-select-preamble profile)
+            (prettytex-select-preamble profile)
             (let* ((parsed (prettytex--parse body))
                    (gui (prettytex--render parsed t)))
               (should (equal parsed tree))

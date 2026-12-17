@@ -11,7 +11,7 @@
 (require 'prettytex-org)
 (require 'prettytex-latex-appearance)
 (require 'prettytex-typography)
-(require 'org-pretty-math-appearance)
+(require 'prettytex-org-appearance)
 
 (defconst prettytex-scale-sizes '(1000 5000 10000))
 
@@ -78,15 +78,15 @@
   (when mode
     (prettytex-set-display (if (eq mode 'full) 'hybrid 'pretty))
     (when (derived-mode-p 'org-mode)
-      (when org-pretty-math--preamble-timer (prettytex-refresh-preamble)))
+      (when prettytex-org--preamble-timer (prettytex-refresh-preamble)))
     (when (eq mode 'full)
       (prettytex-select-profile 'paper)
-      (if (derived-mode-p 'org-mode) (org-pretty-math-appearance-mode 1)
+      (if (derived-mode-p 'org-mode) (prettytex-org-appearance-mode 1)
         (prettytex-latex-appearance-mode 1)))))
 
 (defun prettytex-scale-disable ()
   (when prettytex-typography-mode (prettytex-typography-mode -1))
-  (when org-pretty-math-appearance-mode (org-pretty-math-appearance-mode -1))
+  (when prettytex-org-appearance-mode (prettytex-org-appearance-mode -1))
   (when prettytex-latex-mode (prettytex-latex-mode -1))
   (when prettytex-org-mode (prettytex-org-mode -1)))
 
@@ -97,7 +97,7 @@
       (goto-char start)
       (while (re-search-forward (rx "\\(" (any "xy") "_{") end t)
         (let* ((pos (match-beginning 0))
-               (ovs (cl-remove-if-not (lambda (ov) (overlay-get ov 'org-pretty-math))
+               (ovs (cl-remove-if-not (lambda (ov) (overlay-get ov 'prettytex-math))
                                       (overlays-at pos))))
           (cl-incf seen)
           (cond

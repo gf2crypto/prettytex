@@ -3,7 +3,7 @@
 (require 'master-test)
 
 (defun prettytex-test--previews ()
-  (cl-remove-if-not (lambda (ov) (overlay-get ov 'org-pretty-math-hybrid))
+  (cl-remove-if-not (lambda (ov) (overlay-get ov 'prettytex-preview))
                     (overlays-in (point-min) (point-max))))
 
 (defun prettytex-test--dispatch ()
@@ -15,7 +15,7 @@
   `(prettytex-test-project
      (let* ((orgp (eq ,mode 'org))
             (name (if orgp "main.org" "main.tex"))
-            (prettytex-auto-preview t) (org-pretty-math-disk-cache nil)
+            (prettytex-auto-preview t) (prettytex-org-disk-cache nil)
             (calls 0) keys)
        (prettytex-test--write
         name (concat (unless orgp "\\documentclass{article}\n\\begin{document}\n")
@@ -26,7 +26,7 @@
                    ((symbol-function 'image-type-available-p) #'always)
                    ((symbol-function 'char-displayable-p) #'always)
                    ((symbol-function 'prettytex--preview-schedule) #'ignore)
-                   ((symbol-function 'org-pretty-math--preview-options) (lambda () '(:scale 1.0)))
+                   ((symbol-function 'prettytex-org--preview-options) (lambda () '(:scale 1.0)))
                    ((symbol-function 'display-mm-width) (lambda (&rest _) 250))
                    ((symbol-function 'display-mm-height) (lambda (&rest _) 180))
                    ((symbol-function 'prettytex--preview-launch)
@@ -97,7 +97,7 @@
       (prettytex--preview-finish proc (current-buffer) ov (car keys)
                                 (make-temp-file "failed-preview-" t) nil)
       (should-not (overlay-get ov 'display))
-      (should (eq (overlay-get ov 'org-pretty-math-hybrid) 'failed)))
+      (should (eq (overlay-get ov 'prettytex-preview) 'failed)))
     (prettytex--refresh)
     (prettytex-test--dispatch)
     (should (= calls 1))
@@ -148,7 +148,7 @@
     (prettytex-trust-build)
     (prettytex-test--dispatch)
     (let ((ov (car (prettytex-test--previews))))
-      (should (eq (overlay-get ov 'org-pretty-math-hybrid) 'failed))
+      (should (eq (overlay-get ov 'prettytex-preview) 'failed))
       (should-not (overlay-get ov 'display)))
     (should (zerop calls))))
 
@@ -176,7 +176,7 @@
     (prettytex-refresh-preamble)
     (prettytex-trust-build)
     (should (assq 'missing prettytex-build-diagnostics))
-    (cl-letf (((symbol-function 'org-pretty-math--document-preamble)
+    (cl-letf (((symbol-function 'prettytex-org--document-preamble)
                (lambda () (ert-fail "Unexpected export"))))
       (prettytex-test--dispatch))
     (should (zerop calls))))
