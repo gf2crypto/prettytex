@@ -123,6 +123,78 @@
     (delete-char -8)
     (should (equal (cadr (prettytex-test-markup "proof")) "□"))))
 
+(ert-deftest prettytex-structure-vertical-motion ()
+  (save-window-excursion
+    (prettytex-test-latex
+        (concat "Start.\n\\begin{theorem}\nA sufficiently long line.\n"
+                "\\end{theorem}\nAnother long line.\n"
+                "  \\begin{proof}\nText.\n  \\end{proof}  \nLast.\n")
+      (switch-to-buffer (current-buffer))
+      (prettytex-latex-appearance-mode 1)
+      (jit-lock-fontify-now)
+      (search-forward "long line.")
+      (redisplay t)
+      (execute-kbd-macro [down])
+      (should (= (line-number-at-pos) 4))
+      ;; Inspect display before any further fontification or cursor motion.
+      (should-not (get-char-property (line-beginning-position) 'display))
+      (let ((end (line-beginning-position)))
+        (execute-kbd-macro [down])
+        (should (equal (get-char-property end 'display) ""))
+        (execute-kbd-macro [up])
+        (should-not (get-char-property end 'display))
+        (goto-char end)
+        (forward-line 2)
+        (prettytex--structure-move)
+        (should (equal (get-char-property end 'display) ""))
+        (should-not (get-char-property (+ 2 (point)) 'display))
+        (forward-line 2)
+        (end-of-line)
+        (prettytex--structure-move)
+        (should-not (get-char-property (+ 2 (line-beginning-position)) 'display))
+        (forward-line)
+        (prettytex--structure-move)
+        (should (equal (prettytex-test-markup "proof") '("Proof." "□")))))))
+
+(ert-deftest prettytex-structure-metadata ()
+  (prettytex-test-latex
+      (concat "\\documentclass{article}\n% \\date{comment}\n"
+              "\\newcommand{\\withtitle}{\\title{definition}}\n"
+              "\\AtBeginDocument{\\date{nested}}\n\\verb|\\title{literal}|\n"
+              "\\title[Short]{Long {title} $x$}\n\\date{}\n"
+              "\\begin{document}\n\\date{17 декабря}\n"
+              "\\begin{verbatim}\n\\title{code}\n\\end{verbatim}\n"
+              "\\end{document}\n\\date{ignored}\n")
+    (buffer-enable-undo)
+    (set-buffer-modified-p nil)
+    (let ((source (buffer-string)))
+      (prettytex-latex-appearance-mode 1)
+      (should (equal (prettytex-test-markup "title") '("Long {title} $x$")))
+      (should (equal (prettytex-test-markup "date") '("" "17 декабря")))
+      (should-not (prettytex-test-math))
+      (search-forward "\\date{}")
+      (prettytex--structure-move)
+      (should (equal (prettytex-test-markup "date") '("\\date{}" "17 декабря")))
+      (backward-char)
+      (insert "2026")
+      (undo-boundary)
+      (goto-char 1)
+      (prettytex--structure-move)
+      (should (equal (prettytex-test-markup "date") '("2026" "17 декабря")))
+      (undo-only 1)
+      (goto-char 1)
+      (search-forward "$x$}")
+      (prettytex--structure-move)
+      (should (equal (prettytex-test-markup "title") '("\\title[Short]{Long {title} $x$}")))
+      (prettytex-set-display 'source)
+      (should-not (prettytex-test-markers))
+      (setq-local prettytex-latex-appearance-features '(headings text))
+      (prettytex-set-display 'pretty)
+      (should-not (prettytex-test-markup "title"))
+      (should-not (prettytex-test-markup "date"))
+      (should (equal source (buffer-string)))
+      (should-not (buffer-modified-p)))))
+
 (ert-deftest prettytex-structure-commands-and-protection ()
   (let ((prettytex-text-command-rules nil))
     (prettytex-register-text-command "\\keyword" :face 'bold :prefix "«" :suffix "»")

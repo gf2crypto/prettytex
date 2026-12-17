@@ -20,9 +20,9 @@
 (defvar-local prettytex--proof-dirty nil)
 
 (defcustom prettytex-latex-appearance-features
-  '(text headings environments lists references annotations comments directives)
+  '(text headings metadata environments lists references annotations comments directives)
   "Groups of visual rules enabled by the LaTeX appearance mode."
-  :type '(set (const text) (const headings) (const environments) (const lists)
+  :type '(set (const text) (const headings) (const metadata) (const environments) (const lists)
               (const references) (const annotations) (const comments) (const directives))
   :group 'prettytex)
 
@@ -50,6 +50,8 @@
     ("textrm" :face (:inherit default :slant normal))
     ("textsf" :face variable-pitch)
     ("underline" :face underline)
+    ("title" :kind metadata :face font-latex-sectioning-0-face)
+    ("date" :kind metadata :face shadow)
     ("part" :kind heading :face font-latex-sectioning-0-face)
     ("chapter" :kind heading :face font-latex-sectioning-1-face)
     ("section" :kind heading :face font-latex-sectioning-2-face)
@@ -117,6 +119,24 @@
   (dolist (part (overlay-get owner 'prettytex-parts))
     (overlay-put part 'display (unless reveal (overlay-get part 'prettytex-value)))))
 
+(defun prettytex--structure-line-command ()
+  "Find a marker next to point in the indentation or trailing whitespace.
+Vertical motion across an empty display string can land just past the
+overlay's exclusive end.  Never cross a newline to find its owner."
+  (save-excursion
+    (skip-chars-backward " \t")
+    (when (cond ((bolp) (skip-chars-forward " \t") (eq (char-after) ?\\))
+                ((and (eq (char-before) ?\}) (looking-at-p "[ \t]*$"))
+                 (backward-char) t))
+      (cl-find-if
+       (lambda (ov)
+         (and (overlay-get ov 'prettytex-structure)
+              (save-excursion
+                (goto-char (overlay-start ov))
+                (looking-at-p (rx "\\" (or "begin" "end" "title" "date")
+                                  (not (in "a-zA-Z@")))))))
+       (overlays-at (point))))))
+
 (defun prettytex--structure-move ()
   "Reveal the innermost command.  Keep the outer argument styled."
   (let (inner)
@@ -124,6 +144,7 @@
       (when (and (overlay-get ov 'prettytex-structure)
                  (or (not inner) (> (overlay-start ov) (overlay-start inner))))
         (setq inner ov)))
+    (unless inner (setq inner (prettytex--structure-line-command)))
     ;; Entering an embedded formula should reveal only its math source.
     (when (and inner prettytex--current
                (<= (car prettytex--current) (point)) (< (point) (cdr prettytex--current)))
@@ -188,6 +209,7 @@
   (let* ((kind (plist-get props :kind))
          (feature (pcase kind
                     ('heading 'headings)
+                    ('metadata 'metadata)
                     ((or 'caption 'footnote) 'annotations)
                     ((or 'ref 'eqref 'cref 'autoref 'cite 'label) 'references)
                     (_ 'text))))
@@ -195,13 +217,14 @@
       (cond ((and (memq kind '(heading caption ref eqref autoref cref))
                   (eq (char-after) ?*))
              (forward-char))
-            ((memq kind '(heading caption))
+            ((memq kind '(heading caption metadata))
              (skip-chars-forward " \t\n")
              (when (eq (char-after) ?\[) (prettytex--structure-group t))))
       (when-let* ((bounds (prettytex--structure-group))
-                  ((< (car bounds) (cdr bounds))))
+                  ((or (eq kind 'metadata) (< (car bounds) (cdr bounds)))))
         (let ((start (car bounds)) (stop (cdr bounds)))
           (cond
+           ((= start stop) (prettytex--structure-replace beg (point) name ""))
            ((eq feature 'references) (prettytex--structure-reference beg kind bounds))
            ((and (eq kind 'caps)
                  (string-match-p (rx (any "\\{}$%")) (buffer-substring-no-properties start stop))))
@@ -308,15 +331,17 @@
                                     (alist-get feature prettytex-latex-comment-faces)))))
 
 (defun prettytex--structure-at (beg name)
-  (let ((props (or (cdr (assoc name prettytex-text-command-rules))
-                   (cdr (assoc name prettytex--text-commands))))
-        (size (cdr (assoc name prettytex--sizes))))
+  (let* ((props (or (cdr (assoc name prettytex-text-command-rules))
+                    (cdr (assoc name prettytex--text-commands))))
+         (metadata (eq (plist-get props :kind) 'metadata))
+         (size (cdr (assoc name prettytex--sizes))))
     (when (and (or props size (member name '("begin" "end" "%")))
                (not (invisible-p beg))
                (not (TeX-escaped-p beg))
                (not (save-excursion (goto-char beg) (TeX-in-comment)))
                ;; The math index excludes a label's own argument as well.
-               (or (not (prettytex-latex--excluded-end beg))
+               (or (not metadata) (zerop (car (save-excursion (syntax-ppss beg)))))
+               (or (not (prettytex-latex--excluded-end beg metadata))
                    (and (equal name "label")
                         (or (= beg (point-min))
                             (not (prettytex-latex--excluded-end (1- beg))))))

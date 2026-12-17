@@ -42,7 +42,7 @@
 (ert-deftest opm-reading-metadata-preserves-export ()
   (with-temp-buffer
     (org-mode)
-    (insert "#+title: Title\n#+language: en\n#+options: toc:nil\n"
+    (insert "#+title: Title\n#+DATE: 2026-12-17\n#+language: en\n#+options: toc:nil\n"
             "* Chapter :tag:\n:PROPERTIES:\n:CUSTOM_ID: chapter\n:END:\n"
             "#+name: paragraph\n#+caption: Caption\n"
             "First --- line.\nSecond line.\n")
@@ -54,7 +54,7 @@
       (org-pretty-math-appearance-mode 1)
       (org-pretty-math--appearance-fontify 1 (point-max))
       (goto-char 1)
-      (dolist (text '("#+title: " "#+language: en\n" "#+options: toc:nil\n"
+      (dolist (text '("#+title: " "#+DATE: " "#+language: en\n" "#+options: toc:nil\n"
                       "* " ":tag:" "#+name: paragraph\n" "#+caption: "))
         (search-forward text)
         (should (equal (get-char-property (1- (point)) 'display) "")))

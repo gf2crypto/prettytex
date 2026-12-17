@@ -218,7 +218,7 @@
                (looking-at-p (rx (* blank) "#+" (or "name" "attr_latex" "startup" "language") ":")))
           (org-pretty-math--appearance-mark beg next ""))
          ((and compact directive
-               (looking-at (rx (* blank) "#+" (or "title" "author" "subtitle" "caption") ":" (* blank))))
+               (looking-at (rx (* blank) "#+" (or "title" "date" "author" "subtitle" "caption") ":" (* blank))))
           (org-pretty-math--appearance-mark beg (match-end 0) ""))
          ((memq type '(src-block example-block export-block fixed-width)) nil)
          ((and (memq 'prose features) (= beg end) (< end next)

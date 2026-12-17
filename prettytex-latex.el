@@ -40,6 +40,8 @@
 
 (defvar-local prettytex-latex--excluded nil
   "Sorted vector of marker pairs for definitions, code and document boundaries.")
+(defvar-local prettytex-latex--preamble-end nil
+  "End of the preamble, tracked separately from definitions and literal text.")
 (defvar-local prettytex-latex--pairs []
   "Matched environment boundaries in buffer order.")
 (defvar-local prettytex-latex--structure-changed nil)
@@ -113,7 +115,7 @@
                   (cond
                    ((equal env "document")
                     (if (equal name "begin")
-                        (setq body t stack nil pairs nil spans (list (cons (point-min) (point))))
+                        (setq body (point) stack nil pairs nil)
                       (push (cons start (point-max)) spans)
                       (goto-char (point-max))))
                    ((and (equal name "begin") (member env code))
@@ -137,26 +139,31 @@
                 (push (cons start (point)) spans))
                (t (prettytex-latex--skip-command name)
                   (push (cons start (point)) spans))))))
-        (when (and class (not body)) (setq spans (list (cons (point-min) (point-max)))))
+        (setq prettytex-latex--preamble-end
+              (when (or body class) (copy-marker (or body (point-max)))))
         (setq prettytex-latex--pairs
               (vconcat (sort pairs (lambda (a b) (< (car a) (car b))))))
         (vconcat (mapcar (lambda (pair)
                            (cons (copy-marker (car pair) t) (copy-marker (cdr pair))))
                          (nreverse spans)))))))
 
-(defun prettytex-latex--excluded-end (pos)
-  "Return the end of a protected region containing POS."
+(defun prettytex-latex--excluded-end (pos &optional allow-preamble)
+  "Return the end of a protected region containing POS.
+ALLOW-PREAMBLE admits metadata, still excluding definitions and literal text."
   (unless prettytex-latex--excluded
     (setq prettytex-latex--excluded (prettytex-latex--index)))
-  (let ((lo 0) (hi (length prettytex-latex--excluded)))
-    (while (< lo hi)
-      (let ((mid (/ (+ lo hi) 2)))
-        (if (<= (car (aref prettytex-latex--excluded mid)) pos)
-            (setq lo (1+ mid))
-          (setq hi mid))))
-    (when (> lo 0)
-      (let ((end (cdr (aref prettytex-latex--excluded (1- lo)))))
-        (when (< pos end) (marker-position end))))))
+  (if (and (not allow-preamble) prettytex-latex--preamble-end
+           (< pos prettytex-latex--preamble-end))
+      (marker-position prettytex-latex--preamble-end)
+    (let ((lo 0) (hi (length prettytex-latex--excluded)))
+      (while (< lo hi)
+        (let ((mid (/ (+ lo hi) 2)))
+          (if (<= (car (aref prettytex-latex--excluded mid)) pos)
+              (setq lo (1+ mid))
+            (setq hi mid))))
+      (when (> lo 0)
+        (let ((end (cdr (aref prettytex-latex--excluded (1- lo)))))
+          (when (< pos end) (marker-position end)))))))
 
 (defun prettytex-latex--protected-p (pos)
   "Use AUCTeX syntax for ordinary comments, escaped and verbatim text."
@@ -400,6 +407,7 @@ names explicitly.  On ambiguity leave the remaining paragraph in source."
   (prettytex-core-stop)
   (prettytex--preview-disable)
   (setq prettytex-latex--pairs [] prettytex-latex--excluded nil prettytex-latex--last nil
+        prettytex-latex--preamble-end nil
         prettytex-latex--through nil prettytex-latex--structure-changed nil))
 
 ;;;###autoload
