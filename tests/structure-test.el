@@ -801,6 +801,32 @@
             (should (equal (car (prettytex-test-markup "thm")) "Теорема (Граница)."))
             (should (equal (car (prettytex-test-markup 'label)) "‹thm:x›"))))))))
 
+(ert-deftest prettytex-structure-inline-heading-label ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\n\\newtheorem{proposition}{Предложение}\n"
+              "\\begin{document}\nIntro.\n\\begin{proposition}\\label{prop:x}\n"
+              "Text.\\end{proposition}\nSee \\ref{prop:x}.\n\\end{document}\n"))
+    (prettytex-test--write "main.aux" "\\newlabel{prop:x}{{9}{1}}\n")
+    (with-current-buffer (prettytex-test--open "main.tex")
+      (prettytex-latex-appearance-mode 1)
+      (should (equal (car (prettytex-test-markup "proposition")) "Предложение 9."))
+      (let ((label (car (prettytex-test-markup 'label))))
+        (should (equal label " ‹prop:x›"))
+        (should (eq (get-text-property 1 'face label) 'prettytex-label-face))
+        (search-forward "\\label{")
+        (prettytex--structure-move)
+        (should (equal (prettytex-test-markup 'label) '("\\label{prop:x}")))
+        (should (equal (car (prettytex-test-markup "proposition")) "Предложение 9."))
+        (search-forward "Text")
+        (prettytex--structure-move)
+        (should (equal-including-properties label (car (prettytex-test-markup 'label))))
+        (should-not (buffer-modified-p))
+        (insert " edit")
+        (should (equal (car (prettytex-test-markup "proposition")) "Предложение ↺9."))
+        (should (equal (prettytex-test-markup 'ref) '("↺9")))
+        (should (equal-including-properties label (car (prettytex-test-markup 'label))))))))
+
 (ert-deftest prettytex-structure-previous-edit-cycle ()
   (prettytex-test-project
     (prettytex-test--write "main.tex"
@@ -1356,7 +1382,7 @@
               "\\declaretheorem[numbered=no,name={\\translate{Task}}]{task}\n"
               "\\newtheorem*{exercise}{Exercise}\n\\begin{document}\n"
               "\\begin{statement}\\label{s}Text.\\end{statement}\n"
-              "\\begin{assertion}[Check]\\label{a}Text.\\end{assertion}\n"
+              "\\begin{assertion}[Check] \\label{a}Text.\\end{assertion}\n"
               "\\begin{task}\\label{t}Text.\\end{task}\n"
               "\\begin{exercise}\\label{e}Text.\\end{exercise}\n\\end{document}\n"))
     (prettytex-test--write "main.aux"
@@ -1375,7 +1401,7 @@
         (prettytex-register-environment "assertion" :title "Факт")
         (should (equal (prettytex-test-markup "assertion") '("Факт 2 (Check)." "")))
         (should (equal (prettytex-test-markup "task") '("Задание." "")))
-        (should (equal (prettytex-test-markup 'label) '("" "" "‹t›" "‹e›")))))))
+        (should (equal (prettytex-test-markup 'label) '(" ‹s›" "‹a›" "‹t›" "‹e›")))))))
 
 (defconst prettytex-test-graphic-file
   (expand-file-name "../examples/figures/weight.png" (file-name-directory load-file-name)))
