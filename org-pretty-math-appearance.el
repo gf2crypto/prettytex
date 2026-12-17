@@ -15,6 +15,8 @@
   :group 'org)
 
 (require 'prettytex-environments)
+(require 'prettytex-fold)
+(defvar org-latex-default-class)
 
 (defcustom org-pretty-math-block-start 'label
   "How to show beginning lines."
@@ -28,7 +30,7 @@
 (defcustom org-pretty-math-block-indent 0
   "Number of additional spaces before block lines."
   :type 'natnum)
-(defcustom org-pretty-math-appearance-features '(blocks)
+(defcustom org-pretty-math-appearance-features '(blocks preamble)
   "Select independent changes to the current buffer's Org presentation."
   :type '(set (const blocks) (const stars) (const tags) (const muted-tags)
               (const preamble) (const export) (const properties)
@@ -182,6 +184,43 @@
                    (<= (org-element-property :end context) end))))
     (org-pretty-math--appearance-mark end (1+ end) " ")))
 
+(defun prettytex-org--fold-region ()
+  "Group leading LaTeX export settings without reading body or source blocks."
+  (goto-char (point-min))
+  (let ((case-fold-search t) start end class keep latex)
+    (while (and (not (eobp))
+                (or (looking-at-p (rx (* blank) eol))
+                    (looking-at
+                     (rx (* blank) "#+" (group (or "title" "author" "date" "subtitle"
+                                                   "language" "startup" "options" "setupfile"
+                                                   (seq "latex_" (+ (or alpha "_")))))
+                         ":" (* blank) (group (* nonl))))))
+      (if (looking-at-p (rx (* blank) eol))
+          (forward-line)
+        (let ((key (downcase (match-string-no-properties 1)))
+              (value (string-trim (match-string-no-properties 2)))
+              (from (point)))
+          (forward-line)
+          (setq start (or start from) end (point))
+          (cond ((member key '("title" "author" "date" "subtitle"))
+                 (push (cons from end) keep))
+                ((or (string-prefix-p "latex_" key) (equal key "setupfile"))
+                 (setq latex t)
+                 (when (equal key "latex_class") (setq class value)))))))
+    (when latex
+      (list start end (or class (bound-and-true-p org-pretty-math--export-class)
+                          (bound-and-true-p org-latex-default-class) "article")
+            (nreverse keep)))))
+
+(defun prettytex-org--fold-class (&rest _)
+  "Reflect an asynchronous change of export class in the header."
+  (when (and prettytex--fold-region (not prettytex--fold-dirty))
+    (let ((class (or (bound-and-true-p org-pretty-math--export-class)
+                     (bound-and-true-p org-latex-default-class) "article")))
+      (unless (equal class (nth 2 prettytex--fold-region))
+        (setf (nth 2 prettytex--fold-region) class)
+        (prettytex--fold-draw)))))
+
 (defun org-pretty-math--appearance-line (features)
   (let ((beg (point)) (end (line-end-position)) (case-fold-search t))
     (cond
@@ -214,10 +253,17 @@
                    (not (org-element-lineage item '(item verse-block))))
           (save-excursion (org-pretty-math--prose-line item end)))
         (cond
-         ((and compact directive
+         ((and prettytex--fold-region
+               (<= (car prettytex--fold-region) beg)
+               (< beg (nth 1 prettytex--fold-region)))
+          (when (and (not (eq prettytex-display 'source))
+                     (looking-at (rx (* blank) "#+" (or "title" "author" "date" "subtitle")
+                                     ":" (* blank))))
+            (org-pretty-math--appearance-mark beg (match-end 0) "")))
+         ((and (not (eq prettytex-display 'source)) compact directive
                (looking-at-p (rx (* blank) "#+" (or "name" "attr_latex" "startup" "language") ":")))
           (org-pretty-math--appearance-mark beg next ""))
-         ((and compact directive
+         ((and (not (eq prettytex-display 'source)) compact directive
                (looking-at (rx (* blank) "#+" (or "title" "date" "author" "subtitle" "caption") ":" (* blank))))
           (org-pretty-math--appearance-mark beg (match-end 0) ""))
          ((memq type '(src-block example-block export-block fixed-width)) nil)
@@ -230,7 +276,7 @@
               (and (memq 'comments features) (memq type '(comment comment-block)))
               (and (eq type 'keyword)
                    (let ((key (org-element-property :key item)))
-                     (or (and (memq 'preamble features)
+                     (or (and (not (eq prettytex-display 'source)) (memq 'preamble features)
                               (string-match-p "^[[:blank:]]*\\(SETUPFILE\\|LATEX_.*\\)$" key))
                          (and (memq 'export features)
                               (string-match-p "^\\(OPTIONS\\|EXPORT_.*\\|SELECT_TAGS\\|EXCLUDE_TAGS\\|REQUIRED_TAGS\\|CITE_EXPORT\\)$" key))))))
@@ -239,6 +285,7 @@
           (org-pretty-math--decorate-block block beg end compact))))))))
 
 (defun org-pretty-math--appearance-fontify (start end)
+  (prettytex--fold-update)
   (save-match-data
     (save-excursion
       (goto-char end)
@@ -277,7 +324,19 @@
 (defconst org-pretty-math--appearance-handlers
   '((prettytex--structure-changed-hook org-pretty-math--refresh-block-rules)))
 
+(defun prettytex-org--show-preamble-source ()
+  ;; Source does not request another JIT pass.  Retire hidden keyword
+  ;; prefixes immediately, without changing presentation of the body.
+  (when (and prettytex--fold-region (eq prettytex-display 'source))
+    (save-restriction
+      (widen)
+      (remove-overlays (car prettytex--fold-region) (nth 1 prettytex--fold-region)
+                       'org-pretty-math-appearance t))))
+
 (defun org-pretty-math--appearance-off ()
+  (prettytex--fold-stop)
+  (remove-hook 'org-pretty-math--notation-updated-hook #'prettytex-org--fold-class t)
+  (remove-hook 'prettytex--before-refresh-hook #'prettytex-org--show-preamble-source t)
   (prettytex--release-handlers 'org-pretty-math--appearance-handlers)
   (remove-hook 'change-major-mode-hook #'org-pretty-math--appearance-off t)
   (remove-hook 'post-command-hook #'org-pretty-math--appearance-move t)
@@ -326,6 +385,10 @@
       (setq org-pretty-math-appearance-mode nil)
       (user-error "This mode requires Org"))
     (setq org-pretty-math--labels-ru (org-pretty-math--russian-labels-p))
+    (when (memq 'preamble org-pretty-math-appearance-features)
+      (add-hook 'org-pretty-math--notation-updated-hook #'prettytex-org--fold-class nil t)
+      (add-hook 'prettytex--before-refresh-hook #'prettytex-org--show-preamble-source nil t)
+      (prettytex--fold-start #'prettytex-org--fold-region))
     (when (memq 'emphasis org-pretty-math-appearance-features)
       (setq org-pretty-math--saved-emphasis
             (cons (local-variable-p 'org-hide-emphasis-markers) org-hide-emphasis-markers))

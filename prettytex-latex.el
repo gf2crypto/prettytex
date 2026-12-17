@@ -42,6 +42,8 @@
   "Sorted vector of marker pairs for definitions, code and document boundaries.")
 (defvar-local prettytex-latex--preamble-end nil
   "End of the preamble, tracked separately from definitions and literal text.")
+(defvar-local prettytex-latex--preamble nil
+  "Markers for a document class and its matching document start.")
 (defvar-local prettytex-latex--pairs []
   "Matched environment boundaries in buffer order.")
 (defvar-local prettytex-latex--structure-changed nil)
@@ -102,20 +104,20 @@
             (code (append (LaTeX-verbatim-environments)
                           '("Verbatim" "Verbatim*" "lstlisting" "lstlisting*"
                             "minted" "minted*" "comment" "alltt" "code")))
-            spans class body stack pairs)
+            spans class body document stack pairs)
         (while (re-search-forward prettytex-latex--structural nil t)
           (let ((start (match-beginning 0)) (name (match-string-no-properties 1)))
             (goto-char (match-end 1))
             (unless (or (TeX-escaped-p start)
                         (save-excursion (goto-char start) (TeX-in-comment)))
               (cond
-               ((equal name "documentclass") (setq class t))
+               ((equal name "documentclass") (setq class start))
                ((member name '("begin" "end"))
                 (let ((env (prettytex--tex-group)))
                   (cond
                    ((equal env "document")
                     (if (equal name "begin")
-                        (setq body (point) stack nil pairs nil)
+                        (setq body (point) document start stack nil pairs nil)
                       (push (cons start (point-max)) spans)
                       (goto-char (point-max))))
                    ((and (equal name "begin") (member env code))
@@ -139,7 +141,10 @@
                 (push (cons start (point)) spans))
                (t (prettytex-latex--skip-command name)
                   (push (cons start (point)) spans))))))
-        (setq prettytex-latex--preamble-end
+        (setq prettytex-latex--preamble
+              (when (and class document (< class document))
+                (cons (copy-marker class t) (copy-marker document t)))
+              prettytex-latex--preamble-end
               (when (or body class) (copy-marker (or body (point-max)))))
         (setq prettytex-latex--pairs
               (vconcat (sort pairs (lambda (a b) (< (car a) (car b))))))
@@ -407,7 +412,7 @@ names explicitly.  On ambiguity leave the remaining paragraph in source."
   (prettytex-core-stop)
   (prettytex--preview-disable)
   (setq prettytex-latex--pairs [] prettytex-latex--excluded nil prettytex-latex--last nil
-        prettytex-latex--preamble-end nil
+        prettytex-latex--preamble-end nil prettytex-latex--preamble nil
         prettytex-latex--through nil prettytex-latex--structure-changed nil))
 
 ;;;###autoload

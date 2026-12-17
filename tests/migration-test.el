@@ -69,13 +69,14 @@
   (dolist (name '(prettytex-org-mode prettytex-latex-mode prettytex-typography-mode
                   prettytex-latex-appearance-mode org-pretty-math-appearance-mode
                   prettytex--handlers prettytex--adapter prettytex--backend prettytex--cache
+                  prettytex--fold-overlays prettytex--fold-region prettytex--fold-reader
                   prettytex--scroll-timer prettytex--resume-timer prettytex--watch-timer
                   prettytex--watch-handles prettytex--master-timer prettytex--preview-timer
                   prettytex--preview-process org-pretty-math--preamble-timer))
     (should-not (and (boundp name) (symbol-value name))))
   (dolist (ov (overlays-in 1 (point-max)))
     (dolist (key '(org-pretty-math org-pretty-math-owned org-pretty-math-appearance
-                   prettytex-structure prettytex-appearance))
+                   prettytex-structure prettytex-appearance prettytex-fold))
       (should-not (overlay-get ov key))))
   (dolist (var (buffer-local-variables))
     (when (and (consp var) (string-match-p (rx (or "hook" "functions" "predicates") eos)

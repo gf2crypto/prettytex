@@ -7,6 +7,7 @@
 
 ;;; Code:
 (require 'prettytex-latex)
+(require 'prettytex-fold)
 (require 'prettytex-references)
 (require 'jit-lock)
 
@@ -20,9 +21,10 @@
 (defvar-local prettytex--proof-dirty nil)
 
 (defcustom prettytex-latex-appearance-features
-  '(text headings metadata environments lists references annotations comments directives)
+  '(text headings metadata preamble environments lists references annotations comments directives)
   "Groups of visual rules enabled by the LaTeX appearance mode."
-  :type '(set (const text) (const headings) (const metadata) (const environments) (const lists)
+  :type '(set (const text) (const headings) (const metadata) (const preamble)
+              (const environments) (const lists)
               (const references) (const annotations) (const comments) (const directives))
   :group 'prettytex)
 
@@ -51,6 +53,7 @@
     ("textsf" :face variable-pitch)
     ("underline" :face underline)
     ("title" :kind metadata :face font-latex-sectioning-0-face)
+    ("author" :kind metadata :face default)
     ("date" :kind metadata :face shadow)
     ("part" :kind heading :face font-latex-sectioning-0-face)
     ("chapter" :kind heading :face font-latex-sectioning-1-face)
@@ -133,7 +136,7 @@ overlay's exclusive end.  Never cross a newline to find its owner."
          (and (overlay-get ov 'prettytex-structure)
               (save-excursion
                 (goto-char (overlay-start ov))
-                (looking-at-p (rx "\\" (or "begin" "end" "title" "date")
+                (looking-at-p (rx "\\" (or "begin" "end" "title" "author" "date")
                                   (not (in "a-zA-Z@")))))))
        (overlays-at (point))))))
 
@@ -181,6 +184,42 @@ overlay's exclusive end.  Never cross a newline to find its owner."
                           (unless (TeX-escaped-p (1- (point))) (setq found t)))
                         found))))
       (cons (1+ beg) (1- (point))))))
+
+(defun prettytex-latex--fold-fields ()
+  "Keep standalone title, author and date lines accessible for editing."
+  (let (fields)
+    (while (re-search-forward
+            (rx bol (* blank) (group "\\" (or "title" "author" "date"))
+                (not (in "a-zA-Z@"))) nil t)
+      (let ((pos (match-beginning 1)) (start (match-beginning 0)))
+        (goto-char (match-end 1))
+        (when (and (not (prettytex-latex--excluded-end pos t))
+                   (zerop (car (save-excursion (syntax-ppss pos)))))
+          (skip-chars-forward " \t\n")
+          (when (eq (char-after) ?\[) (prettytex--structure-group t))
+          (when (prettytex--structure-group)
+            (forward-line)
+            (push (cons start (point)) fields)))))
+    (nreverse fields)))
+
+(defun prettytex-latex--fold-region ()
+  "Use the adapter's protected-region index, never a chapter's master."
+  (prettytex-latex--excluded-end (point-min))
+  (when prettytex-latex--preamble
+    (let ((case-fold-search nil))
+      (goto-char (cdr prettytex-latex--preamble))
+      (skip-chars-backward " \t")
+      (when (bolp)
+        (narrow-to-region (point-min) (point))
+        (goto-char (car prettytex-latex--preamble))
+        (let ((beg (line-beginning-position)))
+          (forward-char (length "\\documentclass"))
+          (prettytex-latex--skip-space)
+          (when (eq (char-after) ?\[) (prettytex--tex-group t))
+          (prettytex-latex--skip-space)
+          (when-let* ((class (prettytex--tex-group))
+                      ((string-match-p (rx bos (+ (or alnum (any "._/-"))) eos) class)))
+            (list beg (point-max) class (prettytex-latex--fold-fields))))))))
 
 (defun prettytex--structure-reference (beg kind bounds)
   (let* ((key (buffer-substring-no-properties (car bounds) (cdr bounds)))
@@ -358,6 +397,7 @@ overlay's exclusive end.  Never cross a newline to find its owner."
 
 (defun prettytex--structure-fontify (from to)
   (when (and prettytex-latex-appearance-mode (memq prettytex-display '(pretty hybrid)))
+    (prettytex--fold-update)
     (save-match-data
       (save-excursion
         (let ((case-fold-search nil))
@@ -428,6 +468,9 @@ overlay's exclusive end.  Never cross a newline to find its owner."
     (prettytex--use-handlers 'prettytex--structure-handlers)
     (setq prettytex-latex--excluded nil
           prettytex--build-files-function #'prettytex--read-references)
+    (if (memq 'preamble prettytex-latex-appearance-features)
+        (prettytex--fold-start #'prettytex-latex--fold-region)
+      (prettytex--fold-stop))
     (add-hook 'before-change-functions #'prettytex--structure-before-change nil t)
     (add-hook 'prettytex--before-refresh-hook #'prettytex--structure-clear nil t)
     (add-hook 'prettytex-latex--yield-hook #'prettytex--structure-discard nil t)
@@ -437,6 +480,7 @@ overlay's exclusive end.  Never cross a newline to find its owner."
     (jit-lock-register #'prettytex--structure-fontify)
     (prettytex--master-update-outputs))
    (prettytex--build-files-function
+    (prettytex--fold-stop)
     (prettytex--release-handlers 'prettytex--structure-handlers)
     (remove-hook 'before-change-functions #'prettytex--structure-before-change t)
     (setq prettytex-latex--pairs [])

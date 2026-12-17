@@ -21,6 +21,8 @@
 (defvar-local org-pretty-math--dependencies nil)
 (defvar-local org-pretty-math--preamble-timer nil)
 (defvar-local org-pretty-math--preamble-job nil)
+(defvar-local org-pretty-math--export-class nil
+  "Class selected by the latest completed scan, including setup files.")
 (defvar-local org-pretty-math--notation-active nil)
 (defvar org-pretty-math--notation-updated-hook nil)
 
@@ -147,6 +149,7 @@
     (setq prettytex--auto-profile (nth 2 environment) prettytex--auto-rules rules
           prettytex--sources (cadr environment)
           prettytex-build-diagnostics (prettytex--graph-problems graph)
+          org-pretty-math--export-class (org-pretty-math--job-class job)
           org-pretty-math--dependencies files org-pretty-math--preamble-job nil)
     (when changed
       (let ((print-length nil) (print-level nil))
@@ -226,7 +229,8 @@
 (defun org-pretty-math--auto-stop ()
   (org-pretty-math--cancel-scan)
   (prettytex--unwatch)
-  (setq org-pretty-math--notation-active nil prettytex--sources nil prettytex-build-diagnostics nil
+  (setq org-pretty-math--notation-active nil org-pretty-math--export-class nil
+        prettytex--sources nil prettytex-build-diagnostics nil
         org-pretty-math--dependencies nil org-pretty-math--preview-dependency-key nil
         prettytex--auto-rules nil prettytex--auto-profile nil)
   (remove-hook 'after-set-visited-file-name-hook #'org-pretty-math--queue-preamble t)
