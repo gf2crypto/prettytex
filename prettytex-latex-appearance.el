@@ -18,6 +18,8 @@
 (defvar prettytex-latex-appearance-mode)
 (defvar-local prettytex--revealed-command nil)
 (defvar-local prettytex--reference-overlays nil)
+(defvar-local prettytex--saved-numbers nil
+  "Current reference table and numbered positions before the first edit.")
 (defvar-local prettytex--labels-before-edit nil)
 (defvar-local prettytex--numbered-equations nil)
 (defvar-local prettytex--algorithm-overlays nil)
@@ -722,6 +724,18 @@ The anchor may name a shared counter rather than the environment."
         keys))))
 
 (defun prettytex--structure-before-change (beg end)
+  ;; A citation or a number hidden during editing has no overlay left
+  ;; to invalidate on undo.  Positions in the saved text are valid again
+  ;; when Emacs returns to that exact version.
+  (unless (buffer-modified-p)
+    (setq prettytex--saved-numbers
+          (when (and prettytex--references (not prettytex--reference-previous))
+            (let ((sites (delq nil (mapcar #'overlay-start prettytex--reference-overlays))))
+              (when prettytex--numbered-equations
+                (maphash (lambda (ov _)
+                           (when (overlay-buffer ov) (push (overlay-start ov) sites)))
+                         prettytex--numbered-equations))
+              (cons prettytex--references sites)))))
   (setq prettytex--proof-dirty (prettytex--proof-edit-p beg end)
         prettytex--labels-before-edit (when prettytex--references
                                         (prettytex--edited-labels beg end))))
@@ -739,6 +753,22 @@ The anchor may name a shared counter rather than the environment."
           (jit-lock-refontify (overlay-start owner) (overlay-end owner))
           (prettytex--structure-drop owner))))))
 
+(defun prettytex--finish-undo ()
+  "Restore current numbers once Emacs has finished undoing the command."
+  (remove-hook 'post-command-hook #'prettytex--finish-undo t)
+  (when (and prettytex--saved-numbers (not (buffer-modified-p))
+             (not prettytex--master-timer) prettytex--reference-tick
+             (eq prettytex--references (car prettytex--saved-numbers)))
+    (setq prettytex--reference-previous nil)
+    (prettytex--invalidate-numbers)
+    (save-restriction
+      (widen)
+      (dolist (pos (cdr prettytex--saved-numbers))
+        (when (< pos (point-max))
+          (prettytex--structure-discard pos (1+ pos))
+          (jit-lock-refontify pos (1+ pos)))))
+    (setq prettytex--saved-numbers nil)))
+
 (defun prettytex--structure-change (beg end _len)
   "Revisit edited commands, including the two ends of a changed block."
   (when prettytex--references
@@ -746,7 +776,10 @@ The anchor may name a shared counter rather than the environment."
     ;; Ordinary typing only moves markers and changes the display once.
     (let ((changed (not (equal prettytex--labels-before-edit
                                (prettytex--edited-labels beg end)))))
-      (when (or changed undo-in-progress) (prettytex--master-queue))
+      (cond (changed (prettytex--master-queue))
+            ;; Emacs resets the modified flag after the last change hook.
+            ((and undo-in-progress prettytex--saved-numbers)
+             (add-hook 'post-command-hook #'prettytex--finish-undo -10 t)))
       (when (or changed (not prettytex--reference-previous))
         (prettytex--invalidate-numbers))
       (setq prettytex--reference-previous t
@@ -818,13 +851,15 @@ The anchor may name a shared counter rather than the environment."
     (remove-hook 'prettytex-latex--yield-hook #'prettytex--structure-discard t)
     (remove-hook 'after-change-functions #'prettytex--structure-change t)
     (remove-hook 'post-command-hook #'prettytex--structure-move t)
+    (remove-hook 'post-command-hook #'prettytex--finish-undo t)
     (remove-hook 'after-save-hook #'prettytex--master-after-save t)
     (jit-lock-unregister #'prettytex--structure-fontify)
     (setq prettytex--algorithm-number-function nil
           prettytex--build-files-function nil prettytex--references nil
           prettytex--aux-file nil prettytex--aux-problem nil prettytex--aux-choice nil
           prettytex--last-good-references nil prettytex--reference-tick nil
-          prettytex--labels-before-edit nil prettytex--reference-previous nil)
+          prettytex--labels-before-edit nil prettytex--reference-previous nil
+          prettytex--saved-numbers nil)
     (prettytex--structure-clear)
     (when (bound-and-true-p prettytex-latex-mode) (prettytex--master-update-outputs)))))
 
