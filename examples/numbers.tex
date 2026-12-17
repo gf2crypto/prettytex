@@ -1,0 +1,38 @@
+\documentclass{article}
+\usepackage{amsmath,amsthm,hyperref,cleveref}
+\newtheorem{theorem}{Theorem}
+\newcommand{\wt}{\operatorname{wt}}
+
+\begin{document}
+\section{Weight of a binary word}
+Let $x$ be a binary word of length $n$.
+
+\begin{theorem}[Complement]\label{thm:sum}
+The weights of $x$ and its complement add up to $n$.
+\end{theorem}
+
+\begin{proof}
+Each position contributes one to the sum.
+\end{proof}
+
+For $x=10110$ we have
+\begin{align}
+  \wt(x)&=3\label{eq:weight}\\
+  n&=5\notag\\
+  \wt(\overline{x})&=2\label{eq:complement}
+\end{align}
+
+Check Theorem~\ref{thm:sum} using \cref{eq:weight,eq:complement}.
+Subtracting \eqref{eq:weight} from the length also gives
+\eqref{eq:complement}.
+
+\begin{gather}
+  3+2=5\label{eq:sum}\\
+  5-3=2\label{eq:diff}
+\end{gather}
+Verify \eqref{eq:sum} and \eqref{eq:diff}.
+\end{document}
+
+% Local Variables:
+% TeX-master: t
+% End:

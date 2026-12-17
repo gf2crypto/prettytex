@@ -227,6 +227,11 @@
                 prettytex--master-paths (prettytex--graph-paths graph)
                 prettytex-build-diagnostics (prettytex--graph-problems graph))
           ;; Ordinary edits move later checkpoints without rescanning the file.
+          (when prettytex--master-labels
+            (maphash (lambda (_ target)
+                       (when (equal (car-safe target) buffer-file-name)
+                         (setcdr target (copy-marker (cdr target) t))))
+                     prettytex--master-labels))
           (dolist (visit prettytex--master-paths)
             (cl-loop for entry across (cdr visit)
                      do (setcar entry (copy-marker (car entry) t))))
@@ -259,7 +264,7 @@
   (rx "\\" (or "input" "include" "usepackage" "RequirePackage" "documentclass"
                "LoadClass" "newcommand" "providecommand" "renewcommand" "def"
                "DeclareMathOperator" "NewDocumentCommand" "DeclareRobustCommand"
-               "begingroup" "endgroup" "begin" "end" "SetKwFunction"
+               "begingroup" "endgroup" "begin" "end" "label" "SetKwFunction"
                "newtheorem" "declaretheorem" "newenvironment" "renewenvironment"
                "NewDocumentEnvironment" "RenewDocumentEnvironment" "DeclareDocumentEnvironment")))
 

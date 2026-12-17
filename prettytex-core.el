@@ -93,6 +93,7 @@ CONFLICT checks for incompatible display properties on BEG through END."
                    (prettytex--column-layout
                     cells measure (funcall measure (propertize "000" 'face 'prettytex-number-face))))))
          (rows (cdr layout))
+         (suffixes (overlay-get ov 'prettytex-row-suffixes))
          (spacing 0)
          parts)
     ;; Emacs ignores replacing display specs inside a replacement string.
@@ -100,6 +101,7 @@ CONFLICT checks for incompatible display properties on BEG through END."
     (dolist (line lines)
       (let ((row (if layout (pop rows) (list (cons 0 line)))))
         (when parts
+          (when-let* ((suffix (pop suffixes))) (push suffix parts))
           (push (if grid (propertize "\n" 'line-spacing spacing 'face 'default) "\n") parts)
           (setq spacing 0))
         (when center

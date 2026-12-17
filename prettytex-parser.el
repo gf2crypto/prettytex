@@ -344,7 +344,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
 
 (defun prettytex--parse-sequence (body stack parameters)
   "Parse a single sequence of math atoms in BODY."
-  (let ((i 0) (n (length body)) (display-depth 0) (scale 1.0) has-grid)
+  (let ((i 0) (n (length body)) (display-depth 0) (scale 1.0) has-grid numbered-row-depth)
     (save-match-data
       (cl-labels
           ((fail () (throw 'unsupported nil))
@@ -623,6 +623,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                                           (or align (member name '("gather" "gather*" "gathered"
                                                                     "multline" "multline*" "multlined"))))))
                  (fail))
+               (when (member name '("align" "gather" "eqnarray")) (setq numbered-row-depth (1+ depth)))
                (when grid (setq has-grid t))
                (when nice
                  (setq options (nice-options))
@@ -742,6 +743,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                    (setq i (match-end 0))
                    (let ((last (last (car rows))))
                      (setcar last (append (car last) '((symbol "□"))))))
+                 (setq numbered-row-depth nil)
                  (list 'rows aligned (nreverse rows)))))
            (command (depth)
              (let* ((start i)
@@ -784,6 +786,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                  (let ((pt (string-to-number (match-string 1 body))))
                    (setq i (match-end 0))
                    (list 'literal (make-string (max 1 (round (/ pt 2.0))) ? ))))
+                ((and (eql depth numbered-row-depth) (member name '("notag" "nonumber"))) '(metadata))
                 ((equal name "label")
                  (literal-group (rx (+ (in "a-zA-Z0-9:._/-"))))
                  '(metadata))

@@ -3,6 +3,12 @@
 ;; Run with -Q in a separate Emacs.  Only the literals below go through TeX.
 (require 'structure-test)
 
+(defun prettytex-test-run-pdflatex (name)
+  (let ((argv (prettytex--timed-command
+               60 (list "pdflatex" "-no-shell-escape" "-no-parse-first-line"
+                        "-halt-on-error" "-interaction=nonstopmode" (concat name ".tex")))))
+    (apply #'call-process (car argv) nil nil nil (cdr argv))))
+
 (defun prettytex-test-reference-pdf (name extra)
   (prettytex-test--write
    (concat name ".tex")
@@ -18,11 +24,7 @@
            "\\input{part}\n\\begin{thebibliography}{9}\n"
            (when extra "\\bibitem{other} Another book.\n")
            "\\bibitem{code} A book.\n\\end{thebibliography}\n\\end{document}\n"))
-  (dotimes (_ 2)
-    (let ((argv (prettytex--timed-command
-                 60 (list "pdflatex" "-no-shell-escape" "-no-parse-first-line"
-                          "-halt-on-error" "-interaction=nonstopmode" (concat name ".tex")))))
-      (should (zerop (apply #'call-process (car argv) nil nil nil (cdr argv))))))
+  (dotimes (_ 2) (should (zerop (prettytex-test-run-pdflatex name))))
   (with-temp-buffer
     (should (zerop (call-process "pdftotext" nil t nil "-layout" (concat name ".pdf") "-")))
     (mapcar
@@ -84,6 +86,39 @@
           (should-not (prettytex-test-equation-tags))
           (dolist (kind '(ref eqref autoref cref cite))
             (should-not (prettytex-test-markup kind))))))))
+
+(ert-deftest prettytex-real-reference-rebuild ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\n\\usepackage{amsmath,hyperref,cleveref}\n"
+              "\\begin{document}\nStart.\n\\begin{align}\n"
+              "x&=1\\label{x}\\\\y&=2\\notag\\\\z&=3\\label{z}\n\\end{align}\n"
+              "Pair: \\cref{x,z}.\n\\end{document}\n"))
+    (dotimes (_ 2) (should (zerop (prettytex-test-run-pdflatex "main"))))
+    (with-current-buffer (prettytex-test--open "main.tex")
+      (let ((make-backup-files nil))
+        (prettytex-latex-appearance-mode 1)
+        (dolist (tags '(("(1)" nil "(2)") ("(2)" nil "(3)")))
+          (should (equal (prettytex-test-row-tags) tags))
+          (let ((shown (car (prettytex-test-markup 'cref))))
+            (with-temp-buffer
+              (should (zerop (call-process "pdftotext" nil t nil "-layout" "main.pdf" "-")))
+              (goto-char 1)
+              (should (search-forward (concat "Pair: " shown ".") nil t))))
+          (when (equal (car tags) "(1)")
+            (search-forward "Start.")
+            (insert "\n\\stepcounter{equation}\n\\BadCommand\n")
+            (save-buffer)
+            (prettytex--master-rebuild)
+            (should (equal (prettytex-test-row-tags) '("(↺1)" nil "(↺2)")))
+            (should (= (prettytex-test-run-pdflatex "main") 1))
+            (prettytex--check-files (current-buffer))
+            (should (equal (prettytex-test-markup 'cref) '("eqs. (↺1) and (↺2)")))
+            (search-backward "\\BadCommand")
+            (delete-region (point) (line-end-position))
+            (save-buffer)
+            (dotimes (_ 2) (should (zerop (prettytex-test-run-pdflatex "main"))))
+            (prettytex--check-files (current-buffer))))))))
 
 (provide 'structure-real)
 ;;; structure-real.el ends here

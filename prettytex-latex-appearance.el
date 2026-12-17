@@ -17,6 +17,7 @@
 (defvar prettytex-latex-appearance-mode)
 (defvar-local prettytex--revealed-command nil)
 (defvar-local prettytex--reference-overlays nil)
+(defvar-local prettytex--labels-before-edit nil)
 (defvar-local prettytex--numbered-equations nil)
 (defvar-local prettytex--proof-ends nil)
 (defvar-local prettytex--proof-dirty nil)
@@ -96,51 +97,95 @@
 
 (defun prettytex--clear-equation-numbers ()
   (when prettytex--numbered-equations
-    (maphash (lambda (ov _)
+    (maphash (lambda (ov original)
                (when (overlay-buffer ov)
+                 (jit-lock-refontify (overlay-start ov) (overlay-end ov))
                  (overlay-put ov 'after-string nil)
-                 (overlay-put ov 'help-echo nil)))
+                 (overlay-put ov 'help-echo nil)
+                 (cond
+                  ((overlay-get ov 'prettytex-row-suffixes)
+                   (overlay-put ov 'prettytex-row-suffixes nil)
+                   (prettytex--center ov))
+                  ((stringp original) (overlay-put ov 'display original)))))
              prettytex--numbered-equations)
     (setq prettytex--numbered-equations nil)))
 
 (defun prettytex--equation-label (end)
-  "Read one literal equation label between point and END."
+  "Read one literal label in a numbered row between point and END."
+  (when-let* (((not (save-excursion
+                      (re-search-forward (rx "\\" (or "notag" "nonumber") symbol-end) end t))))
+              ((re-search-forward prettytex-tex-label-regexp end t))
+              (key (match-string-no-properties 1))
+              (number (prettytex--label-number key (match-beginning 0)))
+              ((not (search-forward "\\label" end t))))
+    (let ((type (cdr-safe (gethash (cons 'ref key) prettytex--references))))
+      (when (or (not type) (equal type "equation"))
+        (cons key (concat "(" number ")"))))))
+
+(defun prettytex--equation-rows (end)
+  "Return one entry per rendered row, leaving unlabelled rows empty."
   (let ((case-fold-search nil))
-    (when-let* (((looking-at-p (rx "\\begin" (* blank) "{equation}")))
-                ((re-search-forward prettytex-tex-label-regexp end t))
-                (key (match-string-no-properties 1))
-                (number (prettytex--label-number key (match-beginning 0)))
-                ((not (search-forward "\\label" end t))))
-      (let ((type (cdr-safe (gethash (cons 'ref key) prettytex--references))))
-        (when (or (not type) (equal type "equation"))
-          (cons key (concat "(" number ")")))))))
+    (cond
+     ((looking-at-p (rx "\\begin" (* blank) "{" (or "equation" "multline") "}"))
+      (list (prettytex--equation-label end)))
+     ((and (looking-at (rx "\\begin" (* blank) "{" (or "align" "gather" "eqnarray") "}"))
+           (goto-char (match-end 0))
+           ;; A nested table can produce several display lines for one row.
+           (not (save-excursion (search-forward "\\begin" end t))))
+      (let ((start (point)) entries)
+        (while (search-forward "\\\\" end t)
+          (let ((limit (- (point) 2)))
+            (push (save-excursion (goto-char start) (prettytex--equation-label limit)) entries))
+          (setq start (point)))
+        (goto-char start)
+        (nreverse (cons (prettytex--equation-label end) entries)))))))
+
+(defun prettytex--equation-suffix (entry align)
+  (when entry
+    (let* ((tag (cdr entry))
+           (gap (if align
+                    (propertize " " 'display
+                                (list 'space :align-to (list '- 'right (1+ (string-width tag)))))
+                  "  ")))
+      (add-face-text-property 0 (length tag) 'prettytex-number-face t tag)
+      (concat gap tag))))
 
 (defun prettytex--number-equation (ov)
-  "Attach a confirmed number to OV without changing the rendered math."
+  "Attach numbers only when the source and displayed rows correspond."
   (when (and prettytex--references (memq 'references prettytex-latex-appearance-features)
              (not (overlay-get ov 'after-string))
+             (not (and prettytex--numbered-equations (gethash ov prettytex--numbered-equations)))
              (<= (point-min) (overlay-start ov) (overlay-end ov) (point-max)))
     (save-match-data
       (save-excursion
         (goto-char (overlay-start ov))
         (when-let* ((end (overlay-end ov))
-                    (entry (save-excursion (prettytex--equation-label end))))
-          (let* ((tag (cdr entry))
+                    (entries (save-excursion (prettytex--equation-rows end)))
+                    (keys (delq nil (mapcar #'car entries))))
+          (let* ((lines (overlay-get ov 'prettytex-lines))
+                 (original (overlay-get ov 'display))
+                 (plain (and (cdr entries) (not lines) (split-string original "\n")))
                  (alone (and (progn (skip-chars-backward " \t") (bolp))
                              (progn (goto-char end) (looking-at-p "[ \t]*$"))))
-                 (gap (if alone
-                          (propertize " " 'display
-                                      (list 'space :align-to (list '- 'right (1+ (length tag)))))
-                        "  ")))
-            (unless prettytex--numbered-equations
-              (setq prettytex--numbered-equations (make-hash-table :test #'eq :weakness 'key)))
-            (puthash ov t prettytex--numbered-equations)
-            (overlay-put ov 'help-echo (car entry))
-            (overlay-put ov 'after-string
-                         (concat gap (propertize tag 'face 'prettytex-number-face)))))))))
+                 (suffixes (mapcar (lambda (entry) (prettytex--equation-suffix entry lines))
+                                   (butlast entries))))
+            (when (or (not (cdr entries)) (= (length entries) (length (or lines plain))))
+              (unless prettytex--numbered-equations
+                (setq prettytex--numbered-equations (make-hash-table :test #'eq :weakness 'key)))
+              (puthash ov (if plain original t) prettytex--numbered-equations)
+              (overlay-put ov 'help-echo (prettytex--reference-help (string-join keys ", ")))
+              (overlay-put ov 'after-string (prettytex--equation-suffix (car (last entries)) alone))
+              (cond
+               (plain
+                (overlay-put ov 'display
+                             (string-join
+                              (cl-mapcar #'concat plain (append suffixes '(nil))) "\n")))
+               ((cdr entries)
+                (overlay-put ov 'prettytex-row-suffixes suffixes)
+                (prettytex--center ov))))))))))
 
 (defun prettytex--structure-clear ()
-  (prettytex--clear-equation-numbers)
+  (save-restriction (widen) (prettytex--clear-equation-numbers))
   (setq prettytex--revealed-command nil prettytex--reference-overlays nil
         prettytex--proof-ends nil prettytex--proof-dirty nil)
   (save-restriction
@@ -272,17 +317,38 @@ overlay's exclusive end.  Never cross a newline to find its owner."
                       ((string-match-p (rx bos (+ (or alnum (any "._/-"))) eos) class)))
             (list beg (point-max) class (prettytex-latex--fold-fields))))))))
 
+(defun prettytex--cref-list (beg keys)
+  "Keep a list editable as one command, with one link per resolved key."
+  (let* ((names (split-string keys "," nil "[ \t]+"))
+         (values (and (<= 2 (length names) 64) (prettytex--cref-values names))))
+    (when-let* ((values)
+                (owner (prettytex--structure-owner beg (point) 'cref)))
+      (save-excursion
+        (let ((end (point)) (start beg))
+          (goto-char beg)
+          (while names
+            (let* ((key (pop names))
+                   (stop (if names (1- (search-forward "," end)) end))
+                   (part (prettytex--structure-part owner start stop (pop values) 'link)))
+              (prettytex--link-reference part key)
+              (setq start stop)))))
+      owner)))
+
 (defun prettytex--structure-reference (beg kind bounds)
   (let* ((key (buffer-substring-no-properties (car bounds) (cdr bounds)))
          (label (eq kind 'label))
-         (value (if label (concat "‹" key "›") (prettytex--reference-text kind key))))
-    (when-let* ((value)
-                (owner (prettytex--structure-replace beg (point) kind value
-                                                     (if label 'shadow 'link))))
-      (overlay-put owner 'help-echo (or (prettytex--reference-hint key) key))
+         (multiple (and (eq kind 'cref) (string-search "," key)))
+         (value (unless multiple
+                  (if label (concat "‹" key "›") (prettytex--reference-text kind key))))
+         (owner (if multiple (prettytex--cref-list beg key)
+                  (and value (prettytex--structure-replace beg (point) kind value
+                                                           (if label 'shadow 'link))))))
+    (when owner
+      (unless multiple
+        (overlay-put owner 'help-echo (or (prettytex--reference-hint key) key)))
       (unless label
         (unless (eq kind 'cite)
-          (prettytex--link-reference owner key)
+          (unless multiple (prettytex--link-reference owner key))
           (when (and (eq (char-before beg) ?~) (not (TeX-escaped-p (1- beg)))
                      (not (get-char-property (1- beg) 'display))
                      (not (prettytex-latex--conflict (1- beg) beg)))
@@ -416,7 +482,7 @@ The anchor may name a shared counter rather than the environment."
                                           (concat " (" note ")")) "."))
              face))))
     (when (and label owner)
-      (overlay-put owner 'help-echo (car label))
+      (overlay-put owner 'help-echo (prettytex--reference-help (car label)))
       (overlay-put owner 'prettytex-reference t)
       (push owner prettytex--reference-overlays)
       (when-let* ((hidden (prettytex--structure-replace (nth 2 label) (nth 3 label) 'label "")))
@@ -535,25 +601,57 @@ The anchor may name a shared counter rather than the environment."
           (beginning-of-line)
           (re-search-forward prettytex--proof-mark-regexp limit t))))))
 
+(defun prettytex--edited-labels (beg end)
+  "Collect literal label and inclusion commands on the touched lines."
+  (save-excursion
+    (save-match-data
+      (let ((limit (progn (goto-char end) (line-end-position)))
+            (case-fold-search nil) keys)
+        (goto-char beg)
+        (beginning-of-line)
+        (skip-chars-backward " \t\r\n")
+        (beginning-of-line)
+        (while (re-search-forward (rx "\\" (or "label" "input" "include")
+                                     (* (any " \t\r\n")) "{" (+ (not (any "{}\n"))) "}")
+                                  limit t)
+          (let ((key (match-string-no-properties 0)) (start (match-beginning 0)))
+            (unless (or (TeX-in-comment) (TeX-escaped-p start))
+              (push key keys))))
+        keys))))
+
 (defun prettytex--structure-before-change (beg end)
-  (setq prettytex--proof-dirty (prettytex--proof-edit-p beg end)))
+  (setq prettytex--proof-dirty (prettytex--proof-edit-p beg end)
+        prettytex--labels-before-edit (when prettytex--references
+                                        (prettytex--edited-labels beg end))))
+
+(defun prettytex--invalidate-numbers ()
+  "Revisit only already rendered numbers when the build becomes stale."
+  (save-restriction
+    (widen)
+    (prettytex--clear-equation-numbers)
+    (let ((old prettytex--reference-overlays))
+      (setq prettytex--reference-overlays nil)
+      (dolist (owner old)
+        (when (overlay-buffer owner)
+          (jit-lock-refontify (overlay-start owner) (overlay-end owner))
+          (prettytex--structure-drop owner))))))
 
 (defun prettytex--structure-change (beg end _len)
   "Revisit edited commands, including the two ends of a changed block."
+  (when prettytex--references
+    ;; Until the next graph pass, a removed or duplicated key is unsafe.
+    ;; Ordinary typing only moves markers and changes the display once.
+    (let ((changed (not (equal prettytex--labels-before-edit
+                               (prettytex--edited-labels beg end)))))
+      (when (or changed undo-in-progress) (prettytex--master-queue))
+      (when (or changed (not prettytex--reference-previous))
+        (prettytex--invalidate-numbers))
+      (setq prettytex--reference-previous t
+            prettytex--reference-tick (and (not changed) prettytex--reference-tick
+                                           (buffer-chars-modified-tick)))))
   (when (memq prettytex-display '(pretty hybrid))
     (save-match-data
       (save-excursion
-        (when prettytex--references
-          (prettytex--clear-equation-numbers)
-          (let ((old prettytex--reference-overlays))
-            (setq prettytex--references nil prettytex--reference-overlays nil)
-            (dolist (owner old)
-              (when (overlay-buffer owner)
-                ;; Plain references revert to source by dropping the owner.
-                ;; Headings need another pass to show the unnumbered title.
-                (when (overlay-get owner 'prettytex-peer)
-                  (jit-lock-refontify (overlay-start owner) (overlay-end owner)))
-                (prettytex--structure-drop owner)))))
         (let ((from (progn (goto-char beg) (line-beginning-position)))
               (to (progn (goto-char end) (line-end-position))))
           (prettytex--structure-discard from to)
@@ -612,7 +710,9 @@ The anchor may name a shared counter rather than the environment."
     (remove-hook 'post-command-hook #'prettytex--structure-move t)
     (remove-hook 'after-save-hook #'prettytex--master-queue t)
     (jit-lock-unregister #'prettytex--structure-fontify)
-    (setq prettytex--build-files-function nil prettytex--references nil)
+    (setq prettytex--build-files-function nil prettytex--references nil
+          prettytex--last-good-references nil prettytex--reference-tick nil
+          prettytex--labels-before-edit nil prettytex--reference-previous nil)
     (prettytex--structure-clear)
     (when (bound-and-true-p prettytex-latex-mode) (prettytex--master-update-outputs)))))
 

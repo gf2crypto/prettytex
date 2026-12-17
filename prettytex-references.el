@@ -12,6 +12,34 @@
 (defvar reftex-label-alist)
 (defvar-local prettytex--references nil)
 (defvar-local prettytex--reference-tick nil)
+(defvar-local prettytex--reference-previous nil
+  "Non-nil if numbers describe a previous version of the selected build.")
+(defvar-local prettytex--last-good-references nil
+  "Pair of master file and last verified table, for a failed rebuild.")
+(defcustom prettytex-show-previous-numbers t
+  "Mark previous LaTeX numbers with ↺ while editing.
+Only show a previous number when the label still has a unique target.
+With nil, leave the original reference until a current build is available."
+  :type 'boolean :group 'prettytex
+  :set (lambda (symbol value)
+         (set-default symbol value)
+         (when (boundp 'prettytex--structure-changed-hook)
+           (run-hooks 'prettytex--structure-changed-hook))))
+
+(defface prettytex-previous-number-face '((t :inherit warning :weight bold))
+  "Marker for a number taken from a previous build."
+  :group 'prettytex)
+
+(defun prettytex--reference-help (text)
+  (if prettytex--reference-previous
+      (concat text " · ↺ Last successful build, number may have changed")
+    text))
+
+(defun prettytex--mark-number (number)
+  (if prettytex--reference-previous
+      (concat (propertize "↺" 'face 'prettytex-previous-number-face) number)
+    number))
+
 (defcustom prettytex-reference-names
   '(("equation" "Equation" "eq.") ("section" "section" "section")
     ("subsection" "subsection" "section") ("chapter" "chapter" "chapter")
@@ -79,7 +107,8 @@
               ("@input" (push (or (prettytex--aux-path root key) (throw 'stale nil)) children))
               ("bibdata" (puthash 'bibdata (append (split-string key "," t "[ \t]+")
                                                   (gethash 'bibdata table)) table))
-              (_ (prettytex--aux-record table command key (prettytex--tex-group))))))))
+              (_ (prettytex--aux-record table command key
+                                        (or (prettytex--tex-group) (throw 'stale nil)))))))))
     children))
 
 (defun prettytex--bibliography-versions (table base stamp)
@@ -119,13 +148,18 @@
                            "Rerun to get cross-references right" "Fatal error"))
                    nil t)
                   (not (re-search-forward "^Output written on " nil t)))
-          (throw 'stale nil))
+          (throw 'stale 'failed))
         nil))))
 
 (defun prettytex--read-references (inputs)
   "Read outputs matching INPUTS.  Return versions to watch on failure too."
-  (setq prettytex--references nil)
-  (when (and prettytex-current-master (length= prettytex--master-paths 1))
+  (setq prettytex--references nil prettytex--reference-previous nil
+        prettytex--reference-tick (buffer-chars-modified-tick))
+  (unless (equal (car prettytex--last-good-references) prettytex-current-master)
+    (setq prettytex--last-good-references nil))
+  (when (and prettytex-current-master (length= prettytex--master-paths 1)
+             (not (cl-some (lambda (problem) (not (eq (car problem) 'not-local)))
+                           prettytex-build-diagnostics)))
     (let* ((base (file-name-sans-extension prettytex-current-master))
            (root (file-name-directory base))
            (main (concat base ".aux"))
@@ -133,38 +167,51 @@
            (queue (list main))
            (table (make-hash-table :test #'equal))
            (budget (* 8 1024 1024))
-           latest stamp files)
-      (ignore-errors
-        (catch 'stale
-          (dolist (entry inputs)
-            (when-let* ((time (cadr entry)))
-              (when (bufferp time) (throw 'stale nil))
-              (when (or (not latest) (time-less-p latest time)) (setq latest time))))
-          (when (or (buffer-modified-p)
-                    (cl-some (lambda (problem) (not (eq (car problem) 'not-local)))
-                             prettytex-build-diagnostics))
-            (throw 'stale nil))
-          (let ((version (prettytex--version log)))
-            (push (cons log version) files)
-            (when version (setq queue (append queue (list log)))))
-          (while queue
-            (let* ((file (pop queue))
-                   (version (prettytex--version file))
-                   (time (car version)))
-              (unless (equal file log)
-                (when (assoc file files) (throw 'stale nil))
-                (push (cons file version) files))
-              (unless (and time (not (bufferp time)) (< (length files) 130)
-                           (>= (cl-decf budget (cadr version)) 0)
-                           (not (and latest (time-less-p time latest)))
-                           (or (equal file log) (not stamp) (not (time-less-p stamp time))))
-                (throw 'stale nil))
-              (unless stamp (setq stamp time))
-              (setq queue (nconc (prettytex--aux-read-file file table root) queue))))
-          (setq files (nconc (prettytex--bibliography-versions table base stamp) files))
-          (unless (prettytex--versions-changed-p files)
-            (setq prettytex--references table
-                  prettytex--reference-tick (buffer-chars-modified-tick)))))
+           (previous (buffer-modified-p))
+           latest stamp files result)
+      (dolist (entry inputs)
+        (when-let* ((time (cadr entry)))
+          (if (bufferp time) (setq previous t)
+            (when (or (not latest) (time-less-p latest time)) (setq latest time)))))
+      ;; Watch both even when a failed run leaves an incomplete AUX.
+      (let ((log-version (prettytex--version log)))
+        (push (cons log log-version) files)
+        (push (cons main (prettytex--version main)) files)
+        (setq stamp (cadr (assoc main files)))
+        (when log-version (push log queue)))
+      (setq result
+            (ignore-errors
+              (catch 'stale
+                (unless (and stamp (not (bufferp stamp))) (throw 'stale nil))
+                (while queue
+                  (let* ((file (pop queue))
+                         (known (assoc file files))
+                         (version (if known (cdr known) (prettytex--version file)))
+                         (time (car version)))
+                    (unless known (push (cons file version) files))
+                    (unless (and time (not (bufferp time)) (< (length files) 130)
+                                 (>= (cl-decf budget (cadr version)) 0))
+                      (throw 'stale nil))
+                    (if (equal file log)
+                        (when (time-less-p time stamp) (throw 'stale 'failed))
+                      (when (time-less-p stamp time) (throw 'stale nil)))
+                    (when (and latest (time-less-p time latest)) (setq previous t))
+                    (dolist (child (prettytex--aux-read-file file table root))
+                      (when (or (assoc child files) (member child queue)
+                                (>= (length queue) 128))
+                        (throw 'stale nil))
+                      (push child queue))))
+                (setq files (nconc (prettytex--bibliography-versions table base stamp) files))
+                (unless (prettytex--versions-changed-p files) 'ok))))
+      (pcase result
+        ('ok
+         (setq prettytex--references table
+               prettytex--reference-previous previous
+               prettytex--last-good-references (cons prettytex-current-master table)))
+        ('failed
+         ;; A failed TeX run can overwrite the AUX before reporting the error.
+         (setq prettytex--references (cdr prettytex--last-good-references)
+               prettytex--reference-previous t)))
       files)))
 
 (defun prettytex--reference-text (kind keys)
@@ -173,36 +220,59 @@
   (when (and prettytex--references (eql prettytex--reference-tick (buffer-chars-modified-tick))
              (equal prettytex--last-master-input (prettytex--master-input)))
     (let ((names (split-string keys "," nil "[ \t]+")))
-      (if (eq kind 'cite)
-          (let ((numbers (mapcar (lambda (key)
-                                   (car-safe (gethash (cons 'cite key) prettytex--references)))
-                                 names)))
-            (when (and numbers (not (gethash 'stale-cites prettytex--references))
-                       (not (memq nil numbers)))
-              (concat "[" (string-join numbers ", ") "]")))
-        (when-let* (((length= names 1))
-                    ((not (eq (and prettytex--master-labels
-                                   (gethash keys prettytex--master-labels)) 'ambiguous)))
-                    (record (gethash (cons 'ref keys) prettytex--references))
-                    (number (car-safe record)))
-          (pcase kind
-            ('ref number)
-            ('eqref (concat "(" number ")"))
-            ((or 'autoref 'cref)
-             (when-let* ((type (if (eq kind 'cref)
-                                   (gethash (cons 'cref keys) prettytex--references)
-                                 (cdr record)))
-                         (title (or (nth (if (eq kind 'cref) 2 1)
-                                         (assoc type prettytex-reference-names))
-                                    (when-let* ((label (nth 2 (prettytex--block-role type))))
-                                      (if (eq kind 'cref) (downcase label) label)))))
-               (concat title " " (if (and (eq kind 'cref) (equal type "equation"))
-                                     (concat "(" number ")") number))))))))))
+      (cond
+       ((eq kind 'cite)
+        (let ((numbers (mapcar (lambda (key)
+                                 (car-safe (gethash (cons 'cite key) prettytex--references)))
+                               names)))
+          (when (and numbers (not prettytex--reference-previous)
+                     (not (gethash 'stale-cites prettytex--references))
+                     (not (memq nil numbers)))
+            (concat "[" (string-join numbers ", ") "]"))))
+       ((length= names 1)
+        (let ((target (and prettytex--master-labels (gethash keys prettytex--master-labels))))
+          (when-let* (((not (eq target 'ambiguous)))
+                      ((or (not prettytex--reference-previous)
+                           (and prettytex-show-previous-numbers (consp target))))
+                      (record (gethash (cons 'ref keys) prettytex--references))
+                      (raw (car-safe record))
+                      (number (prettytex--mark-number raw)))
+            (pcase kind
+              ('ref number)
+              ('eqref (concat "(" number ")"))
+              ((or 'autoref 'cref)
+               (when-let* ((type (if (eq kind 'cref)
+                                     (gethash (cons 'cref keys) prettytex--references)
+                                   (cdr record)))
+                           (title (or (nth (if (eq kind 'cref) 2 1)
+                                           (assoc type prettytex-reference-names))
+                                      (when-let* ((label (nth 2 (prettytex--block-role type))))
+                                        (if (eq kind 'cref) (downcase label) label)))))
+                 (concat title " " (if (and (eq kind 'cref) (equal type "equation"))
+                                       (concat "(" number ")") number))))))))))))
+
+(defun prettytex--cref-values (names)
+  "Format a complete list of NAMES, keeping a separate string per link."
+  (when (and prettytex--references (not (member "" names)))
+    (let* ((pair (and (length= names 2)
+                      (equal (nth 2 (assoc "equation" prettytex-reference-names)) "eq.")
+                      (cl-every (lambda (key)
+                                  (equal (gethash (cons 'cref key) prettytex--references)
+                                         "equation"))
+                                names)))
+           (values (mapcar (lambda (key) (prettytex--reference-text (if pair 'eqref 'cref) key))
+                           names)))
+      (unless (memq nil values)
+        (if pair
+            (list (concat "eqs. " (car values)) (concat " and " (cadr values)))
+          (cons (car values) (mapcar (lambda (value) (concat ", " value)) (cdr values))))))))
 
 (defun prettytex--label-number (key pos)
-  "Return a current number only for KEY's actual definition at POS."
-  (when (and prettytex--master-labels
-             (equal (cons buffer-file-name pos) (gethash key prettytex--master-labels)))
+  "Return a number only for KEY's actual definition at POS."
+  (when-let* (prettytex--master-labels
+              (target (gethash key prettytex--master-labels))
+              ((equal (car-safe target) buffer-file-name))
+              ((= (cdr target) pos)))
     (prettytex--reference-text 'ref key)))
 
 (defconst prettytex--reference-map
@@ -221,8 +291,9 @@
       (overlay-put owner 'keymap prettytex--reference-map)
       (overlay-put owner 'mouse-face 'highlight)
       (overlay-put owner 'help-echo
-                   (string-join (delq nil (list hint title (file-name-nondirectory (car target))))
-                                " · ")))))
+                   (prettytex--reference-help
+                    (string-join (delq nil (list hint title (file-name-nondirectory (car target))))
+                                 " · "))))))
 
 ;;;###autoload
 (defun prettytex-follow-reference (&optional event)
@@ -233,7 +304,6 @@ Use the standard xref history to return to the reference."
   (let* ((key (get-char-property (point) 'prettytex-target))
          (target (and key prettytex--master-labels (gethash key prettytex--master-labels))))
     (unless (and (consp target) (prettytex--reference-text 'ref key)
-                 (not (prettytex--versions-changed-p prettytex--master-files))
                  (not (prettytex--versions-changed-p prettytex--watched-files)))
       (user-error "No current, unique PrettyTeX target here"))
     (let* ((enable-local-eval nil)
