@@ -43,6 +43,7 @@
 
 (defvar prettytex-org-appearance-mode)
 (defvar-local prettytex-org--labels-ru nil)
+(defvar-local prettytex-org--label-class nil)
 (defvar-local prettytex-org--revealed nil)
 (defvar-local prettytex-org--saved-emphasis nil)
 
@@ -206,6 +207,8 @@
                     (looking-at
                      (rx (* blank) "#+" (group (or "title" "author" "date" "subtitle"
                                                    "language" "startup" "options" "setupfile"
+                                                   "select_tags" "exclude_tags" "required_tags"
+                                                   "cite_export" (seq "export_" (+ (or alpha "_")))
                                                    (seq "latex_" (+ (or alpha "_")))))
                          ":" (* blank) (group (* nonl))))))
       (if (looking-at-p (rx (* blank) eol))
@@ -269,7 +272,7 @@
          ((and prettytex--fold-region
                (<= (car prettytex--fold-region) beg)
                (< beg (nth 1 prettytex--fold-region)))
-          (when (and (not (eq prettytex-display 'source))
+          (when (and (not prettytex--fold-open) (not (eq prettytex-display 'source))
                      (looking-at (rx (* blank) "#+" (or "title" "author" "date" "subtitle")
                                      ":" (* blank))))
             (prettytex-org--appearance-mark beg (match-end 0) "")))
@@ -346,9 +349,25 @@
       (remove-overlays (car prettytex--fold-region) (nth 1 prettytex--fold-region)
                        'prettytex-org-appearance t))))
 
+(defun prettytex-org--render-fold (beg end)
+  "Reveal all keyword prefixes while the preamble is open."
+  (remove-overlays beg end 'prettytex-org-appearance t)
+  (jit-lock-refontify beg end)
+  ;; org-modern hides #+ even on the first line where TAB must work.
+  ;; Leave other text properties and the surrounding Org folds intact.
+  (when (bound-and-true-p org-modern-mode)
+    (save-excursion
+      (goto-char beg)
+      (while (re-search-forward (rx bol (* blank) (group "#+"))
+                                (if prettytex--fold-open end (line-end-position)) t)
+        (overlay-put (prettytex--fold-overlay (match-beginning 1) (match-end 1))
+                     'invisible 'prettytex-org-visible)))))
+
 (defun prettytex-org--appearance-off ()
   (prettytex--fold-stop)
+  (remove-hook 'prettytex--fold-render-hook #'prettytex-org--render-fold t)
   (remove-hook 'prettytex-org--notation-updated-hook #'prettytex-org--fold-class t)
+  (remove-hook 'prettytex-org--notation-updated-hook #'prettytex-org--update-labels t)
   (remove-hook 'prettytex--before-refresh-hook #'prettytex-org--show-preamble-source t)
   (prettytex--release-handlers 'prettytex-org--appearance-handlers)
   (remove-hook 'change-major-mode-hook #'prettytex-org--appearance-off t)
@@ -384,7 +403,21 @@
                    (if (equal key "language")
                        (throw 'language (string-match-p (rx string-start "ru" word-end) value))
                      (setq title value)))))
-             (and title (string-match-p "[А-Яа-яЁё]" title)))))))))
+             (if-let* ((lang (prettytex--build-language)))
+                 (eq lang 'ru)
+               (and title (string-match-p "[А-Яа-яЁё]" title))))))))))
+
+(defun prettytex-org--update-labels (&rest _)
+  "Refresh existing headings after the selected export template is read."
+  (save-restriction
+    (widen)
+    (let ((ru (and (prettytex-org--russian-labels-p) t))
+          (class (plist-get prettytex--build-presentation :class)))
+      (unless (and (eq ru prettytex-org--labels-ru) (equal class prettytex-org--label-class))
+        (setq prettytex-org--labels-ru ru prettytex-org--label-class class)
+        (remove-overlays (point-min) (point-max) 'prettytex-org-appearance t)
+        (remove-overlays (point-min) (point-max) 'prettytex-pseudocode t)
+        (jit-lock-refontify)))))
 
 ;;;###autoload
 (define-minor-mode prettytex-org-appearance-mode
@@ -397,12 +430,14 @@
     (unless (derived-mode-p 'org-mode)
       (setq prettytex-org-appearance-mode nil)
       (user-error "This mode requires Org"))
-    (setq prettytex-org--labels-ru (prettytex-org--russian-labels-p))
+    (add-hook 'prettytex-org--notation-updated-hook #'prettytex-org--update-labels nil t)
+    (prettytex-org--update-labels)
     ;; Math can have rendered the first block before Org selected its language.
     (save-restriction
       (widen)
       (remove-overlays (point-min) (point-max) 'prettytex-pseudocode t))
     (when (memq 'preamble prettytex-org-appearance-features)
+      (add-hook 'prettytex--fold-render-hook #'prettytex-org--render-fold nil t)
       (add-hook 'prettytex-org--notation-updated-hook #'prettytex-org--fold-class nil t)
       (add-hook 'prettytex--before-refresh-hook #'prettytex-org--show-preamble-source nil t)
       (prettytex--fold-start #'prettytex-org--fold-region))

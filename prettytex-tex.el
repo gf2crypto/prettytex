@@ -3,6 +3,41 @@
 (require 'cl-lib)
 (require 'subr-x)
 
+(defvar prettytex-class-labels nil
+  "Class defaults as (CLASS :language LANG :titles ((ENV . TITLE) ...)).")
+(defvar-local prettytex--build-presentation nil
+  "Literal class, language and title language in the selected build.")
+
+(defun prettytex--class-labels ()
+  (cdr (assoc (plist-get prettytex--build-presentation :class) prettytex-class-labels)))
+
+(defun prettytex--build-language ()
+  "Use a literal language before a class default or the title script."
+  (or (plist-get prettytex--build-presentation :language)
+      (plist-get (prettytex--class-labels) :language)
+      (plist-get prettytex--build-presentation :title)))
+
+(defvar prettytex-block-language)
+(defvar prettytex-org--labels-ru)
+
+(defun prettytex--russian-labels-p ()
+  "Use the same language for environments, floats and algorithms."
+  (pcase (or (bound-and-true-p prettytex-block-language) 'auto)
+    ('ru t)
+    ('auto (if (derived-mode-p 'org-mode)
+               (bound-and-true-p prettytex-org--labels-ru)
+             (eq (prettytex--build-language) 'ru)))))
+
+(defun prettytex--tex-language (options)
+  "Read simple Babel options, preferring main= to the last language."
+  (let (main last)
+    (dolist (item (split-string (or options "") "," t "[ \t\n]+"))
+      (when (string-match (rx bos (group (? "main" (* blank) "=" (* blank)))
+                              (group (or "russian" "english" "american" "british")) eos) item)
+        (setq last (if (equal (match-string 2 item) "russian") 'ru 'en))
+        (unless (string-empty-p (match-string 1 item)) (setq main last))))
+    (or main last)))
+
 (defconst prettytex-tex-label-regexp
   (rx "\\label" (* (any " \t\r\n")) "{" (group (+ (or alnum (any ":._/-")))) "}")
   "A literal label whose key is captured in group 1.")
@@ -198,7 +233,8 @@
                           (regexp-opt
                            (append '("fi" "begin" "end" "begingroup" "endgroup"
                                      "bgroup" "egroup" "SetKwFunction" "label" "nllabel"
-                                     "graphicspath" "DeclareGraphicsExtensions")
+                                     "graphicspath" "DeclareGraphicsExtensions"
+                                     "title" "setmainlanguage" "setdefaultlanguage")
                                    prettytex--tex-input-forms prettytex--tex-environment-forms
                                    prettytex--tex-macro-forms))))))))
   "Find possible declarations without allocating the names of math commands.")
@@ -209,7 +245,7 @@ With LOCATED, prefix events with their position and include scope markers.
 Never interpret code in SOURCE."
   (with-temp-buffer
     (insert source)
-    (let ((case-fold-search nil) (conditional 0) algorithm events)
+    (let ((case-fold-search nil) (conditional 0) algorithm body events)
       (prettytex--tex-mask-literals)
       (goto-char 1)
       (while (re-search-forward prettytex--tex-event-candidate nil t)
@@ -234,6 +270,14 @@ Never interpret code in SOURCE."
            ((looking-at-p (rx (in "a-zA-Z@"))))
            ((equal kind "fi") (setq conditional (max 0 (1- conditional))))
            ((> conditional 0))
+           ((and located (not body) (member kind '("title" "setmainlanguage" "setdefaultlanguage")))
+            (prettytex--tex-group t)
+            (when-let* ((value (prettytex--tex-group)))
+              (if (equal kind "title")
+                  (when (string-match-p "[А-Яа-яЁё]" value)
+                    (push (list pos 'presentation :title 'ru) events))
+                (when-let* ((lang (prettytex--tex-language value)))
+                  (push (list pos 'presentation :language lang) events)))))
            ((and located (member kind '("graphicspath" "DeclareGraphicsExtensions")))
             (push (list pos 'graphics kind (prettytex--tex-group)) events))
            ((and located (or (equal kind "label") (and algorithm (equal kind "nllabel"))))
@@ -247,6 +291,7 @@ Never interpret code in SOURCE."
             (push (list pos (if (string-prefix-p "b" kind) 'enter 'leave) "group") events))
            ((and located (member kind '("begin" "end")))
             (when-let* ((env (prettytex--tex-group)))
+              (when (equal env "document") (setq body t))
               (when (member env '("algorithm" "algorithm*"))
                 (setq algorithm (equal kind "begin")))
               (if (and (equal env "document") (equal kind "end"))
@@ -265,8 +310,8 @@ Never interpret code in SOURCE."
                          (string-match-p (rx string-start alpha (* (or alnum "-")) string-end) label))
                 (push (list pos 'rule key (list 'function-name label) nil) events))))
            ((member kind prettytex--tex-input-forms)
-            (prettytex--tex-group t)
-            (if-let* ((files (or (prettytex--tex-group)
+            (if-let* ((options (or (prettytex--tex-group t) ""))
+                      (files (or (prettytex--tex-group)
                                    (and (equal kind "input")
                                         (looking-at (rx (+ (in "a-zA-Z0-9_./-")) (or space buffer-end)))
                                         (string-trim (match-string 0))))))
@@ -274,6 +319,9 @@ Never interpret code in SOURCE."
                                ((member kind '("usepackage" "RequirePackage")) "sty")
                                (t "cls"))))
                 (dolist (file (split-string files "," t "[ \t\n]+"))
+                  (when (and located (not body) (equal file "babel") (equal ext "sty"))
+                    (when-let* ((lang (prettytex--tex-language options)))
+                      (push (list pos 'presentation :language lang) events)))
                   (push (list pos 'file file ext) events)))
               (when located (push (list pos 'dynamic kind) events))))
            ((member kind prettytex--tex-macro-forms)

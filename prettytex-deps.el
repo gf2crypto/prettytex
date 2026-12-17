@@ -16,7 +16,7 @@
   "Problems encountered while reading the current build, without running TeX.")
 
 (cl-defstruct prettytex--graph
-  files problems (visits 0) (bytes 0) (steps 0) target paths
+  files problems (visits 0) (bytes 0) (steps 0) target paths presentation
   (labels (make-hash-table :test #'equal)))
 
 (defun prettytex--version (file)
@@ -115,6 +115,9 @@ Each visit records only positions at which effective definitions change."
           (throw 'limit nil))
         (let ((old bindings) (pos (car event)))
           (pcase (cdr event)
+            (`(presentation ,key ,value)
+             (unless scopes
+               (setf (plist-get (prettytex--graph-presentation graph) key) value)))
             (`(rule ,name ,rule ,provide)
              (unless (and provide (or (assoc name bindings) (prettytex--known-p name)))
                (push (list name rule file pos) bindings)))
@@ -127,6 +130,9 @@ Each visit records only positions at which effective definitions change."
                (let ((labels (prettytex--graph-labels graph)))
                  (puthash key (if (gethash key labels) 'ambiguous (cons file pos)) labels))))
             (`(file ,name ,ext)
+             (when (and (equal ext "cls") (not ancestors)
+                        (not (plist-get (prettytex--graph-presentation graph) :class)))
+               (setf (plist-get (prettytex--graph-presentation graph) :class) name))
              (if-let* ((child (prettytex--local-path dir name ext)))
                  (when-let* ((data (prettytex--load-node graph child path)))
                    (setq bindings (prettytex--walk-tex graph data dir bindings path)))

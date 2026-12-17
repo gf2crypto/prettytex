@@ -28,7 +28,7 @@
 ;; The work queue starts with Org keywords, then processes the class,
 ;; ordinary headers and extra headers in export order.
 (cl-defstruct (prettytex-org--job (:constructor prettytex-org--make-job))
-              queue template class headers extras bindings
+              queue template class language headers extras bindings
               (graph (make-prettytex--graph)))
 
 (defun prettytex-org--org-events ()
@@ -44,7 +44,7 @@
                      (bolp))
                    (looking-at
                     (rx (group (or "latex_header" "latex_header_extra"
-                                   "latex_class" "setupfile" "include"
+                                   "latex_class" "language" "setupfile" "include"
                                    "begin_src" "begin_example" "begin_export"
                                    "begin_comment" (seq "begin_algorithm" (? "*"))))
                         (or ":" blank eol) (* blank) (group (* nonl)))))
@@ -77,6 +77,8 @@
                                       (* blank) string-end) value)
                 (push (list 'file (or (match-string 1 value) (match-string 2 value)) "org") events)))
              ((equal key "latex_class") (push (list 'class value) events))
+             ((equal key "language")
+              (push (list 'language (if (string-match-p (rx bos "ru" word-end) value) 'ru 'en)) events))
              (t (push (list (if (equal key "latex_header") 'header 'extra) value) events))))))
       (nreverse events))))
 
@@ -108,6 +110,7 @@
       (`(,dir ,path extra ,text)
        (push (list dir path text) (prettytex-org--job-extras job)))
       (`(,_ ,_ class ,name) (setf (prettytex-org--job-class job) name))
+      (`(,_ ,_ language ,lang) (setf (prettytex-org--job-language job) lang))
       (`(,_ ,path tex ,text)
        (let* ((key (secure-hash 'sha256 text))
               (template (prettytex-org--job-template job))
@@ -144,7 +147,11 @@
          (environment (prettytex--materialize (prettytex-org--job-bindings job)
                                              (prettytex-org--job-template job)))
          (rules (car environment)))
-    (setq prettytex--auto-profile (nth 2 environment) prettytex--auto-rules rules
+    (when (prettytex-org--job-language job)
+      (setf (plist-get (prettytex--graph-presentation graph) :language)
+            (prettytex-org--job-language job)))
+    (setq prettytex--build-presentation (prettytex--graph-presentation graph)
+          prettytex--auto-profile (nth 2 environment) prettytex--auto-rules rules
           prettytex--sources (cadr environment)
           prettytex-build-diagnostics (prettytex--graph-problems graph)
           prettytex-org--export-class (prettytex-org--job-class job)
@@ -226,6 +233,7 @@
   (prettytex-org--cancel-scan)
   (prettytex--unwatch)
   (setq prettytex-org--notation-active nil prettytex-org--export-class nil
+        prettytex--build-presentation nil
         prettytex--sources nil prettytex-build-diagnostics nil
         prettytex-org--dependencies nil prettytex-org--preview-dependency-key nil
         prettytex--auto-rules nil prettytex--auto-profile nil)

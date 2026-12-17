@@ -9,8 +9,6 @@
 (require 'prettytex-parser)
 (require 'prettytex-tex)
 
-(defvar prettytex-block-language)
-(defvar prettytex-org--labels-ru)
 (defvar-local prettytex--algorithm-number-function nil
   "Optional reader of a label KEY at POS with the expected counter TYPE.")
 
@@ -27,9 +25,7 @@
     ("then" "then" "то") ("do" "do" "выполнить") ("KwTo" "to" "до")))
 
 (defun prettytex--algorithm-word (key)
-  (let ((ru (pcase (bound-and-true-p prettytex-block-language)
-              ('ru t)
-              ('auto (bound-and-true-p prettytex-org--labels-ru)))))
+  (let ((ru (prettytex--russian-labels-p)))
     (list 'style "textbf"
           (list (list 'table-text (nth (if ru 2 1) (assoc key prettytex--algorithm-words)))))))
 

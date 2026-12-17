@@ -347,6 +347,11 @@ overlay's exclusive end.  Never cross a newline to find its owner."
                       ((string-match-p (rx bos (+ (or alnum (any "._/-"))) eos) class)))
             (list beg (point-max) class (prettytex-latex--fold-fields))))))))
 
+(defun prettytex-latex--render-fold (beg end)
+  "Restore metadata commands throughout an expanded preamble."
+  (prettytex--structure-discard beg end)
+  (jit-lock-refontify beg end))
+
 (defun prettytex--cref-list (beg keys)
   "Keep a list editable as one command, with one link per resolved key."
   (let* ((names (split-string keys "," nil "[ \t]+"))
@@ -403,7 +408,7 @@ overlay's exclusive end.  Never cross a newline to find its owner."
               ((member env '("figure" "figure*" "table" "table*")))
               (type (string-remove-suffix "*" env))
               (label (prettytex--heading-label type '(:numbered t) (point-max)))
-              (title (if (eq prettytex-block-language 'ru)
+              (title (if (prettytex--russian-labels-p)
                          (if (equal type "table") "Таблица" "Рисунок")
                        (or (nth 1 (assoc type prettytex-reference-names)) (capitalize type))))
               (owner (prettytex--structure-argument
@@ -611,7 +616,8 @@ The anchor may name a shared counter rather than the environment."
                (not (save-excursion (goto-char beg) (TeX-in-comment)))
                ;; The math index excludes a label's own argument as well.
                (or (not metadata) (zerop (car (save-excursion (syntax-ppss beg)))))
-               (or (not (prettytex-latex--excluded-end beg metadata))
+               (or (not (prettytex-latex--excluded-end
+                         beg (and metadata (not (and prettytex--fold-region prettytex--fold-open)))))
                    (and (equal name "label")
                         (or (= beg (point-min))
                             (not (prettytex-latex--excluded-end (1- beg))))))
@@ -749,6 +755,7 @@ The anchor may name a shared counter rather than the environment."
     (setq prettytex-latex--excluded nil
           prettytex--algorithm-number-function #'prettytex--algorithm-number
           prettytex--build-files-function #'prettytex--read-references)
+    (add-hook 'prettytex--fold-render-hook #'prettytex-latex--render-fold nil t)
     (if (memq 'preamble prettytex-latex-appearance-features)
         (prettytex--fold-start #'prettytex-latex--fold-region)
       (prettytex--fold-stop))
@@ -767,6 +774,7 @@ The anchor may name a shared counter rather than the environment."
     (prettytex--master-update-outputs))
    (prettytex--build-files-function
     (prettytex--fold-stop)
+    (remove-hook 'prettytex--fold-render-hook #'prettytex-latex--render-fold t)
     (prettytex--release-handlers 'prettytex--structure-handlers)
     (remove-hook 'before-change-functions #'prettytex--structure-before-change t)
     (setq prettytex-latex--pairs [])

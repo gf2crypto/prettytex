@@ -303,6 +303,62 @@
         (should-not prettytex--fold-overlays)
         (should (equal source (buffer-string)))))))
 
+(ert-deftest prettytex-structure-preamble-open-source ()
+  (save-window-excursion
+    (prettytex-test-latex
+        (concat "% Generated\n\\documentclass[14pt]{article}\n\\usepackage{tikz}\n"
+                "\\author{Иван}\n\\date{\\today}\n\\title{Заголовок}\n"
+                "\\hypersetup{\n pdflang={English}}\n\\begin{document}\nBody\n\\end{document}")
+      (switch-to-buffer (current-buffer))
+      (prettytex-latex-appearance-mode 1)
+      (let ((text (buffer-string)))
+        (goto-char (car prettytex--fold-region))
+        (execute-kbd-macro (kbd "TAB"))
+        (search-forward "pdflang")
+        (jit-lock-fontify-now)
+        (should-not (prettytex-test-markers "author"))
+        (should-not (prettytex-test-markers "date"))
+        (should-not (prettytex-test-markers "title"))
+        (execute-kbd-macro [tab])
+        (should-not prettytex--fold-open)
+        (should (= (point) (car prettytex--fold-region)))
+        (should (equal (prettytex-test-markup "author") '("Иван")))
+        (should (equal (prettytex-test-markup "title") '("Заголовок")))
+        (should (equal text (buffer-string)))))))
+
+(ert-deftest prettytex-structure-preamble-org-modern ()
+  (skip-unless (require 'org-modern nil t))
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "#+STARTUP: overview\n#+TITLE: Статья\n#+AUTHOR: Иван\n"
+              "#+LATEX_HEADER: \\usepackage{tikz}\n#+SELECT_TAGS: export\n"
+              "#+LATEX_HEADER: \\usetikzlibrary{babel}\n\n* Body\n")
+      (org-mode)
+      (org-modern-mode 1)
+      (setq-local prettytex-org-appearance-features prettytex--org-full-features)
+      (prettytex-org-appearance-mode 1)
+      (goto-char 1)
+      (font-lock-ensure)
+      (jit-lock-fontify-now)
+      (should-not (invisible-p 1))
+      (execute-kbd-macro (kbd "TAB"))
+      (jit-lock-fontify-now)
+      (dotimes (_ 6)
+        (should-not (invisible-p (point)))
+        (should-not (get-char-property (point) 'display))
+        (should (eq (key-binding (kbd "TAB")) #'prettytex-toggle-preamble))
+        (forward-line))
+      (search-backward "library")
+      (execute-kbd-macro (kbd "TAB"))
+      (should-not prettytex--fold-open)
+      (should (= (point) 1))
+      (should (equal (get-char-property 1 'display) "> LaTeX * article * 6 строк"))
+      (search-forward "Body")
+      (should-not (eq (key-binding (kbd "TAB")) #'prettytex-toggle-preamble))
+      (prettytex-org-appearance-mode -1)
+      (should-not prettytex--fold-overlays))))
+
 (ert-deftest prettytex-structure-preamble-absent ()
   (dolist (text '("Chapter.\n\\title{Title}\nText.\n"
                   "\\documentclass{article}\n% \\begin{document}\nNo body yet.\n"))
@@ -1446,6 +1502,85 @@
           (should (equal (prettytex-test-markup 'ref) '("↺2.4")))
           (should (string-search "previous (↺)" (prettytex--describe-presentation)))
           (should-not prettytex--preview-process))))))
+
+(ert-deftest prettytex-structure-build-language ()
+  (prettytex-test-project
+    (let ((prettytex-class-labels '(("sample" :language ru :titles (("proposition" . "Утверждение")))))
+          (prettytex-block-language 'auto))
+      (prettytex-test--write "ru.tex" "\\documentclass{sample}\n\\begin{document}\\input{part}\\end{document}")
+      (prettytex-test--write "en.tex"
+        (concat "\\documentclass{sample}\n\\title{Название}\n"
+                "\\usepackage[main=english,russian]{babel}\n\\begin{document}\\input{part}\\end{document}"))
+      (prettytex-test--write "part.tex"
+        "\\begin{proposition}Text.\\end{proposition}\n\\begin{proof}Proof.\\end{proof}\n")
+      (with-current-buffer (prettytex-test--open "part.tex")
+        (prettytex-latex-appearance-mode 1)
+        (goto-char (point-max))
+        (should-not (prettytex--build-language))
+        (prettytex-select-master (expand-file-name "ru.tex"))
+        (should (equal (car (prettytex-test-markup "proposition")) "Утверждение."))
+        (should (equal (car (prettytex-test-markup "proof")) "Доказательство."))
+        (prettytex-select-master (expand-file-name "en.tex"))
+        (should (equal (car (prettytex-test-markup "proposition")) "Proposition."))
+        (should (equal (car (prettytex-test-markup "proof")) "Proof."))))))
+
+(ert-deftest prettytex-structure-latex-language-priority ()
+  (dolist (header '("\\title{Заголовок}\n\\hypersetup{pdflang={English}}"
+                    "\\usepackage[english,russian]{babel}"
+                    "\\setdefaultlanguage{russian}" "\\setmainlanguage{russian}"))
+    (prettytex-test-latex
+        (concat "\\documentclass{article}\n" header "\n% \\setmainlanguage{english}\n"
+                "\\newtheorem{thm}{Custom}\\begin{document}\n"
+                "\\begin{theorem}A.\\end{theorem}\n\\begin{thm}B.\\end{thm}\n\\end{document}")
+      (prettytex-latex-appearance-mode 1)
+      (should (equal (car (prettytex-test-markup "theorem")) "Теорема."))
+      (should (equal (car (prettytex-test-markup "thm")) "Custom."))
+      (let ((prettytex-block-language 'en))
+        (should (equal (plist-get (prettytex--environment-rule "theorem" 1) :title) "Theorem"))))))
+
+(ert-deftest prettytex-structure-org-template-language ()
+  (prettytex-test-project
+    (prettytex-test--write "note.org" "#+title: Article\n#+begin_lemma\nText\n#+end_lemma\n")
+    (prettytex-test--write "template.org" "#+LATEX_CLASS: sample\n")
+    (let ((prettytex-class-labels '(("sample" :language ru))))
+      (with-current-buffer (prettytex-test--open "note.org" 'org)
+        (prettytex-org-appearance-mode 1)
+        (goto-char (point-min))
+        (search-forward "lemma")
+        (let ((pos (line-beginning-position)))
+          (goto-char (point-min))
+          (jit-lock-fontify-now)
+          (should (equal (get-char-property pos 'display) "Lemma."))
+          (setq-local prettytex-org-preview-template-function
+                      (lambda () (expand-file-name "template.org")))
+          (prettytex-refresh-preamble)
+          (jit-lock-fontify-now)
+          (should (equal (get-char-property pos 'display) "Лемма."))
+          (prettytex-test--write "template.org" "#+LATEX_CLASS: sample\n#+language: en\n")
+          (prettytex-refresh-preamble)
+          (jit-lock-fontify-now)
+          (should (equal (get-char-property pos 'display) "Lemma.")))))))
+
+(ert-deftest prettytex-structure-chktex-byte-columns ()
+  (require 'flymake)
+  (with-temp-buffer
+    (insert "Я\t(x)^2 слово\n{[}12] Surname\n{[}12\nТекст )\n")
+    (let* ((source (current-buffer))
+           (diags (mapcar (lambda (text) (flymake-make-diagnostic source 1 4 :warning text))
+                          '("brace" "found }" "found ]" "real mismatch" "solo"))))
+      (goto-char 2)
+      (with-temp-buffer
+        (insert "stdin:1:11:3:brace\nstdin:2:3:9:found }\nstdin:2:6:9:found ]\n"
+                "stdin:3:3:9:real mismatch\nstdin:4:12:10:solo\n")
+        (let ((fixed (prettytex-latex--chktex-diagnostics source diags)))
+          (should (equal (mapcar #'flymake-diagnostic-text fixed) '("brace" "real mismatch" "solo")))
+          (with-current-buffer source
+            (should (= (point) 2))
+            (should (equal (mapcar (lambda (d) (buffer-substring (flymake-diagnostic-beg d)
+                                                                (flymake-diagnostic-end d))) fixed)
+                           '(")" "}" ")")))))
+        (erase-buffer)
+        (should (eq (prettytex-latex--chktex-diagnostics source diags) diags))))))
 
 (provide 'structure-test)
 ;;; structure-test.el ends here

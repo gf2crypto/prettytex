@@ -84,7 +84,7 @@ Called without arguments in the source buffer.  Return nil for no template.")
           (when (re-search-forward
                  (rx bol (* blank)
                      (or "\\SetKwFunction"
-                         (seq "#+" (or "latex_" "setupfile:" "include:" "language:" "startup:"
+                         (seq "#+" (or "latex_" "setupfile:" "include:" "language:" "title:" "startup:"
                                        "begin_algorithm" "end_algorithm")))) limit t)
             (run-hooks 'prettytex-org--header-change-hook)
             (when prettytex-org--preview-preamble

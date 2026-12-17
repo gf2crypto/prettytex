@@ -174,7 +174,16 @@
         (should (equal (get-char-property pos 'display) "")))
       (prettytex-org-toggle-appearance-feature 'tags)
       (jit-lock-fontify-now)
-      (should (= (length (prettytex-test-labels)) 2)))))
+      (goto-char 1)
+      ;; Both export directives share the preamble header.  Check actual
+      ;; visibility rather than counting individual keyword overlays.
+      (should (string-prefix-p "> LaTeX * " (get-char-property 1 'display)))
+      (dolist (tag '(":keep:" ":drop:"))
+        (search-forward tag)
+        (should-not (get-char-property (1- (point)) 'display)))
+      (prettytex-toggle-preamble)
+      (should-not (get-char-property 1 'display))
+      (should (equal before (org-export-as 'latex nil nil t))))))
 
 (ert-deftest prettytex-drawers-comments-and-markers ()
   (with-temp-buffer

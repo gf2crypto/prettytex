@@ -121,9 +121,10 @@ A :kind may also select an existing handler such as heading or ref."
         (when-let* ((base (prettytex--resolve-environment wrap bindings (cons name seen))))
           (append props base)))
        (t
-        (let* ((title (plist-get props :title))
+        (let* ((ru (prettytex--russian-labels-p))
+               (title (plist-get props :title))
                (translation (and (plist-get props :translate)
-                                 (eq prettytex-block-language 'ru)
+                                 ru
                                  (nth 1 (prettytex--block-role title))))
                (role (or (when-let* ((type (plist-get props :role)))
                            (prettytex--block-role (symbol-name type)))
@@ -137,7 +138,10 @@ A :kind may also select an existing handler such as heading or ref."
                                          'prettytex-remark-face 'prettytex-theorem-face))
                            :argument 'optional :proof (equal (car role) "proof")))
              :title (or translation title
-                        (nth (if (eq prettytex-block-language 'ru) 1 2) role))))))))))
+                        (and ru (not manual)
+                             (cdr (assoc (string-remove-suffix "*" name)
+                                         (plist-get (prettytex--class-labels) :titles))))
+                        (nth (if ru 1 2) role))))))))))
 
 (provide 'prettytex-environments)
 ;;; prettytex-environments.el ends here

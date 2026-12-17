@@ -98,6 +98,7 @@
             (push candidate candidates)
             ;; Used only when exactly one candidate survives discovery.
             (setf (prettytex--graph-labels graph) (prettytex--graph-labels trial))
+            (setf (prettytex--graph-presentation graph) (prettytex--graph-presentation trial))
             (dolist (entry (prettytex--graph-files trial))
               (cl-pushnew entry (prettytex--graph-files graph) :test #'equal))
             (dolist (issue (prettytex--graph-problems trial))
@@ -220,6 +221,9 @@
         (let* ((input (prettytex--master-input))
                (graph (prettytex--master-resolve input)))
           (setq prettytex--last-master-input input
+                prettytex--build-presentation
+                (when (and (prettytex--graph-paths graph) (not (cdr prettytex-master-candidates)))
+                  (prettytex--graph-presentation graph))
                 prettytex--master-files (prettytex--graph-files graph)
                 prettytex--master-labels (and prettytex-current-master
                                               (prettytex--graph-labels graph))
@@ -263,6 +267,7 @@
 (defconst prettytex--master-directive
   (rx "\\" (or "input" "include" "usepackage" "RequirePackage" "documentclass"
                "LoadClass" "graphicspath" "DeclareGraphicsExtensions"
+               "title" "setmainlanguage" "setdefaultlanguage"
                "newcommand" "providecommand" "renewcommand" "def"
                "DeclareMathOperator" "NewDocumentCommand" "DeclareRobustCommand"
                "begingroup" "endgroup" "begin" "end" "label" "nllabel" "SetKwFunction"
@@ -308,7 +313,7 @@
   (prettytex--unwatch)
   (when prettytex--master-timer (cancel-timer prettytex--master-timer))
   (setq prettytex--master-timer nil prettytex--master-paths nil prettytex--master-files nil
-        prettytex--master-labels nil
+        prettytex--master-labels nil prettytex--build-presentation nil
         prettytex--environment-function nil prettytex--environments nil
         prettytex-current-master nil prettytex-master-candidates nil
         prettytex-build-diagnostics nil))

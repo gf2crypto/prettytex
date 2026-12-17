@@ -16,6 +16,8 @@
 (defvar-local prettytex--fold-open nil)
 (defvar-local prettytex--fold-dirty nil)
 (defvar-local prettytex--fold-searching nil)
+(defvar-local prettytex--fold-render-hook nil
+  "Functions to synchronize the adapter's markup with the fold at BEG and END.")
 
 (defconst prettytex--fold-map
   (let ((map (make-sparse-keymap)))
@@ -70,17 +72,19 @@
                                           (count-lines beg end)))
              (first (or (caar keep) end))
              (inline (and (not prettytex--fold-open) (< beg first)))
-             (header (prettytex--fold-overlay beg (if inline first (1+ beg)))))
+             (header (prettytex--fold-overlay
+                      beg (cond (prettytex--fold-open end) (inline first) (t (1+ beg))))))
         (overlay-put header 'keymap prettytex--fold-map)
         (overlay-put header 'help-echo "TAB: toggle LaTeX")
         ;; If the title comes first, put the header above it.  In the
-        ;; expanded view TAB is bound only at the first source character.
+        ;; expanded view TAB works on every line, including the last one.
         (unless inline
           (overlay-put header 'before-string (concat label "\n")))
         (if prettytex--fold-open
             (overlay-put (prettytex--fold-overlay beg end)
                          'line-prefix (propertize "│ " 'face 'shadow))
-          (prettytex--fold-hide beg end keep label))))))
+          (prettytex--fold-hide beg end keep label))
+        (run-hook-with-args 'prettytex--fold-render-hook beg end)))))
 
 (defun prettytex--fold-update ()
   (when (and prettytex--fold-reader prettytex--fold-dirty

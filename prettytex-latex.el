@@ -382,10 +382,98 @@ On failure leave point after TOKEN so the usual inline scan continues."
       (when (and (eq (overlay-get ov 'category) 'TeX-fold) (overlay-buffer ov))
         (jit-lock-refontify (overlay-start ov) (overlay-end ov))))))
 
+(defvar LaTeX--flymake-proc)
+(declare-function flymake-diagnostic-text "flymake" (diag))
+(declare-function flymake-diagnostic-type "flymake" (diag))
+(declare-function flymake-diagnostic-beg "flymake" (diag))
+(declare-function flymake-make-diagnostic "flymake" (locus beg end type text &optional data overlay-properties))
+
+(defun prettytex-latex--chktex-position (column)
+  "Convert ChkTeX's one-based UTF-8 byte column on this line to a position.
+ChkTeX expands tabs at eight-byte stops, independent of Emacs display."
+  (let ((offset 0) (target (1- column)) (end (line-end-position)))
+    (while (and (< offset target) (< (point) end))
+      (cl-incf offset (if (eq (char-after) ?\t)
+                          (- 8 (% offset 8))
+                        (string-bytes (char-to-string (char-after)))))
+      (forward-char))
+    (and (= offset target) (< (point) end) (point))))
+
+(defun prettytex-latex--literal-bracket-p (pos)
+  "Recognize the two warning sites in Org's literal bibliography label {[}12]."
+  (save-excursion
+    (beginning-of-line)
+    (and (looking-at (rx (* blank) "{[" (group "}") (+ digit) (group "]") (or blank eol)))
+         (memq pos (list (match-beginning 1) (match-beginning 2))))))
+
+(defun prettytex-latex--chktex-records (diagnostics)
+  "Pair AUCTeX DIAGNOSTICS with raw ChkTeX positions before output is discarded."
+  (save-excursion
+    (goto-char (point-min))
+    (catch 'unknown
+      (mapcar
+       (lambda (diag)
+         (unless (and (re-search-forward
+                       (rx bol "stdin:" (group (+ digit)) ":" (group (+ digit))
+                           ":" (group (+ digit)) ":" (group (+ nonl)) eol) nil t)
+                      (equal (match-string-no-properties 4) (flymake-diagnostic-text diag)))
+           (throw 'unknown nil))
+         (list (string-to-number (match-string 1)) (string-to-number (match-string 2))
+               (string-to-number (match-string 3)) diag))
+       diagnostics))))
+
+(defun prettytex-latex--chktex-diagnostics (source diagnostics)
+  "Adjust byte columns and literal bibliography brackets in SOURCE.
+Keep the original report on an unfamiliar format or a source mismatch."
+  (save-match-data
+    (if-let* ((records (prettytex-latex--chktex-records diagnostics)))
+        (with-current-buffer source
+          (save-restriction
+            (widen)
+            (save-excursion
+              (goto-char (point-min))
+              (let ((line 1) result)
+                (pcase-dolist (`(,row ,column ,code ,diag) records)
+                  (forward-line (- row line))
+                  (setq line row)
+                  (let ((pos (prettytex-latex--chktex-position column)))
+                    (cond
+                     ((and pos (= code 9) (prettytex-latex--literal-bracket-p pos)))
+                     ((and pos (or (memq code '(3 9 10))
+                                   (not (equal pos (flymake-diagnostic-beg diag)))))
+                      ;; ChkTeX points to the backslash for an escaped brace.
+                      (when (and (= code 3) (looking-at-p (rx "\\" (any "{}"))))
+                        (cl-incf pos))
+                      (push (flymake-make-diagnostic source pos (1+ pos)
+                                                     (flymake-diagnostic-type diag)
+                                                     (flymake-diagnostic-text diag)) result))
+                     (t (push diag result)))))
+                (nreverse result)))))
+      diagnostics)))
+
+(defun prettytex-latex--flymake (check report &rest args)
+  "Correct only the results of AUCTeX's own ChkTeX process."
+  (if (not (bound-and-true-p prettytex-latex-mode))
+      (apply check report args)
+    (let ((source (current-buffer)) (tick (buffer-chars-modified-tick)))
+      (apply check
+             (lambda (diags &rest options)
+               (let ((output (current-buffer)))
+                 (when (and (consp diags) (buffer-live-p source)
+                            (with-current-buffer source
+                              (and (bound-and-true-p prettytex-latex-mode)
+                                   (= tick (buffer-chars-modified-tick))
+                                   (processp LaTeX--flymake-proc)
+                                   (eq output (process-buffer LaTeX--flymake-proc)))))
+                   (setq diags (prettytex-latex--chktex-diagnostics source diags))))
+               (apply report diags options))
+             args))))
+
 ;; TeX-fold creates overlays without editing or refontifying the underlying
 ;; text.  Its commands can run after we have already rendered the formula.
 (defconst prettytex-latex--handlers
-  '((TeX-fold-make-overlay prettytex-latex--yield :after)
+  '((LaTeX-flymake prettytex-latex--flymake :around)
+    (TeX-fold-make-overlay prettytex-latex--yield :after)
     (TeX-fold-remove-overlays prettytex-latex--unfold :before)
     (preview-toggle prettytex-latex--preview-changed :after)
     (preview-delete prettytex-latex--preview-changed :before)))

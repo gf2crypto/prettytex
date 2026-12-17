@@ -2,6 +2,7 @@
 
 ;;; Code:
 (require 'prettytex-render)
+(require 'prettytex-tex)
 
 (defvar prettytex-org-preview-template-function)
 (declare-function prettytex-org--queue-preamble "prettytex-org-auto" ())
@@ -26,6 +27,12 @@
         (cdr (assoc name (my/paper--templates (my/paper--source-beamer-p))))))))
 
 (setq prettytex-org-preview-template-function #'prettytex-user--paper-template)
+
+;; The Org export class ruarticle uses cmcmsuarticle, whose Russian
+;; heading for proposition differs from the general translation.
+(dolist (name '("cmcmsuarticle" "ruarticle"))
+  (setf (alist-get name prettytex-class-labels nil nil #'equal)
+        '(:language ru :titles (("proposition" . "Утверждение")))))
 
 (prettytex-register-macro "\\vect" 1 "\\symbfit{#1}")
 (prettytex-register-macro "\\matr" 1 "\\symbfit{#1}")
