@@ -44,6 +44,38 @@ Use ‘prettytex-set-font-size’ to override this in one buffer."
 If nil, or if the monitor size is unavailable, use Emacs points."
   :type 'boolean :set #'prettytex--customize-size)
 
+(defconst prettytex--font-keys
+  '(:text-font :heading-font :math-font :math-variable-font :operator-font :code-font))
+
+(defvar prettytex-font-presets
+  '((default)
+    (latex :text-font "STIX Two Text" :heading-font "STIX Two Text"
+           :math-font "STIX Two Math" :math-variable-font "STIX Two Text"
+           :operator-font "STIX Two Text" :code-font "Victor Mono"))
+  "Font families by preset name.  Extend with ‘prettytex-define-font-preset’.")
+
+(defcustom prettytex-font-preset 'default
+  "Font preset for new buffers.  ‘default’ keeps the Emacs font families.
+Use ‘prettytex-select-font-preset’ to override it in the current buffer."
+  :type '(choice (const default) (const latex) (symbol :tag "User preset")))
+
+(defvar-local prettytex--font-choice nil
+  "Explicit font preset, or nil to follow the configured default.")
+(defvar-local prettytex--font-adjustments nil
+  "Individual font overrides made after selecting a named preset.")
+
+(defun prettytex--use-profile-fonts-p ()
+  "Keep legacy profile families until the user selects a font preset."
+  (and (null prettytex--font-choice) (eq prettytex-font-preset 'default)))
+
+(defun prettytex--font-settings (settings)
+  "Resolve families separately from other typography SETTINGS."
+  (if (prettytex--use-profile-fonts-p)
+      settings
+    (append prettytex--font-adjustments
+            (alist-get (or prettytex--font-choice prettytex-font-preset)
+                       prettytex-font-presets))))
+
 (defcustom prettytex-color-mode 'inherit
   "Use theme faces, custom face attributes, or one foreground for math."
   :type '(choice (const inherit) (const custom) (const monochrome)))
@@ -301,14 +333,15 @@ Leave unspecified families alone, including those in the Minimal profile."
              face (list :foreground (or (prettytex--page-color color 0.30) ink)))))))))
 
 (defun prettytex--faces (settings)
-  (let* ((body (prettytex--font (plist-get settings :text-font) "AaЯёж"))
-         (title (prettytex--font (plist-get settings :heading-font) "AaЯёж"))
+  (let* ((fonts (prettytex--font-settings settings))
+         (body (prettytex--font (plist-get fonts :text-font) "AaЯёж"))
+         (title (prettytex--font (plist-get fonts :heading-font) "AaЯёж"))
          (levels (plist-get settings :heading-heights))
          (weights (plist-get settings :heading-weights))
-         (math (prettytex--font (plist-get settings :math-font) "α∈𝔽𝒙𝜶"))
-         (variables (prettytex--font (plist-get settings :math-variable-font) "Ax"))
-         (operators (prettytex--font (plist-get settings :operator-font) "log"))
-         (mono (prettytex--font (plist-get settings :code-font) "AaЯёж"))
+         (math (prettytex--font (plist-get fonts :math-font) "α∈𝔽𝒙𝜶"))
+         (variables (prettytex--font (plist-get fonts :math-variable-font) "Ax"))
+         (operators (prettytex--font (plist-get fonts :operator-font) "log"))
+         (mono (prettytex--font (plist-get fonts :code-font) "AaЯёж"))
          (small (plist-get settings :code-height))
          (muted (plist-get settings :muted)))
     (prettytex--remap 'default body)
@@ -329,10 +362,11 @@ Leave unspecified families alone, including those in the Minimal profile."
     (prettytex--remap 'prettytex-variable-face variables)
     (prettytex--remap 'prettytex-operator-face operators)
     (prettytex--remap 'prettytex-number-face operators)
-    (when settings
+    (prettytex--remap 'prettytex-table-face mono)
+    (when (or settings mono)
       (dolist (pair (if (derived-mode-p 'org-mode) prettytex--org-roles prettytex--latex-roles))
         (prettytex--remap
-         (car pair) (and (or muted (not (eq (cdr pair) 'prettytex-metadata-face)))
+         (car pair) (and settings (or muted (not (eq (cdr pair) 'prettytex-metadata-face)))
                          (cdr pair))
          (and muted (eq (car pair) 'org-tag) 'shadow)
          mono (and small (list :height small)))))
@@ -386,15 +420,19 @@ Leave unspecified families alone, including those in the Minimal profile."
     (prettytex-org-appearance-mode 1))
   (prettytex--faces settings))
 
+(defun prettytex--refresh-faces ()
+  "Reapply faces without reinstalling the profile or its markup modes."
+  (mapc #'face-remap-remove-relative prettytex--cookies)
+  (setq prettytex--cookies nil)
+  (prettytex--faces prettytex--settings))
+
 (defun prettytex--theme-faces (&rest _)
   ;; Both the fallback family and monochrome foreground can change.
   (dolist (buf (buffer-list))
     (with-current-buffer buf
       (when prettytex-typography-mode
         (prettytex--clear-size)
-        (mapc #'face-remap-remove-relative prettytex--cookies)
-        (setq prettytex--cookies nil)
-        (prettytex--faces prettytex--settings)))))
+        (prettytex--refresh-faces)))))
 
 (defconst prettytex--typography-handlers
   '((move-frame-functions prettytex--size-frame-moved)
@@ -410,6 +448,7 @@ Leave unspecified families alone, including those in the Minimal profile."
     (setq prettytex--appearance-was-on nil))
   (prettytex--restore)
   (setq prettytex--settings nil prettytex-profile 'minimal
+        prettytex--font-choice nil prettytex--font-adjustments nil
         prettytex--before-reading nil prettytex--size-override nil)
   (when prettytex--adapter (prettytex--refresh)))
 
@@ -505,15 +544,87 @@ Leave unspecified families alone, including those in the Minimal profile."
   (prettytex--apply-typography
    (plist-put (copy-tree prettytex--settings) key value)))
 
-(defun prettytex--read-font ()
+(defun prettytex--read-font (&optional prompt)
   (unless (display-graphic-p) (user-error "Use a graphical frame to select fonts"))
-  (completing-read "Font family: " (font-family-list) nil t))
+  (completing-read (or prompt "Font family: ") (font-family-list) nil t))
+
+(defun prettytex--refresh-fonts ()
+  (if prettytex-typography-mode
+      (progn
+        (prettytex--refresh-faces)
+        (when prettytex--adapter (prettytex--recenter)))
+    (prettytex-typography-mode 1)))
+
+;;;###autoload
+(defun prettytex-define-font-preset (name &rest fonts)
+  "Define or replace a user font preset NAME and refresh buffers using it.
+FONTS pairs any of :text-font, :heading-font, :math-font,
+:math-variable-font, :operator-font and :code-font with family names.
+Omitted roles keep their normal Emacs face inheritance."
+  (unless (and name (symbolp name) (not (keywordp name))
+               (not (memq name '(default latex)))
+               (not (string-blank-p (symbol-name name))))
+    (user-error "Expected a user font preset name"))
+  (unless (and fonts (plistp fonts))
+    (user-error "Expected font roles and family names"))
+  (let ((available prettytex--font-keys))
+    (cl-loop for (key family) on fonts by #'cddr do
+             (unless (and (memq key available) (stringp family)
+                          (not (string-blank-p family)))
+               (user-error "Invalid or repeated font setting %s" key))
+             (setq available (remq key available))))
+  (setf (alist-get name prettytex-font-presets) (copy-tree fonts))
+  (dolist (buffer (buffer-list))
+    (with-current-buffer buffer
+      (when (and prettytex-typography-mode
+                 (eq name (or prettytex--font-choice prettytex-font-preset)))
+        (prettytex--refresh-fonts))))
+  name)
+
+;;;###autoload
+(defun prettytex-select-font-preset (name)
+  "Select font families from NAME in this buffer.
+With a prefix argument or nil NAME, follow ‘prettytex-font-preset’ again."
+  (interactive
+   (list (unless current-prefix-arg
+           (intern (completing-read "Font preset: " prettytex-font-presets nil t)))))
+  (unless (or (null name) (assq name prettytex-font-presets))
+    (user-error "Unknown font preset %s" name))
+  (unless (derived-mode-p 'org-mode 'LaTeX-mode)
+    (user-error "This command requires Org or AUCTeX"))
+  (setq prettytex--font-choice name prettytex--font-adjustments nil)
+  (prettytex--refresh-fonts))
+
+;;;###autoload
+(defun prettytex-create-font-preset (name text math code)
+  "Create a session preset NAME from TEXT, MATH and CODE and select it.
+Use ‘prettytex-define-font-preset’ in your init file for persistent presets."
+  (interactive
+   (let ((name (intern (string-trim (read-string "New font preset: ")))))
+     (when (or (null name) (string-empty-p (symbol-name name))
+               (assq name prettytex-font-presets))
+       (user-error "Choose a new font preset name"))
+     (list name (prettytex--read-font "Text, headings, variables and operators: ")
+           (prettytex--read-font "Math symbols: ")
+           (prettytex--read-font "Code and tables: "))))
+  (when (assq name prettytex-font-presets)
+    (user-error "Font preset %s already exists" name))
+  (unless (derived-mode-p 'org-mode 'LaTeX-mode)
+    (user-error "This command requires Org or AUCTeX"))
+  (prettytex-define-font-preset
+   name :text-font text :heading-font text :math-font math
+   :math-variable-font text :operator-font text :code-font code)
+  (prettytex-select-font-preset name))
 
 (defmacro prettytex--font-command (command key)
   `(defun ,command (family)
      ,(format "Set %s to FAMILY in this buffer." key)
      (interactive (list (prettytex--read-font)))
-     (prettytex--adjust ,key family)))
+     (if (prettytex--use-profile-fonts-p)
+         (prettytex--adjust ,key family)
+       (setq prettytex--font-adjustments
+             (plist-put prettytex--font-adjustments ,key family))
+       (prettytex--refresh-fonts))))
 
 (prettytex--font-command prettytex-set-text-font :text-font)
 (prettytex--font-command prettytex-set-heading-font :heading-font)
@@ -568,10 +679,13 @@ With a prefix argument or nil POINTS, follow the default again."
   (interactive)
   (let ((profile prettytex-profile)
         (size prettytex--size-override)
+        (choice prettytex--font-choice)
+        (fonts (copy-sequence prettytex--font-adjustments))
         (settings prettytex--settings))
     (find-file prettytex--demo-file)
     (prettytex-org-mode 1)
-    (setq prettytex--size-override size)
+    (setq prettytex--size-override size prettytex--font-choice choice
+          prettytex--font-adjustments fonts)
     (prettytex-select-profile profile)
     (prettytex--apply-typography settings)))
 

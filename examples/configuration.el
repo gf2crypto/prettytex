@@ -12,7 +12,7 @@
   (setq-local org-format-latex-options
               (plist-put (copy-sequence org-format-latex-options) :scale 2))
   (prettytex-org-mode 1)
-  (prettytex-select-profile 'paper)
+  (prettytex-select-font-preset 'latex)
   (prettytex-org-appearance-mode 1))
 
 ;;; configuration.el ends here
