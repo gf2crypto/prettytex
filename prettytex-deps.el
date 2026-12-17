@@ -24,6 +24,11 @@
   (when (and file (not (file-remote-p file)))
     (let ((buffer (get-file-buffer file)))
       (cond
+       ;; The AUX search tracks directory entries as well as file contents.
+       ((directory-name-p file)
+        (when-let* ((attrs (file-attributes file 'integer)))
+          (list 'directory (file-attribute-modification-time attrs)
+                (file-attribute-inode-number attrs))))
        ((and buffer (buffer-modified-p buffer))
         (with-current-buffer buffer
           (save-restriction
@@ -248,8 +253,9 @@ Return (RULES SOURCES PROFILE).  A profile may replace a TeX convention."
                         (lambda (event)
                           (when (and (buffer-live-p buffer) (not (eq (cadr event) 'stopped)))
                             (with-current-buffer buffer
-                              (when (cl-some (lambda (path) (assoc path prettytex--watched-files))
-                                             (cddr event))
+                              (when (or (assoc dir prettytex--watched-files)
+                                        (cl-some (lambda (path) (assoc path prettytex--watched-files))
+                                                 (cddr event)))
                                 (prettytex--schedule-check)))))))))
           (push watch prettytex--watch-handles))))))
 

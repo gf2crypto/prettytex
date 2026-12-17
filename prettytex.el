@@ -32,6 +32,7 @@
 (autoload 'prettytex-reset-typography "prettytex-typography" nil t)
 (autoload 'prettytex-preview-typography "prettytex-typography" nil t)
 (autoload 'prettytex-select-master "prettytex-master" nil t)
+(autoload 'prettytex-select-aux-file "prettytex-references" nil t)
 (autoload 'prettytex-describe-build "prettytex-master" nil t)
 (declare-function prettytex--master-rebuild "prettytex-master" ())
 (declare-function prettytex-org--refresh-preamble "prettytex-org-auto" ())

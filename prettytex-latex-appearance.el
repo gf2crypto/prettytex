@@ -787,6 +787,7 @@ The anchor may name a shared counter rather than the environment."
     (jit-lock-unregister #'prettytex--structure-fontify)
     (setq prettytex--algorithm-number-function nil
           prettytex--build-files-function nil prettytex--references nil
+          prettytex--aux-file nil prettytex--aux-problem nil prettytex--aux-choice nil
           prettytex--last-good-references nil prettytex--reference-tick nil
           prettytex--labels-before-edit nil prettytex--reference-previous nil)
     (prettytex--structure-clear)

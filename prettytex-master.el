@@ -11,6 +11,7 @@
 (require 'prettytex-core)
 
 (defvar TeX-master)
+(defvar TeX-output-dir)
 (defvar TeX-transient-master)
 (defvar-local prettytex-current-master nil
   "Absolute main file selected for display, or nil if unresolved.")
@@ -34,7 +35,8 @@
     (list buffer-file-name prettytex--master-choice
           (if (and (memq value '(nil shared)) (bound-and-true-p TeX-transient-master))
               TeX-transient-master
-            value))))
+            value)
+          (bound-and-true-p TeX-output-dir))))
 
 (defun prettytex--master-name (name)
   (when (and (stringp name) (not (string-empty-p name))
@@ -349,6 +351,8 @@ With a prefix, or with nil for FILE, return to automatic selection."
 (defvar prettytex-org-appearance-features)
 (defvar prettytex-block-start)
 (defvar prettytex--references)
+(defvar prettytex--aux-file)
+(defvar prettytex--aux-problem)
 (defvar prettytex--reference-previous)
 (defvar prettytex-show-previous-numbers)
 
@@ -360,8 +364,7 @@ With a prefix, or with nil for FILE, return to automatic selection."
                             prettytex-latex-appearance-features)
                      (and (bound-and-true-p prettytex-org-appearance-mode)
                           prettytex-org-appearance-features)))
-         (aux (and latex prettytex-current-master
-                   (concat (file-name-sans-extension prettytex-current-master) ".aux"))))
+         (aux (bound-and-true-p prettytex--aux-file)))
     (format "Display: %s\nEnvironment headings: %s\nNumbers: %s\n"
             prettytex-display
             (if (and (not (eq prettytex-display 'source))
@@ -373,7 +376,9 @@ With a prefix, or with nil for FILE, return to automatic selection."
              ((not latex) "Org blocks have no build numbers")
              ((eq prettytex-display 'source) "hidden in Source")
              ((not (memq 'references features)) "references disabled")
-             ((not aux) "select a main file with M-x prettytex-select-master")
+             ((not prettytex-current-master) "select a main file with M-x prettytex-select-master")
+             (prettytex--aux-problem prettytex--aux-problem)
+             ((not aux) "no unique inclusion path")
              ((not (file-exists-p aux)) (concat "missing " aux))
              ((or (not prettytex--references) (zerop (hash-table-count prettytex--references)))
               (concat "no usable data from " aux))

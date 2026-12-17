@@ -15,7 +15,7 @@
 (defvar-local prettytex--reference-previous nil
   "Non-nil if numbers describe a previous version of the selected build.")
 (defvar-local prettytex--last-good-references nil
-  "Pair of master file and last verified table, for a failed rebuild.")
+  "Pair of (MASTER . AUX) and last verified table, for a failed rebuild.")
 (defcustom prettytex-show-previous-numbers t
   "Mark previous LaTeX numbers with ↺ while editing.
 Only show a previous number when the label still has a unique target.
@@ -84,6 +84,162 @@ With nil, leave the original reference until a current build is available."
       (when-let* ((title (and (not cite) (prettytex--tex-title (prettytex--aux-field value 2)))))
         (puthash (cons 'title key) title table))))))
 
+(defvar-local prettytex--aux-choice nil
+  "Explicit (MASTER . AUX) choice for this buffer.")
+(defvar-local prettytex--aux-file nil)
+(defvar-local prettytex--aux-problem nil)
+(defvar prettytex--aux-watches nil
+  "Versions used to locate the main AUX during one reference update.")
+
+(defun prettytex--aux-watch (file)
+  (let ((version (prettytex--version file)))
+    (push (cons file version) prettytex--aux-watches)
+    version))
+
+(defun prettytex--aux-insert (file limit)
+  "Insert a small local data FILE without invoking format or coding hooks."
+  (when-let* ((version (prettytex--aux-watch file))
+              ((not (bufferp (car version))))
+              ((<= (cadr version) limit))
+              ((not (file-symlink-p file))))
+    (let ((format-alist nil) (after-insert-file-functions nil)
+          (coding-system-for-read 'utf-8) (file-name-handler-alist nil))
+      (insert-file-contents file nil 0 limit))))
+
+(defun prettytex--aux-latexmk-dir (root)
+  "Recognize a literal aux_dir assignment without evaluating Perl."
+  (with-temp-buffer
+    (let ((case-fold-search nil))
+      (when (and (prettytex--aux-insert (expand-file-name ".latexmkrc" root) 65536)
+                 (re-search-forward
+                  (rx bol (* blank) "$aux_dir" (* blank) "=" (* blank)
+                      (group (any "'\"")) (group (+ (or alnum (any " _./-")))) (backref 1)
+                      (* blank) ";" (* blank) (or "#" eol)) nil t))
+        (let ((dir (match-string 2)))
+          (unless (or (file-name-absolute-p dir) (member ".." (split-string dir "/"))
+                      (re-search-forward (rx "$aux_dir") nil t))
+            dir))))))
+
+(defun prettytex--aux-search (root name)
+  "Find a unique NAME below ROOT.  Never choose from a partial traversal."
+  (let ((pending (list root)) (dirs 64) (entries 4096) found)
+    (catch 'stop
+      (while pending
+        (let* ((dir (pop pending))
+               (_ (prettytex--aux-watch dir))
+               (items (directory-files-and-attributes dir t "^[^.]" t 'integer (1+ entries))))
+          (when (< (cl-decf entries (length items)) 0)
+            (throw 'stop 'limit))
+          (dolist (item items)
+            (let ((path (car item)) (type (cadr item)))
+              (cond
+               ((eq type t)
+                (when (< (cl-decf dirs) 0) (throw 'stop 'limit))
+                (push (file-name-as-directory path) pending))
+               ((and (null type) (equal (file-name-nondirectory path) name)
+                     (not (file-exists-p (concat (file-name-sans-extension path) ".tex"))))
+                (when found (throw 'stop 'ambiguous))
+                (setq found path)))))))
+      found)))
+
+(defun prettytex--aux-locate (master)
+  "Return the main AUX for MASTER, including its expected path before a build."
+  (let* ((root (file-name-directory master))
+         (name (concat (file-name-base master) ".aux"))
+         (adjacent (expand-file-name name root))
+         (choice (cdr prettytex--aux-choice))
+         (dir (unless choice (or (bound-and-true-p TeX-output-dir)
+                                 (prettytex--aux-latexmk-dir root)))))
+    (cond
+     ((or dir choice)
+      (let ((file (or choice (expand-file-name name (expand-file-name dir root)))))
+        (if (or (file-remote-p file) (not (file-in-directory-p file root)))
+            (progn (setq prettytex--aux-problem "AUX outside the master directory") nil)
+          ;; Watch creation of a not-yet-existing output directory.
+          (let ((parent (file-name-directory file)))
+            (unless (file-directory-p parent)
+              (while (and (not (equal parent root)) (not (file-directory-p parent)))
+                (setq parent (file-name-directory (directory-file-name parent))))
+              (prettytex--aux-watch parent)))
+          file)))
+     ((file-exists-p adjacent) adjacent)
+     (t
+      (pcase (prettytex--aux-search root name)
+        ((and (or 'limit 'ambiguous) reason)
+         (setq prettytex--aux-problem
+               (format "%s for %s, use M-x prettytex-select-aux-file"
+                       (if (eq reason 'limit) "search limit reached" "ambiguous AUX") name))
+         nil)
+        (file (or file adjacent)))))))
+
+;;;###autoload
+(defun prettytex-select-aux-file (file)
+  "Read numbers from FILE for this buffer's master, even with a custom jobname.
+With a prefix argument or nil FILE, resume automatic lookup."
+  (interactive
+   (list (unless current-prefix-arg
+           (read-file-name "AUX file for numbers: "
+                           (and prettytex-current-master (file-name-directory prettytex-current-master))
+                           nil t))))
+  (unless (and prettytex--build-files-function prettytex-current-master)
+    (user-error "Enable LaTeX appearance and select a main file first"))
+  (let ((root (file-name-directory prettytex-current-master)))
+    (when file
+      (setq file (expand-file-name file root))
+      (unless (and (not (file-remote-p file)) (string-suffix-p ".aux" file)
+                   (file-in-directory-p file root) (file-regular-p file))
+        (user-error "Expected a local .aux file under %s" root)))
+    (setq prettytex--aux-choice (and file (cons prettytex-current-master file)))
+    (prettytex--master-update-outputs)
+    (message "%s" (prettytex--describe-presentation))))
+
+(defun prettytex--aux-recorded-p (problem paths)
+  "Does a dynamic input such as dir/\\Variant/file.tex occur in PATHS?"
+  (let ((name (cdr problem)))
+    (when (and (eq (car problem) 'dynamic)
+               (string-match (rx bos (group (* (or alnum (any "_./-"))))
+                                 "\\" (+ alpha)
+                                 (group "/" (+ (or alnum (any "_./-"))) ".tex") eos)
+                             name))
+      (let ((pattern (rx bos (literal (match-string 1 name)) (+ (or alnum (any "_-")))
+                         (literal (match-string 2 name)) eos)))
+        (cl-some (lambda (path) (string-match-p pattern path)) paths)))))
+
+(defun prettytex--aux-recorded-inputs (main problems inputs)
+  "Verify dynamic directory components against MAIN's TeX recorder file.
+Augment INPUTS for dating numbers only, never for expanding math commands."
+  (let* ((master prettytex-current-master)
+         (root (file-name-directory master))
+         (fls (concat (file-name-sans-extension main) ".fls"))
+         (case-fold-search nil)
+         paths output)
+    (with-temp-buffer
+      (when (and (prettytex--aux-insert fls (* 1024 1024))
+                 (looking-at (rx "PWD " (group (+ nonl)) eol))
+                 (equal (file-name-as-directory (match-string 1)) root))
+        (while (re-search-forward
+                (rx bol (group (or "INPUT" "OUTPUT")) " " (? "./")
+                    (group (+ (or alnum (any " _./-"))) "."
+                           (or "tex" "sty" "cls" "tikz" "aux")) eol) nil t)
+          (let ((kind (match-string 1)) (name (match-string 2)))
+            (unless (or (file-name-absolute-p name) (member ".." (split-string name "/")))
+              (if (equal kind "OUTPUT")
+                  (when (equal (expand-file-name name root) main) (setq output t))
+                (unless (string-suffix-p ".aux" name) (push name paths))))))
+        (setq paths (delete-dups paths))
+        (when (and output (member (file-name-nondirectory master) paths)
+                   (<= (length paths) 256)
+                   (cl-every (lambda (problem) (prettytex--aux-recorded-p problem paths))
+                             problems))
+          (catch 'missing
+            (dolist (name paths)
+              (let ((path (expand-file-name name root)))
+                (unless (assoc path inputs)
+                  (unless (and (file-in-directory-p path root) (prettytex--aux-watch path))
+                    (throw 'missing nil))
+                  (push (car prettytex--aux-watches) inputs))))
+            inputs))))))
+
 (defun prettytex--aux-path (root path)
   (when (and path (string-match-p (rx string-start (+ (in "a-zA-Z0-9_./-")) ".aux" string-end)
                                   path)
@@ -112,11 +268,10 @@ With nil, leave the original reference until a current build is available."
                                         (or (prettytex--tex-group) (throw 'stale nil)))))))))
     children))
 
-(defun prettytex--bibliography-versions (table base stamp)
+(defun prettytex--bibliography-versions (table base stamp root)
   "Watch literal BibTeX inputs and suppress citations from an outdated BBL."
   (when-let* ((names (gethash 'bibdata table)))
-    (let* ((root (file-name-directory base))
-           (bbl (concat base ".bbl"))
+    (let* ((bbl (concat base ".bbl"))
            (version (prettytex--version bbl))
            (time (car version))
            (files (list (cons bbl version)))
@@ -156,64 +311,88 @@ With nil, leave the original reference until a current build is available."
   "Read outputs matching INPUTS.  Return versions to watch on failure too."
   (setq prettytex--references nil prettytex--reference-previous nil
         prettytex--reference-tick (buffer-chars-modified-tick))
-  (unless (equal (car prettytex--last-good-references) prettytex-current-master)
-    (setq prettytex--last-good-references nil))
-  (when (and prettytex-current-master (length= prettytex--master-paths 1)
-             (not (cl-some (lambda (problem) (not (eq (car problem) 'not-local)))
-                           prettytex-build-diagnostics)))
-    (let* ((base (file-name-sans-extension prettytex-current-master))
-           (root (file-name-directory base))
-           (main (concat base ".aux"))
-           (log (concat base ".log"))
-           (queue (list main))
-           (table (make-hash-table :test #'equal))
-           (budget (* 8 1024 1024))
-           (previous (buffer-modified-p))
-           latest stamp files result)
-      (dolist (entry inputs)
-        (when-let* ((time (cadr entry)))
-          (if (bufferp time) (setq previous t)
-            (when (or (not latest) (time-less-p latest time)) (setq latest time)))))
-      ;; Watch both even when a failed run leaves an incomplete AUX.
-      (let ((log-version (prettytex--version log)))
-        (push (cons log log-version) files)
-        (push (cons main (prettytex--version main)) files)
-        (setq stamp (cadr (assoc main files)))
-        (when log-version (push log queue)))
-      (setq result
-            (ignore-errors
-              (catch 'stale
-                (unless (and stamp (not (bufferp stamp))) (throw 'stale nil))
-                (while queue
-                  (let* ((file (pop queue))
-                         (known (assoc file files))
-                         (version (if known (cdr known) (prettytex--version file)))
-                         (time (car version)))
-                    (unless known (push (cons file version) files))
-                    (unless (and time (not (bufferp time)) (< (length files) 130)
-                                 (>= (cl-decf budget (cadr version)) 0))
+  (unless (equal (car prettytex--aux-choice) prettytex-current-master)
+    (setq prettytex--aux-choice nil))
+  (setq prettytex--aux-file nil prettytex--aux-problem nil)
+  (let ((prettytex--aux-watches nil))
+    (when (and prettytex-current-master (length= prettytex--master-paths 1))
+      (condition-case err
+          (setq prettytex--aux-file (prettytex--aux-locate prettytex-current-master))
+        (file-error (setq prettytex--aux-problem (error-message-string err)))))
+    (let ((key (cons prettytex-current-master prettytex--aux-file))
+          (problems (cl-remove 'not-local prettytex-build-diagnostics :key #'car)))
+      (unless (equal (car prettytex--last-good-references) key)
+        (setq prettytex--last-good-references nil))
+      (when prettytex--aux-file
+        (when problems
+          (unless (and (cl-every (lambda (p) (eq (car p) 'dynamic)) problems)
+                       (setq inputs (ignore-errors
+                                      (prettytex--aux-recorded-inputs
+                                       prettytex--aux-file problems inputs))))
+            (setq prettytex--aux-problem (format "unresolved inputs for %s" prettytex--aux-file))))
+        (unless prettytex--aux-problem
+          (setq prettytex--aux-watches
+                (nconc (prettytex--aux-load prettytex--aux-file inputs key)
+                       prettytex--aux-watches)))))
+    prettytex--aux-watches))
+
+(defun prettytex--aux-load (main inputs key)
+  "Read MAIN and related outputs for INPUTS.  Retain old data only for KEY."
+  (let* ((base (file-name-sans-extension main))
+         (source-dir (file-name-directory prettytex-current-master))
+         (root (file-name-directory main))
+         (log (concat base ".log"))
+         (queue (list main))
+         (table (make-hash-table :test #'equal))
+         (budget (* 8 1024 1024))
+         (previous (buffer-modified-p))
+         latest stamp files result)
+    (dolist (entry inputs)
+      (when-let* ((time (cadr entry)))
+        (if (bufferp time) (setq previous t)
+          (when (or (not latest) (time-less-p latest time)) (setq latest time)))))
+    ;; Watch both even when a failed run leaves an incomplete AUX.
+    (let ((log-version (prettytex--version log)))
+      (push (cons log log-version) files)
+      (push (cons main (prettytex--version main)) files)
+      (setq stamp (cadr (assoc main files)))
+      (when log-version (push log queue)))
+    (setq result
+          (ignore-errors
+            (catch 'stale
+              (unless (and stamp (not (bufferp stamp))) (throw 'stale nil))
+              (while queue
+                (let* ((file (pop queue))
+                       (known (assoc file files))
+                       (version (if known (cdr known) (prettytex--version file)))
+                       (time (car version)))
+                  (unless known (push (cons file version) files))
+                  (unless (and time (not (bufferp time)) (< (length files) 130)
+                               (>= (cl-decf budget (cadr version)) 0))
+                    (throw 'stale nil))
+                  (if (equal file log)
+                      (when (time-less-p time stamp) (throw 'stale 'failed))
+                    (when (time-less-p stamp time) (throw 'stale nil)))
+                  (when (and latest (time-less-p time latest)) (setq previous t))
+                  (dolist (child (prettytex--aux-read-file file table root))
+                    (when (or (assoc child files) (member child queue)
+                              (>= (length queue) 128))
                       (throw 'stale nil))
-                    (if (equal file log)
-                        (when (time-less-p time stamp) (throw 'stale 'failed))
-                      (when (time-less-p stamp time) (throw 'stale nil)))
-                    (when (and latest (time-less-p time latest)) (setq previous t))
-                    (dolist (child (prettytex--aux-read-file file table root))
-                      (when (or (assoc child files) (member child queue)
-                                (>= (length queue) 128))
-                        (throw 'stale nil))
-                      (push child queue))))
-                (setq files (nconc (prettytex--bibliography-versions table base stamp) files))
-                (unless (prettytex--versions-changed-p files) 'ok))))
-      (pcase result
-        ('ok
-         (setq prettytex--references table
-               prettytex--reference-previous previous
-               prettytex--last-good-references (cons prettytex-current-master table)))
-        ('failed
-         ;; A failed TeX run can overwrite the AUX before reporting the error.
-         (setq prettytex--references (cdr prettytex--last-good-references)
-               prettytex--reference-previous t)))
-      files)))
+                    (push child queue))))
+              (setq files (nconc (prettytex--bibliography-versions table base stamp source-dir)
+                                 files))
+              (unless (or (prettytex--versions-changed-p files)
+                          (prettytex--versions-changed-p prettytex--aux-watches)) 'ok))))
+    (pcase result
+      ('ok
+       (setq prettytex--references table
+             prettytex--reference-previous previous
+             prettytex--last-good-references (cons key table)))
+      ('failed
+       ;; A failed TeX run can overwrite the AUX before reporting the error.
+       (setq prettytex--references (cdr prettytex--last-good-references)
+             prettytex--reference-previous t)))
+    files))
 
 (defun prettytex--reference-text (kind keys)
   "Format a confirmed reference, or nil to keep the entire source."
