@@ -56,7 +56,7 @@
             (list (* 3.0 prettytex-scale)
                   (cons (round (/ (* 25.4 (display-pixel-width)) (max 1 (display-mm-width))))
                         (round (/ (* 25.4 (display-pixel-height)) (max 1 (display-mm-height)))))
-                  (vector (color-values (if prettytex--page-foreground "white"
+                  (vector (color-values (or prettytex--page-background
                                           (face-background 'default nil t)))
                           (color-values (or prettytex--page-foreground
                                           (face-foreground 'default nil t))) nil nil))))))

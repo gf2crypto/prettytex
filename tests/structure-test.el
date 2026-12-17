@@ -1,6 +1,6 @@
 ;;; structure-test.el --- Check reversible LaTeX structure -*- lexical-binding: t; -*-
 
-(require 'profile-test)
+(require 'typography-integration-test)
 (require 'prettytex-latex-appearance)
 (defvar LaTeX-mode-hook)
 (defvar prettytex-org-appearance-features)
@@ -631,7 +631,7 @@
                 "\\begin{proof}Proof text.\\end{proof}\n")
       (switch-to-buffer (current-buffer))
       (prettytex-latex-appearance-mode 1)
-      (prettytex-select-profile 'paper)
+      (prettytex-select-font-preset 'latex)
       (goto-char 1)
       (jit-lock-fontify-now)
       (redisplay t)
@@ -1020,7 +1020,7 @@
     (save-window-excursion
       (switch-to-buffer (prettytex-test--open "main.tex"))
       (prettytex-latex-appearance-mode 1)
-      (prettytex-select-profile 'paper)
+      (prettytex-select-font-preset 'latex)
       (jit-lock-fontify-now)
       (redisplay t)
       (let* ((ov (cl-find-if (lambda (item) (overlay-get item 'prettytex-math))
@@ -1425,7 +1425,7 @@
   (save-window-excursion
     (prettytex-test-latex (concat "Start.\n" prettytex-test-table "\nEnd.\n")
       (switch-to-buffer (current-buffer))
-      (prettytex-select-profile 'paper)
+      (prettytex-select-font-preset 'latex)
       (let* ((ov (prettytex-test-table-overlay))
              (beg (overlay-start ov))
              (size (window-text-pixel-size nil beg (1+ (overlay-end ov))))

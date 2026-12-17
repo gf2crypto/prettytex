@@ -80,7 +80,7 @@
     (when (derived-mode-p 'org-mode)
       (when prettytex-org--preamble-timer (prettytex-refresh-preamble)))
     (when (eq mode 'full)
-      (prettytex-select-profile 'paper)
+      (prettytex-select-font-preset 'latex)
       (if (derived-mode-p 'org-mode) (prettytex-org-appearance-mode 1)
         (prettytex-latex-appearance-mode 1)))))
 

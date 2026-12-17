@@ -1,7 +1,7 @@
 ;;; themes.el --- Opt-in graphical theme checks -*- lexical-binding: t; -*-
 
 ;; Use in a dedicated -Q frame with both themes on custom-theme-load-path.
-(require 'profile-test)
+(require 'typography-integration-test)
 (require 'tex)
 (require 'latex)
 (require 'font-latex)
@@ -18,9 +18,19 @@
     (redisplay t)
     (let ((formulas (prettytex-test-rendered-formulas)))
       (should (length= formulas 21))
-      (when (memq prettytex-profile '(paper book))
-        (should (eq (and prettytex--page-foreground t)
-                    (eq (frame-parameter nil 'background-mode) 'dark))))
+      (should (equal prettytex--page-background
+                     (and (memq prettytex--page-choice '(black white))
+                          (symbol-name prettytex--page-choice))))
+      (when prettytex--page-background
+        (dolist (face (list 'link 'font-lock-comment-face 'line-number
+                            (if (derived-mode-p 'org-mode) 'org-code 'font-latex-verbatim-face)))
+          (let* ((attrs (flatten-tree (alist-get face face-remapping-alist)))
+                 (fg (plist-get attrs :foreground))
+                 (bg (plist-get attrs :background)))
+            (should (equal bg prettytex--page-background))
+            (should fg)
+            (let ((lightness (nth 2 (apply #'color-rgb-to-hsl (color-name-to-rgb fg)))))
+              (should (if (equal bg "black") (> lightness 0.6) (< lightness 0.4)))))))
       (dolist (item formulas)
         (let ((text (cadr item)))
           (dotimes (index (length text))
@@ -51,7 +61,7 @@
          (mm (cadr (alist-get 'mm-size attrs)))
          (pixels (nth 3 (alist-get 'geometry attrs)))
          (prettytex-font-size 14) (prettytex-use-monitor-size t)
-         (prettytex-default-profile 'minimal) (prettytex-time-budget nil))
+         (prettytex-time-budget nil))
     (skip-unless (and mm pixels (> mm 0)))
     (save-window-excursion
       (dolist (mode '(org-mode LaTeX-mode))
@@ -91,7 +101,7 @@
 (ert-deftest prettytex-font-preset-graphical-both-formats ()
   "Check real font selection for text, variables, symbols and code."
   (skip-unless (display-graphic-p))
-  (let ((prettytex-default-profile 'minimal) (prettytex-font-preset 'default)
+  (let ((prettytex-font-preset 'default)
         (prettytex-font-presets (copy-tree prettytex-font-presets))
         (prettytex-time-budget nil))
     (prettytex-define-font-preset 'notes :text-font "Victor Mono"
@@ -129,7 +139,7 @@
             (redisplay t)
             (should (equal "Victor Mono" (format "%s" (font-get (font-at 1) :family))))
             (should (member (face-attribute 'default :family nil t)
-                            (flatten-tree (assq (caar (prettytex--heading-faces))
+                            (flatten-tree (assq (car (prettytex--heading-faces))
                                                 face-remapping-alist))))
             (prettytex-select-font-preset 'default)
             (redisplay t)
@@ -157,19 +167,17 @@
                 (olivetti-mode 1)
                 (setq-local olivetti-body-width 101)
                 (prettytex-test-pair-output t)))
-            (dolist (profile '(minimal classic paper book reading))
+            (dolist (choice '((default default) (latex default) (latex white) (default black)))
               (dolist (win windows)
                 (with-selected-window win
-                  (prettytex-select-profile profile)
+                  (prettytex-select-font-preset (car choice))
+                  (prettytex-set-page-color (cadr choice))
                   (should (= olivetti-body-width 101))))
               (let* ((before (prettytex-test-theme-pair windows))
                      (fg (face-foreground 'default nil t))
                      (parses 0)
                      (parse (symbol-function 'prettytex--parse)))
-                (let ((titles (mapcar (lambda (item) (car (last item))) before)))
-                  (message "%s headings %S" profile titles)
-                  (when (memq profile '(paper book reading))
-                    (should (equal (car titles) (cadr titles)))))
+                (message "%S headings %S" choice (mapcar (lambda (item) (car (last item))) before))
                 (cl-letf (((symbol-function 'prettytex--parse)
                            (lambda (&rest args) (cl-incf parses) (apply parse args))))
                   (dolist (theme '(dracula-pro-alucard dracula-pro-nosferatu))

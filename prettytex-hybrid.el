@@ -22,7 +22,9 @@ RESET discards adapter-specific state.  BUSY delays work during a scan."
   type build prepare command restore ready reset busy destination)
 
 (defvar-local prettytex--page-foreground nil
-  "Foreground of a local light page, or nil to follow the frame.")
+  "Foreground of a local page, or nil to follow the frame.")
+(defvar-local prettytex--page-background nil
+  "Local page background, or nil to follow the frame.")
 (defvar-local prettytex--backend nil)
 (defvar-local prettytex--preview-cache nil)
 (defvar-local prettytex--preview-failures nil)
@@ -174,7 +176,8 @@ minor mode also revokes it.  This command does not select Hybrid."
              (concat "prettytex-preview-1:"
                      (prin1-to-string
                       (list (prettytex--preview-build) raw prettytex-scale
-                            (face-foreground 'default nil t) (face-background 'default nil t)
+                            (or prettytex--page-foreground (face-foreground 'default nil t))
+                            (or prettytex--page-background (face-background 'default nil t))
                             prettytex--watched-files))
                      payload))
             payload))))
@@ -353,7 +356,8 @@ minor mode also revokes it.  This command does not select Hybrid."
 (defun prettytex--preview-theme-changed (&rest _)
   (dolist (buf (buffer-list))
     (with-current-buffer buf
-      (when (and prettytex--backend (eq prettytex-display 'hybrid))
+      (when (and prettytex--backend (eq prettytex-display 'hybrid)
+                 (not prettytex--page-background))
         (prettytex--preview-clear)
         (jit-lock-refontify)))))
 

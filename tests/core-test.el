@@ -22,7 +22,7 @@
     (should-not (featurep 'tex))))
 
 (ert-deftest prettytex-core-typography-dependencies ()
-  (prettytex-define-profile 'core-test :math-scale 1.2)
+  (prettytex-define-font-preset 'core-test :text-font "Example")
   (should (featurep 'prettytex-typography))
   (dolist (feature '(org org-element ox tex latex prettytex-org prettytex-org-auto))
     (should-not (featurep feature))))

@@ -555,9 +555,21 @@ functions, including advice pending on an unloaded AUCTeX library."
     (prettytex--clear)
     (setq prettytex--cache nil prettytex--adapter nil)))
 
+(defvar prettytex--ns-frame-fonts (make-hash-table :test #'eq :weakness 'key)
+  "Frame fonts seen before the initial glyph lookup on macOS.")
+
 (defun prettytex-core-start (adapter)
   "Attach ADAPTER to the current buffer before the first rendering pass."
   (when prettytex--adapter (error "PrettyTeX adapter already active"))
+  ;; In Emacs 30 NS a fallback lookup for 𝔽 can crash in face_for_char
+  ;; before the first redisplay after setting the frame font.  Do this
+  ;; before registering our fontifier, once per frame font change.
+  (when (eq window-system 'ns)
+    (let* ((frame (selected-frame))
+           (font (frame-parameter frame 'font)))
+      (unless (equal font (gethash frame prettytex--ns-frame-fonts 'unseen))
+        (puthash frame font prettytex--ns-frame-fonts)
+        (redisplay t))))
   (setq prettytex--adapter adapter
         prettytex--cache (make-hash-table :test #'equal))
   (prettytex--use-handlers 'prettytex--core-handlers)

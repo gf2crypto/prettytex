@@ -15,21 +15,15 @@
 (autoload 'prettytex-register-text-command "prettytex-environments")
 (autoload 'prettytex-latex-appearance-mode "prettytex-latex-appearance" nil t)
 (autoload 'prettytex-latex-mode "prettytex-latex" nil t)
-(autoload 'prettytex-define-profile "prettytex-typography" nil nil)
 (autoload 'prettytex-define-font-preset "prettytex-typography" nil nil)
 (autoload 'prettytex-create-font-preset "prettytex-typography" nil t)
 (autoload 'prettytex-select-font-preset "prettytex-typography" nil t)
 (autoload 'prettytex-typography-mode "prettytex-typography" nil t)
-(autoload 'prettytex-select-profile "prettytex-typography" nil t)
-(autoload 'prettytex-toggle-reading "prettytex-typography" nil t)
-(autoload 'prettytex-create-profile "prettytex-typography" nil t)
-(autoload 'prettytex-edit-profile "prettytex-typography" nil t)
-(autoload 'prettytex-save-profile "prettytex-typography" nil t)
-(autoload 'prettytex-load-profile "prettytex-typography" nil t)
 (autoload 'prettytex-set-text-font "prettytex-typography" nil t)
 (autoload 'prettytex-set-heading-font "prettytex-typography" nil t)
 (autoload 'prettytex-set-math-font "prettytex-typography" nil t)
 (autoload 'prettytex-set-code-font "prettytex-typography" nil t)
+(autoload 'prettytex-set-page-color "prettytex-typography" nil t)
 (autoload 'prettytex-set-font-size "prettytex-typography" nil t)
 (autoload 'prettytex-increase-font-size "prettytex-typography" nil t)
 (autoload 'prettytex-decrease-font-size "prettytex-typography" nil t)
@@ -50,10 +44,9 @@ Hybrid requires explicit trust before it can request a preview."
   "Initial math display for AUCTeX buffers opened with `prettytex-setup'."
   :group 'prettytex :type '(choice (const pretty) (const hybrid) (const source)))
 
-(defcustom prettytex-default-profile 'minimal
-  "Initial typography profile for `prettytex-setup'.  Nil leaves typography off."
-  :group 'prettytex :type '(choice (const nil) (const minimal) (const classic)
-                                  (const paper) (const book) (const reading) symbol))
+(defcustom prettytex-setup-typography t
+  "Enable local size, page color and font settings in ‘prettytex-setup’."
+  :group 'prettytex :type 'boolean)
 
 (defcustom prettytex-setup-appearance '(org latex)
   "Formats in which `prettytex-setup' also enables markup display."
@@ -73,7 +66,6 @@ Hybrid requires explicit trust before it can request a preview."
   (interactive)
   (when (bound-and-true-p prettytex-latex-mode) (prettytex-latex-mode -1))
   (when (bound-and-true-p prettytex-org-mode) (prettytex-org-mode -1))
-  ;; Leaving Reading can restore a previously active Org appearance mode.
   (when (bound-and-true-p prettytex-typography-mode) (prettytex-typography-mode -1))
   (when (bound-and-true-p prettytex-org-appearance-mode)
     (prettytex-org-appearance-mode -1)))
@@ -102,7 +94,7 @@ Pretty keeps the source.  Hybrid can request a preview for a trusted build."
 
 ;;;###autoload
 (defun prettytex-setup ()
-  "Apply the configured display in Org or AUCTeX, keeping an active profile.
+  "Apply the configured display in Org or AUCTeX, keeping local typography.
 Suitable for `org-mode-hook' and `LaTeX-mode-hook'.  Skip temporary
 Org buffers used to expand INCLUDE during export."
   (interactive)
@@ -112,8 +104,8 @@ Org buffers used to expand INCLUDE during export."
     (unless (and orgp (bound-and-true-p org-export-current-backend))
       (prettytex-set-display (if orgp prettytex-org-default-display
                               prettytex-latex-default-display))
-      (when (and prettytex-default-profile (not (bound-and-true-p prettytex-typography-mode)))
-        (prettytex-select-profile prettytex-default-profile))
+      (when (and prettytex-setup-typography (not (bound-and-true-p prettytex-typography-mode)))
+        (prettytex-typography-mode 1))
       (cond ((and orgp (memq 'org prettytex-setup-appearance)
                   (not (bound-and-true-p prettytex-org-appearance-mode)))
              (prettytex-org-appearance-mode 1))
@@ -144,7 +136,7 @@ and export commands are independent of this setting."
 Call once after loading the notation rules in your init file.  When
 called interactively or with CURRENT non-nil, also apply the settings
 in the current document.
-Keep the user's typography profile independent of the display mode."
+Leave local typography settings alone."
   (interactive (list t))
   (setq-default prettytex-org-default-display 'pretty
                 prettytex-latex-default-display 'pretty
