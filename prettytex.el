@@ -27,6 +27,7 @@
 (autoload 'prettytex-set-heading-font "prettytex-typography" nil t)
 (autoload 'prettytex-set-math-font "prettytex-typography" nil t)
 (autoload 'prettytex-set-code-font "prettytex-typography" nil t)
+(autoload 'prettytex-set-font-size "prettytex-typography" nil t)
 (autoload 'prettytex-increase-font-size "prettytex-typography" nil t)
 (autoload 'prettytex-decrease-font-size "prettytex-typography" nil t)
 (autoload 'prettytex-reset-typography "prettytex-typography" nil t)

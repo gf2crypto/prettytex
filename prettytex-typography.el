@@ -9,13 +9,40 @@
 (require 'color)
 (require 'face-remap)
 (require 'seq)
-(declare-function olivetti-set-buffer-windows "olivetti")
 (declare-function prettytex-org-appearance-mode "prettytex-org-appearance" (&optional arg))
 (defvar prettytex-org-appearance-mode)
 
 (defgroup prettytex-typography nil
   "Local typography for Org and AUCTeX buffers."
   :group 'prettytex)
+
+(defvar prettytex-typography-mode)
+(defvar-local prettytex--size-override nil
+  "Body size in points chosen for this buffer, independent of the profile.")
+(defvar-local prettytex--size-cookie nil)
+(defvar-local prettytex--body-height nil)
+
+(defun prettytex--customize-size (symbol value)
+  (when (and (eq symbol 'prettytex-font-size) value
+             (not (and (numberp value) (> value 0))))
+    (user-error "Font size must be positive"))
+  (set-default symbol value)
+  (when (fboundp 'prettytex--update-size)
+    (dolist (buffer (buffer-list))
+      (with-current-buffer buffer
+        (when (bound-and-true-p prettytex-typography-mode)
+          (prettytex--update-size))))))
+
+(defcustom prettytex-font-size 14
+  "Body size in points before text scaling.  Nil keeps the Emacs size.
+Use ‘prettytex-set-font-size’ to override this in one buffer."
+  :type '(choice (const :tag "Keep Emacs size" nil) number)
+  :set #'prettytex--customize-size)
+
+(defcustom prettytex-use-monitor-size t
+  "Estimate physical points from the dimensions of the frame's monitor.
+If nil, or if the monitor size is unavailable, use Emacs points."
+  :type 'boolean :set #'prettytex--customize-size)
 
 (defcustom prettytex-color-mode 'inherit
   "Use theme faces, custom face attributes, or one foreground for math."
@@ -46,21 +73,21 @@ Set to nil to keep the theme everywhere.  Reselect the profile to apply."
            :heading-heights (1.24 1.14 1.06 1.0)
            :math-font "STIX Two Math" :math-variable-font "STIX Two Text"
            :operator-font "STIX Two Text" :code-font "Victor Mono" :code-height 0.88
-           :script-scale 0.79 :script-minimum 0.65 :line-spacing 0.15 :body-width 85
+           :script-scale 0.79 :script-minimum 0.65 :line-spacing 0.15
            :relation-space " " :muted t)
-    (book :text-font "STIX Two Text" :text-height 1.12
+    (book :text-font "STIX Two Text"
           :heading-font "STIX Two Text" :heading-weights (bold)
           :heading-heights (1.42 1.25 1.12 1.05)
           :math-font "STIX Two Math" :math-variable-font "STIX Two Text"
           :operator-font "STIX Two Text" :code-font "Victor Mono" :code-height 0.82
-          :script-scale 0.8 :script-minimum 0.67 :line-spacing 0.23 :body-width 74
+          :script-scale 0.8 :script-minimum 0.67 :line-spacing 0.23
           :relation-space " " :muted t)
-    (reading :text-font "STIX Two Text" :text-height 1.15
+    (reading :text-font "STIX Two Text"
              :heading-font "STIX Two Text" :heading-weights (bold) :heading-base default
              :heading-heights (1.24 1.12 1.04 1.0)
              :math-font "STIX Two Math" :math-variable-font "STIX Two Text"
              :operator-font "STIX Two Text" :code-font "Victor Mono" :code-height 0.84
-             :script-scale 0.8 :script-minimum 0.67 :line-spacing 0.16 :body-width 64
+             :script-scale 0.8 :script-minimum 0.67 :line-spacing 0.16
              :relation-space " " :muted t :line-numbers nil :wrap t
              :appearance-features (blocks stars tags emphasis preamble export metadata prose)
              :faces ((default :weight normal))
@@ -78,7 +105,6 @@ Set to nil to keep the theme everywhere.  Reselect the profile to apply."
 (defvar-local prettytex--locals nil)
 (defvar-local prettytex--appearance-was-on nil)
 (defvar-local prettytex--before-reading nil)
-(defvar prettytex-typography-mode)
 (defconst prettytex--demo-file
   (expand-file-name "examples/typography-demo.org"
                     (file-name-directory (or (locate-library "prettytex-typography.el")
@@ -112,18 +138,66 @@ integers are absolute heights in tenths of a point, as in Emacs faces."
     (push (apply #'face-remap-add-relative face specs)
           prettytex--cookies)))
 
-(defun prettytex--width-update ()
-  (when (and (bound-and-true-p olivetti-mode) (fboundp 'olivetti-set-buffer-windows))
-    (olivetti-set-buffer-windows)))
+(defun prettytex--size-frame ()
+  "Use the selected view when the buffer is visible on several monitors."
+  (let ((window (get-buffer-window nil 'visible)))
+    (if window (window-frame window) (selected-frame))))
+
+(defun prettytex--point-factor (frame)
+  "Return the number of Emacs points per physical point on FRAME.
+Measure a one-inch em in the same display coordinates as the monitor.
+Do not multiply by a backing-store scale factor on HiDPI screens."
+  (or (and prettytex-use-monitor-size
+           (ignore-errors
+             (let* ((attrs (frame-monitor-attributes frame))
+                    (pixels (nth 3 (alist-get 'geometry attrs)))
+                    (mm (cadr (alist-get 'mm-size attrs))))
+               (when (and (> pixels 0) (> mm 0))
+                 (let* ((sample (propertize "M" 'face '(:height 720)))
+                        (font (font-at 0 (frame-selected-window frame) sample))
+                        (em (font-get font :size)))
+                   (when (> em 0) (/ (* 25.4 pixels) (* mm em))))))))
+      1.0))
+
+(defun prettytex--size-height (frame)
+  "Resolve the buffer size for FRAME, honoring old custom profile heights."
+  (when (display-graphic-p frame)
+    (let ((legacy (plist-get prettytex--settings :text-height))
+          (points (or prettytex--size-override prettytex-font-size)))
+      (cond ((and legacy (not prettytex--size-override)) legacy)
+            (points (max 1 (round (* 10 points (prettytex--point-factor frame)))))))))
+
+(defun prettytex--clear-size ()
+  (when prettytex--size-cookie
+    (face-remap-remove-relative prettytex--size-cookie))
+  (setq prettytex--size-cookie nil prettytex--body-height nil))
+
+(defun prettytex--update-size (&optional installing)
+  "Remap only the body size.  INSTALLING means the caller refreshes math."
+  (let ((height (prettytex--size-height (prettytex--size-frame))))
+    (unless (equal height prettytex--body-height)
+      (prettytex--clear-size)
+      (when height
+        (setq prettytex--size-cookie (face-remap-add-relative 'default :height height)
+              prettytex--body-height height))
+      (when (and prettytex--adapter (not installing)) (prettytex--recenter)))))
+
+(defun prettytex--size-window (window)
+  (with-current-buffer (window-buffer window)
+    (when (and prettytex-typography-mode (eq (window-frame window) (prettytex--size-frame)))
+      (prettytex--update-size))))
+
+(defun prettytex--size-frame-moved (frame)
+  (when (and prettytex-use-monitor-size (display-graphic-p frame))
+    (mapc #'prettytex--size-window (window-list frame 'no-minibuffer))))
 
 (defun prettytex--restore ()
   (setq prettytex--page-foreground nil)
+  (prettytex--clear-size)
   (mapc #'face-remap-remove-relative prettytex--cookies)
   (dolist (entry prettytex--locals)
     (if (cadr entry) (set (car entry) (nth 2 entry))
       (kill-local-variable (car entry))))
-  (when (assq 'olivetti-body-width prettytex--locals)
-    (prettytex--width-update))
   (when (assq 'prettytex-org-appearance-features prettytex--locals)
     (prettytex-org-appearance-mode (if prettytex--appearance-was-on 1 -1)))
   (setq prettytex--cookies nil prettytex--locals nil))
@@ -206,7 +280,7 @@ Leave unspecified families alone, including those in the Minimal profile."
         (dolist (face '(org-meta-line org-document-info-keyword org-tag
                         org-special-keyword org-drawer org-property-value))
           (prettytex--remap face (list :foreground muted))))
-      (dolist (face '(fringe olivetti-fringe line-number line-number-current-line))
+      (dolist (face '(fringe line-number line-number-current-line))
         (prettytex--remap face (list :background "white" :foreground muted)))
       (prettytex--remap 'hl-line (list :background tint :foreground ink))
       (dolist (face '(shadow font-lock-comment-face font-lock-comment-delimiter-face))
@@ -235,10 +309,10 @@ Leave unspecified families alone, including those in the Minimal profile."
          (variables (prettytex--font (plist-get settings :math-variable-font) "Ax"))
          (operators (prettytex--font (plist-get settings :operator-font) "log"))
          (mono (prettytex--font (plist-get settings :code-font) "AaЯёж"))
-         (height (plist-get settings :text-height))
          (small (plist-get settings :code-height))
          (muted (plist-get settings :muted)))
-    (prettytex--remap 'default body (and height (list :height height)))
+    (prettytex--remap 'default body)
+    (prettytex--update-size t)
     (cl-loop for group in (prettytex--heading-faces)
              for index from 0
              for scale = (or (nth index levels) (car (last levels)))
@@ -310,33 +384,33 @@ Leave unspecified families alone, including those in the Minimal profile."
     (prettytex--bind 'prettytex-org-appearance-features
                      (copy-sequence (plist-get settings :appearance-features)))
     (prettytex-org-appearance-mode 1))
-  (prettytex--faces settings)
-  (when (and (plist-get settings :body-width) (bound-and-true-p olivetti-mode))
-    (prettytex--bind 'olivetti-body-width (plist-get settings :body-width))
-    (prettytex--width-update)))
+  (prettytex--faces settings))
 
 (defun prettytex--theme-faces (&rest _)
   ;; Both the fallback family and monochrome foreground can change.
   (dolist (buf (buffer-list))
     (with-current-buffer buf
       (when prettytex-typography-mode
+        (prettytex--clear-size)
         (mapc #'face-remap-remove-relative prettytex--cookies)
         (setq prettytex--cookies nil)
         (prettytex--faces prettytex--settings)))))
 
 (defconst prettytex--typography-handlers
-  '((enable-theme-functions prettytex--theme-faces)
+  '((move-frame-functions prettytex--size-frame-moved)
+    (enable-theme-functions prettytex--theme-faces)
     (disable-theme-functions prettytex--theme-faces)))
 
 (defun prettytex--typography-off ()
   (prettytex--release-handlers 'prettytex--typography-handlers)
+  (remove-hook 'window-state-change-functions #'prettytex--size-window t)
   (remove-hook 'change-major-mode-hook #'prettytex--typography-off t)
   ;; During a major mode change both minor modes are going away.
   (when prettytex-typography-mode
     (setq prettytex--appearance-was-on nil))
   (prettytex--restore)
   (setq prettytex--settings nil prettytex-profile 'minimal
-        prettytex--before-reading nil)
+        prettytex--before-reading nil prettytex--size-override nil)
   (when prettytex--adapter (prettytex--refresh)))
 
 ;;;###autoload
@@ -349,6 +423,7 @@ Leave unspecified families alone, including those in the Minimal profile."
       (setq prettytex-typography-mode nil)
       (user-error "This mode requires Org or AUCTeX"))
     (prettytex--use-handlers 'prettytex--typography-handlers)
+    (add-hook 'window-state-change-functions #'prettytex--size-window nil t)
     (add-hook 'change-major-mode-hook #'prettytex--typography-off nil t)
     (prettytex--apply-typography
      (alist-get prettytex-profile prettytex-profiles))))
@@ -445,19 +520,38 @@ Leave unspecified families alone, including those in the Minimal profile."
 (prettytex--font-command prettytex-set-math-font :math-font)
 (prettytex--font-command prettytex-set-code-font :code-font)
 
+(defun prettytex--current-points ()
+  "Return the current base size, before any text-scale-mode adjustment."
+  (or prettytex--size-override
+      (and (not (plist-get prettytex--settings :text-height)) prettytex-font-size)
+      (let* ((frame (prettytex--size-frame))
+             (base (face-attribute 'default :height frame t))
+             (height (or (plist-get prettytex--settings :text-height) 1.0)))
+        (if (and (display-graphic-p frame) (numberp base))
+            (/ (if (integerp height) height (* height base))
+               (* 10.0 (prettytex--point-factor frame)))
+          14))))
+
+;;;###autoload
+(defun prettytex-set-font-size (points)
+  "Set this buffer's body size to POINTS independently of the profile.
+With a prefix argument or nil POINTS, follow the default again."
+  (interactive (list (unless current-prefix-arg
+                       (read-number "Body size in points: " (prettytex--current-points)))))
+  (unless (or (null points) (and (numberp points) (> points 0)))
+    (user-error "Font size must be positive"))
+  (unless prettytex-typography-mode (prettytex-typography-mode 1))
+  (setq prettytex--size-override points)
+  (prettytex--update-size)
+  (when (called-interactively-p 'interactive)
+    (message "PrettyTeX: %s%s"
+             (if points (format "%g pt" points) "default size")
+             (if (display-graphic-p) "" " (terminal font unchanged)"))))
+
 (defun prettytex-increase-font-size (&optional steps)
-  "Increase body size by STEPS points.
-Use text scale steps for relative profiles on terminals without a point size."
+  "Increase the buffer's body size by STEPS points."
   (interactive "p")
-  (let* ((height (or (plist-get prettytex--settings :text-height) 1.0))
-         (base (face-attribute 'default :height nil t))
-         (steps (or steps 1))
-         (delta (* 10 steps)))
-    (prettytex--adjust
-     :text-height
-     (cond ((integerp height) (max 60 (+ height delta)))
-           ((<= base 1) (* height (expt text-scale-mode-step steps)))
-           (t (/ (max 60.0 (+ (* height base) delta)) base))))))
+  (prettytex-set-font-size (max 1 (+ (prettytex--current-points) (or steps 1)))))
 
 (defun prettytex-decrease-font-size (&optional steps)
   "Decrease body size by STEPS points."
@@ -473,9 +567,11 @@ Use text scale steps for relative profiles on terminals without a point size."
   "Show the bundled demonstration with the current typography."
   (interactive)
   (let ((profile prettytex-profile)
+        (size prettytex--size-override)
         (settings prettytex--settings))
     (find-file prettytex--demo-file)
     (prettytex-org-mode 1)
+    (setq prettytex--size-override size)
     (prettytex-select-profile profile)
     (prettytex--apply-typography settings)))
 
