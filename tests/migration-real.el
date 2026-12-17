@@ -6,7 +6,8 @@
   "Build only the synthetic copies in DIR and check the reference in CHAPTER."
   (let ((default-directory dir))
     (with-current-buffer chapter
-      (should-not (prettytex-migration-display "\\ref{ex:rep}")))
+      (should-not (prettytex-migration-display "\\ref{ex:rep}"))
+      (should (equal "Example (" (prettytex-migration-display "\\begin{example}"))))
     (dolist (name '("singleton" "article" "notes"))
       (dotimes (_ 2)
         (let ((argv (prettytex--timed-command
@@ -22,6 +23,8 @@
       (message "Checked %s.pdf" name))
     (with-current-buffer chapter
       (prettytex--check-files chapter)
+      (should (equal "Example 2 (" (prettytex-migration-display "\\begin{example}")))
+      (should (equal "" (prettytex-migration-display "\\label{ex:rep}")))
       (should (equal "2" (prettytex-migration-display "\\ref{ex:rep}"))))))
 
 (defun prettytex-migration-run ()

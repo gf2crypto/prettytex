@@ -16,7 +16,8 @@
   "Problems encountered while reading the current build, without running TeX.")
 
 (cl-defstruct prettytex--graph
-  files problems (visits 0) (bytes 0) (steps 0) target paths)
+  files problems (visits 0) (bytes 0) (steps 0) target paths
+  (labels (make-hash-table :test #'equal)))
 
 (defun prettytex--version (file)
   "Prefer unsaved edits over the disk version of a local FILE."
@@ -119,6 +120,10 @@ Each visit records only positions at which effective definitions change."
                (push (list name rule file pos) bindings)))
             (`(environment ,name ,props)
              (push (list (cons 'environment name) props file pos) bindings))
+            (`(label ,key)
+             (when (and (prettytex--graph-target graph) (stringp file))
+               (let ((labels (prettytex--graph-labels graph)))
+                 (puthash key (if (gethash key labels) 'ambiguous (cons file pos)) labels))))
             (`(file ,name ,ext)
              (if-let* ((child (prettytex--local-path dir name ext)))
                  (when-let* ((data (prettytex--load-node graph child path)))

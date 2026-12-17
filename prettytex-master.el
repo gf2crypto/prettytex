@@ -24,6 +24,8 @@
 (defvar-local prettytex--master-dirty nil)
 (defvar-local prettytex--master-files nil
   "Input versions used to compute the current notation, including this file.")
+(defvar-local prettytex--master-labels nil
+  "Unique source positions of literal labels in the selected build.")
 (defvar-local prettytex--build-files-function nil
   "Optional reader of build outputs given input versions.  Return files to watch.")
 
@@ -94,6 +96,8 @@
             (throw 'limit nil))
           (when (prettytex--graph-paths trial)
             (push candidate candidates)
+            ;; Used only when exactly one candidate survives discovery.
+            (setf (prettytex--graph-labels graph) (prettytex--graph-labels trial))
             (dolist (entry (prettytex--graph-files trial))
               (cl-pushnew entry (prettytex--graph-files graph) :test #'equal))
             (dolist (issue (prettytex--graph-problems trial))
@@ -217,6 +221,8 @@
                (graph (prettytex--master-resolve input)))
           (setq prettytex--last-master-input input
                 prettytex--master-files (prettytex--graph-files graph)
+                prettytex--master-labels (and prettytex-current-master
+                                              (prettytex--graph-labels graph))
                 prettytex--environments (make-hash-table :test #'equal)
                 prettytex--master-paths (prettytex--graph-paths graph)
                 prettytex-build-diagnostics (prettytex--graph-problems graph))
@@ -296,6 +302,7 @@
   (prettytex--unwatch)
   (when prettytex--master-timer (cancel-timer prettytex--master-timer))
   (setq prettytex--master-timer nil prettytex--master-paths nil prettytex--master-files nil
+        prettytex--master-labels nil
         prettytex--environment-function nil prettytex--environments nil
         prettytex-current-master nil prettytex-master-candidates nil
         prettytex-build-diagnostics nil))

@@ -7,6 +7,7 @@
 ;;; Code:
 (require 'prettytex-master)
 (require 'prettytex-environments)
+(require 'xref)
 
 (defvar reftex-label-alist)
 (defvar-local prettytex--references nil)
@@ -49,7 +50,10 @@
      ((or (gethash id table) (not number)
           (not (string-match-p (rx string-start (+ (or alnum (any ".:+/-"))) string-end) number)))
       (puthash id 'ambiguous table))
-     (t (puthash id (cons number type) table)))))
+     (t
+      (puthash id (cons number type) table)
+      (when-let* ((title (and (not cite) (prettytex--tex-title (prettytex--aux-field value 2)))))
+        (puthash (cons 'title key) title table))))))
 
 (defun prettytex--aux-path (root path)
   (when (and path (string-match-p (rx string-start (+ (in "a-zA-Z0-9_./-")) ".aux" string-end)
@@ -177,6 +181,8 @@
                        (not (memq nil numbers)))
               (concat "[" (string-join numbers ", ") "]")))
         (when-let* (((length= names 1))
+                    ((not (eq (and prettytex--master-labels
+                                   (gethash keys prettytex--master-labels)) 'ambiguous)))
                     (record (gethash (cons 'ref keys) prettytex--references))
                     (number (car-safe record)))
           (pcase kind
@@ -192,6 +198,62 @@
                                       (if (eq kind 'cref) (downcase label) label)))))
                (concat title " " (if (and (eq kind 'cref) (equal type "equation"))
                                      (concat "(" number ")") number))))))))))
+
+(defun prettytex--label-number (key pos)
+  "Return a current number only for KEY's actual definition at POS."
+  (when (and prettytex--master-labels
+             (equal (cons buffer-file-name pos) (gethash key prettytex--master-labels)))
+    (prettytex--reference-text 'ref key)))
+
+(defconst prettytex--reference-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "M-.") #'prettytex-follow-reference)
+    (define-key map [mouse-1] #'prettytex-follow-reference)
+    map))
+
+(defun prettytex--link-reference (owner key)
+  "Offer navigation only when the selected build has a unique target."
+  (let* ((target (and prettytex--master-labels (gethash key prettytex--master-labels)))
+         (title (gethash (cons 'title key) prettytex--references))
+         (hint (or (prettytex--reference-hint key) key)))
+    (when (consp target)
+      (overlay-put owner 'prettytex-target key)
+      (overlay-put owner 'keymap prettytex--reference-map)
+      (overlay-put owner 'mouse-face 'highlight)
+      (overlay-put owner 'help-echo
+                   (string-join (delq nil (list hint title (file-name-nondirectory (car target))))
+                                " · ")))))
+
+;;;###autoload
+(defun prettytex-follow-reference (&optional event)
+  "Visit the unique label of the reference at point or mouse EVENT.
+Use the standard xref history to return to the reference."
+  (interactive (list (when (mouse-event-p last-input-event) last-input-event)))
+  (when event (mouse-set-point event))
+  (let* ((key (get-char-property (point) 'prettytex-target))
+         (target (and key prettytex--master-labels (gethash key prettytex--master-labels))))
+    (unless (and (consp target) (prettytex--reference-text 'ref key)
+                 (not (prettytex--versions-changed-p prettytex--master-files))
+                 (not (prettytex--versions-changed-p prettytex--watched-files)))
+      (user-error "No current, unique PrettyTeX target here"))
+    (let* ((enable-local-eval nil)
+           (enable-local-variables :safe)
+           (buffer (find-file-noselect (car target)))
+           (pos (cdr target)))
+      ;; Verify the position even if a visiting buffer uses another encoding.
+      (unless (with-current-buffer buffer
+                (save-excursion
+                  (save-restriction
+                    (widen)
+                    (goto-char pos)
+                    (let ((case-fold-search nil))
+                      (and (looking-at prettytex-tex-label-regexp)
+                           (equal key (match-string-no-properties 1)))))))
+        (user-error "Label position changed, refresh the build"))
+      (xref-push-marker-stack)
+      (switch-to-buffer buffer)
+      (unless (<= (point-min) pos (point-max)) (widen))
+      (goto-char pos))))
 
 (provide 'prettytex-references)
 ;;; prettytex-references.el ends here

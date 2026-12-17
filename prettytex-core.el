@@ -30,6 +30,8 @@ CONFLICT checks for incompatible display properties on BEG through END."
   change-region conflict discard)
 
 (defvar-local prettytex--adapter nil)
+(defvar-local prettytex--environment-shown-hook nil
+  "Functions called with the math overlay of a rendered environment.")
 (defvar-local prettytex-display 'pretty)
 (defvar-local prettytex--cache nil)
 (defvar-local prettytex--current nil)
@@ -182,7 +184,6 @@ CONFLICT checks for incompatible display properties on BEG through END."
                             (not (prettytex--standalone-p fragment)))))
                 ((not (string-empty-p text))))
           (let ((ov (make-overlay beg end nil t nil)))
-            ;; Keep the existing property for consumers of the Org package.
             (overlay-put ov 'prettytex-math t)
             (overlay-put ov 'evaporate t)
             ;; Delimiters can have a different font and line height in each
@@ -193,7 +194,9 @@ CONFLICT checks for incompatible display properties on BEG through END."
               (when (memq (caar tree) '(rows grid-expression))
                 (overlay-put ov 'prettytex-lines (split-string text "\n")))
               (when (or prettytex-center-display (overlay-get ov 'prettytex-lines))
-                (prettytex--center ov))))
+                (prettytex--center ov)))
+            (when (eq (prettytex-fragment-kind fragment) 'environment)
+              (run-hook-with-args 'prettytex--environment-shown-hook ov)))
         (prettytex--offer fragment)))))
 
 (defun prettytex--schedule ()

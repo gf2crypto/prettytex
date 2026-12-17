@@ -6,7 +6,8 @@
 (defun prettytex-test-reference-pdf (name extra)
   (prettytex-test--write
    (concat name ".tex")
-   (concat "\\documentclass{article}\n\\usepackage{amsmath,hyperref,cleveref}\n"
+   (concat "\\documentclass{article}\n\\usepackage{amsmath,amsthm,hyperref,cleveref}\n"
+           "\\newtheorem{theorem}{Theorem}[section]\n\\newtheorem{lemma}[theorem]{Lemma}\n"
            "\\begin{document}\n"
            (when extra "\\section{First}\n\\begin{equation}x=1\\end{equation}\n")
            "\\input{part}\n\\begin{thebibliography}{9}\n"
@@ -19,9 +20,14 @@
       (should (zerop (apply #'call-process (car argv) nil nil nil (cdr argv))))))
   (with-temp-buffer
     (should (zerop (call-process "pdftotext" nil t nil "-layout" (concat name ".pdf") "-")))
-    (goto-char 1)
-    (should (re-search-forward "^ *Check: .*" nil t))
-    (replace-regexp-in-string "[ \t]+" " " (string-trim (match-string 0)))))
+    (mapcar
+     (lambda (regexp)
+       (goto-char 1)
+       (should (re-search-forward regexp nil t))
+       (replace-regexp-in-string "[ \t]+" " " (string-trim (match-string 1))))
+     '("^ *\\(Check: .*\\)" "^ *\\(Theorem .*\\.\\) First\\."
+       "^ *\\(Lemma .*\\.\\) Second\\." "x *= *0 +\\(([0-9.]+)\\)"
+       "^ *\\(Objects: .*\\)"))))
 
 (ert-deftest prettytex-real-reference-builds ()
   (prettytex-test-project
@@ -29,9 +35,12 @@
       (prettytex-test--write
        "part.tex"
        (concat "\\section{Codes}\\label{sec:codes}\n"
+               "\\begin{theorem}[Upper bound]\\label{thm:x}First.\\end{theorem}\n"
+               "\\begin{lemma}\n\\label{lem:x}Second.\\end{lemma}\n"
                "\\begin{equation}\\label{eq:x}x=0\\end{equation}\n"
                "Check: \\ref{sec:codes}, \\eqref{eq:x}, \\cref{sec:codes}, "
-               "\\autoref{sec:codes}, \\cite{code}.\n"))
+               "\\autoref{sec:codes}, \\cite{code}.\n\n"
+               "Objects: Theorem~\\ref{thm:x}, Lemma~\\ref{lem:x}.\n"))
       (let ((a (prettytex-test-reference-pdf "article" nil))
             (b (prettytex-test-reference-pdf "notes" t)))
         (message "PDFs %S %S" a b)
@@ -44,9 +53,17 @@
             (let ((shown (mapcar (lambda (k) (car (prettytex-test-markup k)))
                                  '(ref eqref cref autoref cite))))
               (should-not (memq nil shown))
-              (should (equal (cdr pair) (concat "Check: " (string-join shown ", ") ".")))))
+              (should (equal (cdr pair)
+                             (list (concat "Check: " (string-join shown ", ") ".")
+                                   (car (prettytex-test-markup "theorem"))
+                                   (car (prettytex-test-markup "lemma"))
+                                   (car (prettytex-test-equation-tags))
+                                   (apply #'format "Objects: Theorem %s, Lemma %s."
+                                          (cdr (prettytex-test-markup 'ref))))))))
           (delete-file "article.aux")
           (prettytex--check-files (current-buffer))
+          (should (equal (car (prettytex-test-markup "lemma")) "Lemma."))
+          (should-not (prettytex-test-equation-tags))
           (dolist (kind '(ref eqref autoref cref cite))
             (should-not (prettytex-test-markup kind))))))))
 

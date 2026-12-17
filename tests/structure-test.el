@@ -563,5 +563,191 @@
       (jit-lock-fontify-now)
       (should (equal (prettytex-test-math) '("B"))))))
 
+(defun prettytex-test-equation-tags ()
+  "Read numbers attached to existing formula overlays in source order."
+  (jit-lock-fontify-now)
+  (delq nil
+        (mapcar (lambda (ov)
+                  (when (overlay-get ov 'prettytex-math)
+                    (when-let* ((tag (overlay-get ov 'after-string)))
+                      (string-trim (substring-no-properties tag)))))
+                (sort (overlays-in 1 (point-max))
+                      (lambda (a b) (< (overlay-start a) (overlay-start b)))))))
+
+(ert-deftest prettytex-structure-numbered-heading ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\n\\newtheorem{thm}{Теорема}[section]\n"
+              "\\newtheorem{lem}[thm]{Лемма}\n\\begin{document}\n"
+              "\\begin{thm}[Граница]\n  \\label{thm:x}\nText.\n\nMore.\n\\end{thm}\n"
+              "\\begin{lem}% note\n\\label{lem:x}A\\end{lem}\n"
+              "See~\\ref{thm:x} and~\\ref{lem:x}.\n\\end{document}\n"))
+    (prettytex-test--write "main.aux"
+      (concat "\\newlabel{thm:x}{{3.2}{5}{Граница}{thm.3.2}{}}\n"
+              "\\newlabel{lem:x}{{3.3}{5}{}{thm.3.3}{}}\n"))
+    (with-current-buffer (prettytex-test--open "main.tex")
+      (let ((source (buffer-string)) (history buffer-undo-list))
+        (prettytex-latex-appearance-mode 1)
+        (search-forward "\\label{thm:x}")
+        (let ((pos (line-beginning-position)))
+          (goto-char 1)
+          (prettytex--structure-fontify pos (1+ pos))
+          (should (equal (get-char-property (+ 2 pos) 'display) ""))
+          (should (equal (prettytex-test-markup "thm") '("Теорема 3.2 (Граница)." "")))
+          (should (equal (prettytex-test-markup "lem") '("Лемма 3.3." "")))
+          (should (equal (prettytex-test-markup 'ref) '("3.2" "3.3")))
+          (should (equal (prettytex-test-markup 'label) '("" "")))
+          (goto-char pos)
+          (end-of-line)
+          (prettytex--structure-move)
+          (should-not (get-char-property (+ 2 pos) 'display))
+          (search-forward "See~")
+          (prettytex--structure-move)
+          (should (equal (get-char-property (+ 2 pos) 'display) ""))
+          (backward-char)
+          (prettytex--structure-move)
+          (should (equal (get-char-property (point) 'display) "\u00a0"))
+          (forward-char 2)
+          (prettytex--structure-move)
+          (should-not (get-char-property (- (point) 2) 'display))
+          (should (string-search "Граница" (get-char-property (point) 'help-echo)))
+          (goto-char 1)
+          (prettytex--structure-move)
+          (should (eq history buffer-undo-list))
+          (should-not (buffer-modified-p))
+          (should (equal source (buffer-string)))
+          (goto-char (point-max))
+          (insert " ")
+          (should-not (prettytex-test-markup 'ref))
+          (should (equal (car (prettytex-test-markup "thm")) "Теорема (Граница)."))
+          (should (equal (car (prettytex-test-markup 'label)) "‹thm:x›")))))))
+
+(ert-deftest prettytex-structure-uncertain-numbers ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\n\\newtheorem*{note}{Note}\n\\begin{document}\n"
+              "\\begin{note}\\label{n}X\\end{note}\n\\begin{lemma*}\\label{s}X\\end{lemma*}\n"
+              "\\begin{proof}\\label{p}X\\end{proof}\n"
+              "\\begin{lemma}Body \\label{late}\\end{lemma}\n"
+              "\\begin{theorem}\\label{a}X\\end{theorem}\n"
+              "\\begin{theorem}\\label{b}X\\end{theorem}\n"
+              "\\label{b}See \\ref{b}.\n\\end{document}\n"))
+    (prettytex-test--write "main.aux"
+      (concat (mapconcat (lambda (key) (format "\\newlabel{%s}{{4}{1}}" key))
+                         '("n" "s" "p" "late" "b") "\n")
+              "\n\\newlabel{a}{{3}{1}{}{section.3}{}}\n"))
+    (with-current-buffer (prettytex-test--open "main.tex")
+      (prettytex-latex-appearance-mode 1)
+      (dolist (name '("note" "lemma*" "proof" "lemma" "theorem"))
+        (should-not (string-match-p "[0-9]" (car (prettytex-test-markup name)))))
+      (should-not (member "" (prettytex-test-markup 'label)))
+      (should-not (prettytex-test-markup 'ref)))))
+
+(ert-deftest prettytex-structure-equation-number-lifecycle ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\n\\begin{document}\n"
+              "\\begin{equation}\nx=1\\label{eq:x}\n\\end{equation}\n"
+              "\\begin{equation*}\\label{eq:y}y=2\\end{equation*}\n"
+              "See~\\eqref{eq:x}.\n\\end{document}\n"))
+    (prettytex-test--write "main.aux" "\\newlabel{eq:x}{{3.4}{1}}\n\\newlabel{eq:y}{{3.5}{1}}\n")
+    (with-current-buffer (prettytex-test--open "main.tex")
+      (let ((source (buffer-string)))
+        (jit-lock-fontify-now)
+        (prettytex-latex-appearance-mode 1)
+        (should (equal (prettytex-test-equation-tags) '("(3.4)")))
+        (should (equal (prettytex-test-markup 'eqref) '("(3.4)")))
+        (search-forward "x=1")
+        (prettytex--move)
+        (should-not (prettytex-test-equation-tags))
+        (goto-char 1)
+        (prettytex--move)
+        (should (equal (prettytex-test-equation-tags) '("(3.4)")))
+        (cl-letf (((symbol-function 'prettytex--parse)
+                   (lambda (&rest _) (ert-fail "Unexpected second parse"))))
+          (prettytex-test--write "main.aux" "\\newlabel{eq:x}{{17}{1}}\n")
+          (prettytex--check-files (current-buffer))
+          (should (equal (prettytex-test-equation-tags) '("(17)")))
+          (prettytex-latex-appearance-mode -1)
+          (should-not (prettytex-test-equation-tags)))
+        (prettytex-latex-appearance-mode 1)
+        (should (equal (prettytex-test-equation-tags) '("(17)")))
+        (prettytex-set-display 'source)
+        (should-not (prettytex-test-equation-tags))
+        (prettytex-set-display 'pretty)
+        (should (equal (prettytex-test-equation-tags) '("(17)")))
+        (should (equal source (buffer-string)))
+        (delete-file "main.aux")
+        (prettytex--check-files (current-buffer))
+        (should-not (prettytex-test-equation-tags))))))
+
+(ert-deftest prettytex-structure-equation-window ()
+  (skip-unless (display-graphic-p))
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\n\\begin{document}\n"
+              "\\begin{equation}\\label{eq:x}x=1\\end{equation}\n"
+              "See~\\eqref{eq:x}.\n\\end{document}\n"))
+    (prettytex-test--write "main.aux" "\\newlabel{eq:x}{{3.4}{1}}\n")
+    (save-window-excursion
+      (switch-to-buffer (prettytex-test--open "main.tex"))
+      (prettytex-latex-appearance-mode 1)
+      (prettytex-select-profile 'paper)
+      (jit-lock-fontify-now)
+      (redisplay t)
+      (let* ((ov (cl-find-if (lambda (item) (overlay-get item 'prettytex-math))
+                             (overlays-in 1 (point-max))))
+             (size (window-text-pixel-size nil (overlay-start ov) (1+ (overlay-end ov))))
+             (width (window-body-width nil t)))
+        (message "Tagged equation width %d in %d px" (car size) width)
+        (should (< (* 0.8 width) (car size) (1+ width))))
+      (let* ((ref (car (prettytex-test-markers 'eqref)))
+             (where (posn-at-point (overlay-start ref))))
+        (should where)
+        (should (eq (lookup-key (overlay-get ref 'keymap) [mouse-1])
+                    #'prettytex-follow-reference))
+        (prettytex-follow-reference (list 'mouse-1 where))
+        (should (looking-at-p (regexp-quote "\\label{eq:x}")))
+        (xref-go-back)
+        (goto-char 1))
+      (search-forward "\\eqref{")
+      (prettytex--structure-move)
+      (let ((origin (point)))
+        (execute-kbd-macro (kbd "M-."))
+        (should (looking-at-p (regexp-quote "\\label{eq:x}")))
+        (execute-kbd-macro (kbd "M-,"))
+        (should (= (point) origin))))))
+
+(ert-deftest prettytex-structure-follow-selected-build ()
+  (prettytex-test-project
+    (prettytex-test--write "part.tex" "See~\\ref{thm:x}.\n")
+    (dolist (name '("a" "b"))
+      (prettytex-test--write (concat name ".tex")
+        (concat "\\documentclass{article}\n\\begin{document}\n% \\label{thm:x}\n"
+                "\\verb|\\label{thm:x}|\n\\begin{theorem}\\label{thm:x}X\\end{theorem}\n"
+                "\\input{part}\n\\end{document}\n"))
+      (prettytex-test--write (concat name ".aux")
+        (format "\\newlabel{thm:x}{{%s}{1}}\n" (if (equal name "a") "1" "2"))))
+    (save-window-excursion
+      (let ((part (prettytex-test--open "part.tex")))
+        (switch-to-buffer part)
+        (prettytex-latex-appearance-mode 1)
+        (should-error (prettytex-follow-reference) :type 'user-error)
+        (dolist (name '("a" "b"))
+          (goto-char 1)
+          (prettytex-select-master name)
+          (should (equal (prettytex-test-markup 'ref) (if (equal name "a") '("1") '("2"))))
+          (search-forward "\\ref{")
+          (prettytex--structure-move)
+          (let ((pos (point)))
+            (should (eq (key-binding (kbd "M-.")) #'prettytex-follow-reference))
+            (call-interactively #'prettytex-follow-reference)
+            (cl-pushnew (current-buffer) prettytex-test--buffers)
+            (should (equal buffer-file-name (expand-file-name (concat name ".tex") prettytex-test--root)))
+            (should (looking-at-p (regexp-quote "\\label{thm:x}X")))
+            (xref-go-back)
+            (should (eq part (current-buffer)))
+            (should (= (point) pos))))))))
+
 (provide 'structure-test)
 ;;; structure-test.el ends here

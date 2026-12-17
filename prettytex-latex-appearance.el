@@ -17,6 +17,7 @@
 (defvar prettytex-latex-appearance-mode)
 (defvar-local prettytex--revealed-command nil)
 (defvar-local prettytex--reference-overlays nil)
+(defvar-local prettytex--numbered-equations nil)
 (defvar-local prettytex--proof-ends nil)
 (defvar-local prettytex--proof-dirty nil)
 
@@ -79,6 +80,10 @@
     (setq prettytex--proof-ends (delq owner prettytex--proof-ends)))
   (when (overlay-get owner 'prettytex-reference)
     (setq prettytex--reference-overlays (delq owner prettytex--reference-overlays)))
+  (when-let* ((peer (overlay-get owner 'prettytex-peer)) ((overlay-buffer peer)))
+    (overlay-put peer 'prettytex-peer nil)
+    (jit-lock-refontify (overlay-start peer) (overlay-end peer))
+    (prettytex--structure-drop peer))
   (dolist (part (overlay-get owner 'prettytex-parts)) (delete-overlay part))
   (delete-overlay owner))
 
@@ -89,7 +94,53 @@
       (jit-lock-refontify (overlay-start ov) (overlay-end ov))
       (prettytex--structure-drop ov))))
 
+(defun prettytex--clear-equation-numbers ()
+  (when prettytex--numbered-equations
+    (maphash (lambda (ov _)
+               (when (overlay-buffer ov)
+                 (overlay-put ov 'after-string nil)
+                 (overlay-put ov 'help-echo nil)))
+             prettytex--numbered-equations)
+    (setq prettytex--numbered-equations nil)))
+
+(defun prettytex--equation-label (end)
+  "Read one literal equation label between point and END."
+  (let ((case-fold-search nil))
+    (when-let* (((looking-at-p (rx "\\begin" (* blank) "{equation}")))
+                ((re-search-forward prettytex-tex-label-regexp end t))
+                (key (match-string-no-properties 1))
+                (number (prettytex--label-number key (match-beginning 0)))
+                ((not (search-forward "\\label" end t))))
+      (let ((type (cdr-safe (gethash (cons 'ref key) prettytex--references))))
+        (when (or (not type) (equal type "equation"))
+          (cons key (concat "(" number ")")))))))
+
+(defun prettytex--number-equation (ov)
+  "Attach a confirmed number to OV without changing the rendered math."
+  (when (and prettytex--references (memq 'references prettytex-latex-appearance-features)
+             (not (overlay-get ov 'after-string))
+             (<= (point-min) (overlay-start ov) (overlay-end ov) (point-max)))
+    (save-match-data
+      (save-excursion
+        (goto-char (overlay-start ov))
+        (when-let* ((end (overlay-end ov))
+                    (entry (save-excursion (prettytex--equation-label end))))
+          (let* ((tag (cdr entry))
+                 (alone (and (progn (skip-chars-backward " \t") (bolp))
+                             (progn (goto-char end) (looking-at-p "[ \t]*$"))))
+                 (gap (if alone
+                          (propertize " " 'display
+                                      (list 'space :align-to (list '- 'right (1+ (length tag)))))
+                        "  ")))
+            (unless prettytex--numbered-equations
+              (setq prettytex--numbered-equations (make-hash-table :test #'eq :weakness 'key)))
+            (puthash ov t prettytex--numbered-equations)
+            (overlay-put ov 'help-echo (car entry))
+            (overlay-put ov 'after-string
+                         (concat gap (propertize tag 'face 'prettytex-number-face)))))))))
+
 (defun prettytex--structure-clear ()
+  (prettytex--clear-equation-numbers)
   (setq prettytex--revealed-command nil prettytex--reference-overlays nil
         prettytex--proof-ends nil prettytex--proof-dirty nil)
   (save-restriction
@@ -136,7 +187,7 @@ overlay's exclusive end.  Never cross a newline to find its owner."
          (and (overlay-get ov 'prettytex-structure)
               (save-excursion
                 (goto-char (overlay-start ov))
-                (looking-at-p (rx "\\" (or "begin" "end" "title" "author" "date")
+                (looking-at-p (rx "\\" (or "begin" "end" "title" "author" "date" "label")
                                   (not (in "a-zA-Z@")))))))
        (overlays-at (point))))))
 
@@ -230,6 +281,12 @@ overlay's exclusive end.  Never cross a newline to find its owner."
                                                      (if label 'shadow 'link))))
       (overlay-put owner 'help-echo (or (prettytex--reference-hint key) key))
       (unless label
+        (unless (eq kind 'cite)
+          (prettytex--link-reference owner key)
+          (when (and (eq (char-before beg) ?~) (not (TeX-escaped-p (1- beg)))
+                     (not (get-char-property (1- beg) 'display))
+                     (not (prettytex-latex--conflict (1- beg) beg)))
+            (prettytex--structure-part owner (1- beg) beg "\u00a0")))
         (overlay-put owner 'prettytex-reference t)
         (push owner prettytex--reference-overlays)))))
 
@@ -318,6 +375,55 @@ overlay's exclusive end.  Never cross a newline to find its owner."
           (unless (prettytex-latex--protected-p (match-beginning 0)) (setq mark nil)))))
     mark))
 
+(defun prettytex--heading-label (name rule close)
+  "Recognize a literal label immediately after a numbered heading.
+The anchor may name a shared counter rather than the environment."
+  (when (and prettytex--references (memq 'references prettytex-latex-appearance-features)
+             (not (or (plist-get rule :proof) (string-suffix-p "*" name)))
+             (or (plist-get rule :numbered) (not (plist-member rule :numbered))))
+    (save-excursion
+      (prettytex-latex--skip-space)
+      (when (and (< (point) close)
+                 (looking-at prettytex-tex-label-regexp)
+                 (<= (match-end 0) close))
+        (let* ((key (match-string-no-properties 1))
+               (beg (point)) (end (match-end 0))
+               (number (prettytex--label-number key beg))
+               (anchor (cdr-safe (gethash (cons 'ref key) prettytex--references))))
+          (when (and number
+                     (or (null anchor) (equal anchor name)
+                         (equal anchor (plist-get rule :sibling))
+                         (equal anchor (plist-get rule :wrap))
+                         (and (not (plist-member rule :numbered))
+                              (prettytex--block-role anchor)
+                              (not (equal anchor "proof"))))
+                     (not (prettytex-latex--conflict beg end)))
+            (list key number beg end)))))))
+
+(defun prettytex--structure-heading (beg inside close name rule bounds listp)
+  "Render the title and label as separate, independently editable commands."
+  (let* ((label (unless listp (prettytex--heading-label name rule close)))
+         (face (plist-get rule :face))
+         (title (concat (plist-get rule :title) (when label (concat " " (cadr label)))))
+         (note (plist-get rule :default))
+         (owner
+          (if bounds
+              (prettytex--structure-argument beg (point) name (car bounds) (cdr bounds)
+                                            (concat title " (") ")." face)
+            (prettytex--structure-replace
+             beg inside name
+             (if listp "" (concat title (when (and note (not (string-empty-p note)))
+                                          (concat " (" note ")")) "."))
+             face))))
+    (when (and label owner)
+      (overlay-put owner 'help-echo (car label))
+      (overlay-put owner 'prettytex-reference t)
+      (push owner prettytex--reference-overlays)
+      (when-let* ((hidden (prettytex--structure-replace (nth 2 label) (nth 3 label) 'label "")))
+        (overlay-put hidden 'help-echo (car label))
+        (overlay-put hidden 'prettytex-peer owner)
+        (overlay-put owner 'prettytex-peer hidden)))))
+
 (defun prettytex--structure-environment (beg)
   (when (> (length prettytex-latex--pairs) 0)
     (let* ((index (prettytex--checkpoint prettytex-latex--pairs beg))
@@ -337,22 +443,12 @@ overlay's exclusive end.  Never cross a newline to find its owner."
                    (present (and argument
                                  (save-excursion (skip-chars-forward " \t\n" close)
                                                  (eq (char-after) (if optional ?\[ ?{)))))
-                   (bounds (when present (prettytex--structure-group optional)))
-                   (face (plist-get rule :face))
-                   (title (plist-get rule :title)))
+                   (bounds (when present (prettytex--structure-group optional))))
               (when (and (or (and bounds (<= (point) close))
                              (and (not present) (not (eq argument 'required))))
                          (not (and listp (looking-at-p "[ \t]*\\["))))
                 (if (= beg open)
-                    (if bounds
-                        (prettytex--structure-argument beg (point) name (car bounds) (cdr bounds)
-                                                       (concat title " (") ")." face)
-                      (let ((note (plist-get rule :default)))
-                        (prettytex--structure-replace
-                         beg inside name
-                         (if listp "" (concat title (when (and note (not (string-empty-p note)))
-                                                     (concat " (" note ")")) "."))
-                         face)))
+                    (prettytex--structure-heading beg inside close name rule bounds listp)
                   (let ((value (prettytex--environment-end rule inside close)))
                     (unless (eq value 'source)
                       (when-let* ((owner (prettytex--structure-replace
@@ -368,6 +464,18 @@ overlay's exclusive end.  Never cross a newline to find its owner."
     (when (memq feature prettytex-latex-appearance-features)
       (prettytex--structure-replace beg (line-end-position) feature nil
                                     (alist-get feature prettytex-latex-comment-faces)))))
+
+(defun prettytex--label-heading-p (beg)
+  "Handle a JIT pass starting on the label line before its heading."
+  (when (and prettytex--references (memq 'references prettytex-latex-appearance-features)
+             (> (length prettytex-latex--pairs) 0))
+    (let* ((i (prettytex--checkpoint prettytex-latex--pairs beg))
+           (entry (aref prettytex-latex--pairs i))
+           (open (car entry)))
+      (when (and (= open (nth 2 entry)) (<= (point-min) open) (< open beg)
+                 (not (invisible-p open)) (not (get-char-property open 'display)))
+        (save-excursion (prettytex--structure-environment open)))
+      (get-char-property beg 'prettytex-peer))))
 
 (defun prettytex--structure-at (beg name)
   (let* ((props (or (cdr (assoc name prettytex-text-command-rules))
@@ -389,6 +497,7 @@ overlay's exclusive end.  Never cross a newline to find its owner."
        ((equal name "%") (prettytex--structure-comment beg))
        ((member name '("begin" "end")) (prettytex--structure-environment beg))
        ((eq (plist-get props :kind) 'item) (prettytex--structure-item beg name))
+       ((and (equal name "label") (prettytex--label-heading-p beg)) nil)
        (t
         (save-restriction
           (narrow-to-region (point-min) (save-excursion (prettytex-latex--finish)))
@@ -398,6 +507,10 @@ overlay's exclusive end.  Never cross a newline to find its owner."
 (defun prettytex--structure-fontify (from to)
   (when (and prettytex-latex-appearance-mode (memq prettytex-display '(pretty hybrid)))
     (prettytex--fold-update)
+    ;; Math can predate appearance mode or a newly written AUX file.
+    (when prettytex--references
+      (dolist (ov (overlays-in from to))
+        (when (overlay-get ov 'prettytex-math) (prettytex--number-equation ov))))
     (save-match-data
       (save-excursion
         (let ((case-fold-search nil))
@@ -431,9 +544,16 @@ overlay's exclusive end.  Never cross a newline to find its owner."
     (save-match-data
       (save-excursion
         (when prettytex--references
-          (setq prettytex--references nil)
-          (mapc #'prettytex--structure-drop prettytex--reference-overlays)
-          (setq prettytex--reference-overlays nil))
+          (prettytex--clear-equation-numbers)
+          (let ((old prettytex--reference-overlays))
+            (setq prettytex--references nil prettytex--reference-overlays nil)
+            (dolist (owner old)
+              (when (overlay-buffer owner)
+                ;; Plain references revert to source by dropping the owner.
+                ;; Headings need another pass to show the unnumbered title.
+                (when (overlay-get owner 'prettytex-peer)
+                  (jit-lock-refontify (overlay-start owner) (overlay-end owner)))
+                (prettytex--structure-drop owner)))))
         (let ((from (progn (goto-char beg) (line-beginning-position)))
               (to (progn (goto-char end) (line-end-position))))
           (prettytex--structure-discard from to)
@@ -473,6 +593,7 @@ overlay's exclusive end.  Never cross a newline to find its owner."
       (prettytex--fold-stop))
     (add-hook 'before-change-functions #'prettytex--structure-before-change nil t)
     (add-hook 'prettytex--before-refresh-hook #'prettytex--structure-clear nil t)
+    (add-hook 'prettytex--environment-shown-hook #'prettytex--number-equation nil t)
     (add-hook 'prettytex-latex--yield-hook #'prettytex--structure-discard nil t)
     (add-hook 'after-change-functions #'prettytex--structure-change 85 t)
     (add-hook 'post-command-hook #'prettytex--structure-move 85 t)
@@ -485,6 +606,7 @@ overlay's exclusive end.  Never cross a newline to find its owner."
     (remove-hook 'before-change-functions #'prettytex--structure-before-change t)
     (setq prettytex-latex--pairs [])
     (remove-hook 'prettytex--before-refresh-hook #'prettytex--structure-clear t)
+    (remove-hook 'prettytex--environment-shown-hook #'prettytex--number-equation t)
     (remove-hook 'prettytex-latex--yield-hook #'prettytex--structure-discard t)
     (remove-hook 'after-change-functions #'prettytex--structure-change t)
     (remove-hook 'post-command-hook #'prettytex--structure-move t)

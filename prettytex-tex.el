@@ -3,6 +3,10 @@
 (require 'cl-lib)
 (require 'subr-x)
 
+(defconst prettytex-tex-label-regexp
+  (rx "\\label" (* (any " \t\r\n")) "{" (group (+ (or alnum (any ":._/-")))) "}")
+  "A literal label whose key is captured in group 1.")
+
 (defconst prettytex-tex-declaration-regexp
   (rx "\\" (group (or "newcommand" "renewcommand" "providecommand" "DeclareMathOperator"
                       "def" "DeclareRobustCommand" "NewDocumentCommand"))
@@ -124,7 +128,8 @@
                                (group (+ (not (any "{}")))) "}" (? "\\quad") string-end) open))
         (let ((style (match-string 1 open)))
           (when-let* ((title (prettytex--tex-title (match-string 2 open))))
-            (list :title (string-remove-suffix "." title) :style style :argument nil))))))))
+            (list :title (string-remove-suffix "." title) :style style
+                  :numbered nil :argument nil))))))))
 
 (defun prettytex--tex-environment (kind)
   "Consume a declaration, returning (NAME . PROPS) or a blocked binding."
@@ -181,7 +186,7 @@
                          (regexp
                           (regexp-opt
                            (append '("fi" "begin" "end" "begingroup" "endgroup"
-                                     "bgroup" "egroup" "SetKwFunction")
+                                     "bgroup" "egroup" "SetKwFunction" "label")
                                    prettytex--tex-input-forms prettytex--tex-environment-forms
                                    prettytex--tex-macro-forms))))))))
   "Find possible declarations without allocating the names of math commands.")
@@ -214,6 +219,10 @@ Never interpret code in SOURCE."
            ((looking-at-p (rx (in "a-zA-Z@"))))
            ((equal kind "fi") (setq conditional (max 0 (1- conditional))))
            ((> conditional 0))
+           ((and located (equal kind "label"))
+            (when (save-excursion (goto-char pos) (looking-at prettytex-tex-label-regexp))
+              (push (list pos 'label (match-string-no-properties 1)) events)
+              (goto-char (match-end 0))))
            ((and located (member kind '("begingroup" "endgroup" "bgroup" "egroup")))
             (push (list pos (if (string-prefix-p "b" kind) 'enter 'leave) "group") events))
            ((and located (member kind '("begin" "end")))
