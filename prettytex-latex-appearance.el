@@ -26,6 +26,10 @@
 (defvar-local prettytex--proof-ends nil)
 (defvar-local prettytex--proof-dirty nil)
 
+(defface prettytex-reference-face '((t :inherit (link default)))
+  "Resolved references and citations in the body font."
+  :group 'prettytex)
+
 (defcustom prettytex-latex-appearance-features (copy-sequence prettytex--latex-full-features)
   "Groups of visual rules enabled by the LaTeX appearance mode."
   :type '(set (const text) (const headings) (const metadata) (const preamble)
@@ -162,7 +166,7 @@
                     (propertize " " 'display
                                 (list 'space :align-to (list '- 'right (1+ (string-width tag)))))
                   "  ")))
-      (add-face-text-property 0 (length tag) 'prettytex-number-face t tag)
+      (add-face-text-property 0 (length tag) 'default t tag)
       (concat gap tag))))
 
 (defun prettytex--algorithm-number (key pos type)
@@ -356,6 +360,12 @@ overlay's exclusive end.  Never cross a newline to find its owner."
   (prettytex--structure-discard beg end)
   (jit-lock-refontify beg end))
 
+(defun prettytex--reference-display (value)
+  "Style VALUE without changing the AUX table or the previous-build marker."
+  (let ((text (copy-sequence value)))
+    (add-face-text-property 0 (length text) 'prettytex-reference-face t text)
+    text))
+
 (defun prettytex--cref-list (beg keys)
   "Keep a list editable as one command, with one link per resolved key."
   (let* ((names (split-string keys "," nil "[ \t]+"))
@@ -368,7 +378,8 @@ overlay's exclusive end.  Never cross a newline to find its owner."
           (while names
             (let* ((key (pop names))
                    (stop (if names (1- (search-forward "," end)) end))
-                   (part (prettytex--structure-part owner start stop (pop values) 'link)))
+                   (part (prettytex--structure-part
+                          owner start stop (prettytex--reference-display (pop values)))))
               (prettytex--link-reference part key)
               (setq start stop)))))
       owner)))
@@ -377,11 +388,12 @@ overlay's exclusive end.  Never cross a newline to find its owner."
   (let* ((key (buffer-substring-no-properties (car bounds) (cdr bounds)))
          (label (eq kind 'label))
          (multiple (and (eq kind 'cref) (string-search "," key)))
-         (value (unless multiple
-                  (if label (concat "‹" key "›") (prettytex--reference-text kind key))))
+         (value (cond (multiple nil)
+                      (label (propertize (concat "‹" key "›") 'face 'prettytex-label-face))
+                      (t (when-let* ((text (prettytex--reference-text kind key)))
+                           (prettytex--reference-display text)))))
          (owner (if multiple (prettytex--cref-list beg key)
-                  (and value (prettytex--structure-replace beg (point) kind value
-                                                           (if label 'shadow 'link))))))
+                  (and value (prettytex--structure-replace beg (point) kind value)))))
     (when owner
       (unless multiple
         (overlay-put owner 'help-echo (or (prettytex--reference-hint key) key)))

@@ -213,7 +213,8 @@ Leave unspecified families alone."
     org-meta-line org-block-begin-line org-block-end-line))
 
 (defconst prettytex--latex-code-faces
-  '(font-latex-verbatim-face font-latex-math-face font-latex-sedate-face))
+  '(font-latex-verbatim-face font-latex-math-face font-latex-sedate-face
+    prettytex-label-face))
 
 (defun prettytex--heading-faces ()
   "Return the heading faces used in this buffer."

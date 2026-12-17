@@ -36,6 +36,11 @@
 (declare-function prettytex--master-rebuild "prettytex-master" ())
 (declare-function prettytex-org--refresh-preamble "prettytex-org-auto" ())
 
+;; The typography preset can be applied before the LaTeX markup is loaded.
+(defface prettytex-label-face '((t :inherit (shadow fixed-pitch default) :height 0.8))
+  "Compact label keys displayed in place of LaTeX label commands."
+  :group 'prettytex)
+
 (defcustom prettytex-org-default-display 'pretty
   "Initial math display for Org buffers opened with `prettytex-setup'.
 Hybrid requires explicit trust before it can request a preview."
