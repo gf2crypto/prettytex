@@ -749,5 +749,127 @@
             (should (eq part (current-buffer)))
             (should (= (point) pos))))))))
 
+(defconst prettytex-test-extra-environments
+  '(("statement" "Утверждение" "Statement" prettytex-statement-face)
+    ("assertion" "Утверждение" "Assertion" prettytex-assertion-face)
+    ("task" "Задача" "Task" prettytex-task-face)
+    ("exercise" "Упражнение" "Exercise" prettytex-exercise-face)))
+
+(ert-deftest prettytex-structure-extra-org-roles ()
+  (require 'prettytex-org-appearance)
+  (dolist (language '(ru en))
+    (with-temp-buffer
+      (org-mode)
+      (insert (format "#+language: %s\n\n" language))
+      (dolist (entry prettytex-test-extra-environments)
+        (dolist (suffix '("" "*"))
+          (let ((name (concat (car entry) suffix)))
+            (insert (format "#+begin_%s\nText.\n#+end_%s\n\n" name name)))))
+      (insert "#+begin_src text\n#+begin_task\nIgnored.\n#+end_task\n#+end_src\n")
+      (goto-char 1)
+      (prettytex-org-appearance-mode 1)
+      (jit-lock-fontify-now)
+      (dolist (entry prettytex-test-extra-environments)
+        (dotimes (_ 2)
+          (search-forward (concat "#+begin_" (car entry)))
+          (let ((label (get-char-property (line-beginning-position) 'display)))
+            (should (equal label (concat (nth (if (eq language 'ru) 1 2) entry) ".")))
+            (should (eq (get-text-property 0 'face label) (nth 3 entry))))
+          (search-forward "#+end_")
+          (should (equal (get-char-property (line-beginning-position) 'display) ""))))
+      (search-forward "#+begin_task")
+      (should-not (get-char-property (point) 'display))
+      (prettytex-org-appearance-mode -1))))
+
+(ert-deftest prettytex-structure-org-note-and-export ()
+  (require 'prettytex-org-appearance)
+  (require 'ox-latex)
+  (with-temp-buffer
+    (org-mode)
+    (insert "#+language: ru\n\n#+attr_latex: :options [Вес слова]\n"
+            "#+name: ex:weight\n#+begin_exercise\nText.\n#+end_exercise\n\n"
+            "#+attr_latex: :options [a][b]\n#+begin_task\nText.\n#+end_task\n")
+    (goto-char 1)
+    (buffer-enable-undo)
+    (set-buffer-modified-p nil)
+    (let* ((org-export-use-babel nil) (org-latex-prefer-user-labels t)
+           (source (buffer-string)) (export (org-export-as 'latex nil nil t))
+           (history buffer-undo-list))
+      (should (string-search "\\begin{exercise}[Вес слова]" export))
+      (prettytex-org-appearance-mode 1)
+      (jit-lock-fontify-now)
+      (search-forward "#+begin_exercise")
+      (let ((pos (line-beginning-position)))
+        (should (equal (get-char-property pos 'display) "Упражнение (Вес слова)."))
+        (prettytex-org--appearance-move)
+        (should-not (get-char-property pos 'display))
+        (forward-line)
+        (prettytex-org--appearance-move)
+        (should (equal (get-char-property pos 'display) "Упражнение (Вес слова).")))
+      (search-forward "#+begin_task")
+      (should (equal (get-char-property (line-beginning-position) 'display) "Задача."))
+      (should (eq history buffer-undo-list))
+      (search-backward "слова")
+      (insert "кодового ")
+      (undo-boundary)
+      (jit-lock-fontify-now)
+      (search-forward "#+begin_exercise")
+      (should (equal (get-char-property (line-beginning-position) 'display)
+                     "Упражнение (Вес кодового слова)."))
+      (undo-only 1)
+      (should (equal export (org-export-as 'latex nil nil t)))
+      (prettytex-org-appearance-mode -1)
+      (should (equal source (buffer-string)))
+      (should-not (buffer-modified-p)))))
+
+(ert-deftest prettytex-structure-extra-latex-roles ()
+  (dolist (language '(en ru))
+    (let ((prettytex-block-language language))
+      (prettytex-test-latex
+          (concat "Start.\n"
+                  (mapconcat (lambda (entry)
+                               (let ((name (car entry)))
+                                 (format "\\begin{%s}[Note]X\\end{%s}\n\\begin{%s*}Y\\end{%s*}"
+                                         name name name name)))
+                             prettytex-test-extra-environments "\n")
+                  "\n% \\begin{task}X\\end{task}\n\\verb|\\begin{exercise}Y\\end{exercise}|\n")
+        (prettytex-latex-appearance-mode 1)
+        (dolist (entry prettytex-test-extra-environments)
+          (let ((name (car entry)) (title (nth (if (eq language 'ru) 1 2) entry)))
+            (should (equal (prettytex-test-markup name) (list (concat title " (Note).") "")))
+            (should (equal (prettytex-test-markup (concat name "*")) (list (concat title ".") "")))
+            (should (eq (get-char-property (overlay-start (car (prettytex-test-markers name))) 'face)
+                        (nth 3 entry)))))
+        (prettytex-disable)))))
+
+(ert-deftest prettytex-structure-extra-declared-roles ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\n\\newtheorem{statement}{\\translate{Statement}}\n"
+              "\\newtheorem{assertion}[statement]{Fact}\n"
+              "\\declaretheorem[numbered=no,name={\\translate{Task}}]{task}\n"
+              "\\newtheorem*{exercise}{Exercise}\n\\begin{document}\n"
+              "\\begin{statement}\\label{s}Text.\\end{statement}\n"
+              "\\begin{assertion}[Check]\\label{a}Text.\\end{assertion}\n"
+              "\\begin{task}\\label{t}Text.\\end{task}\n"
+              "\\begin{exercise}\\label{e}Text.\\end{exercise}\n\\end{document}\n"))
+    (prettytex-test--write "main.aux"
+      (concat "\\newlabel{s}{{1}{1}{}{statement.1}{}}\n"
+              "\\newlabel{a}{{2}{1}{}{statement.2}{}}\n"
+              "\\newlabel{t}{{2}{1}{}{statement.2}{}}\n"
+              "\\newlabel{e}{{2}{1}{}{statement.2}{}}\n"))
+    (let ((prettytex-block-language 'ru) (prettytex-environment-rules nil))
+      (with-current-buffer (prettytex-test--open "main.tex")
+        (prettytex-latex-appearance-mode 1)
+        (should (equal (prettytex-test-markup "statement") '("Утверждение 1." "")))
+        (should (equal (prettytex-test-markup "assertion") '("Fact 2 (Check)." "")))
+        (should (equal (prettytex-test-markup "task") '("Задача." "")))
+        (should (equal (prettytex-test-markup "exercise") '("Exercise." "")))
+        (prettytex-register-environment "task" :title "Задание")
+        (prettytex-register-environment "assertion" :title "Факт")
+        (should (equal (prettytex-test-markup "assertion") '("Факт 2 (Check)." "")))
+        (should (equal (prettytex-test-markup "task") '("Задание." "")))
+        (should (equal (prettytex-test-markup 'label) '("" "" "‹t›" "‹e›")))))))
+
 (provide 'structure-test)
 ;;; structure-test.el ends here

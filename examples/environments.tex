@@ -1,0 +1,37 @@
+\documentclass{article}
+\usepackage{amsthm}
+\newtheorem{statement}{Statement}[section]
+\newtheorem{assertion}[statement]{Assertion}
+\newtheorem{task}[statement]{Task}
+\newtheorem{exercise}[statement]{Exercise}
+\newtheorem*{exercise*}{Exercise}
+
+\begin{document}
+\section{Weight of a binary word}
+The weight of a binary word is the number of ones in it.
+
+\begin{statement}\label{st:bit}
+Replacing one zero by a one increases the weight by one.
+\end{statement}
+
+\begin{assertion}\label{as:sum}
+The weights of a binary word and its complement add up to the length of the word.
+\end{assertion}
+
+\begin{task}\label{task:count}
+How many binary words of length \(5\) have weight \(2\)?
+\end{task}
+
+\begin{exercise}[Complement of a word]\label{ex:complement}
+Flip each bit of \(10110\). Find both weights and check Assertion~\ref{as:sum}.
+\end{exercise}
+
+\begin{exercise*}
+Compare your answer to Task~\ref{task:count} with the number of words
+of length \(5\) and weight \(3\).
+\end{exercise*}
+\end{document}
+
+% Local Variables:
+% TeX-master: t
+% End:

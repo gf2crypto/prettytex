@@ -93,24 +93,31 @@
       (when (string-match-p (rx string-start (+ (or alnum space (any "-.,:’'"))) string-end) title)
         title))))
 
+(defun prettytex--tex-heading (text)
+  "Distinguish a translator key in TEXT from a literal environment name."
+  (when-let* ((title (prettytex--tex-title text)))
+    (if (string-prefix-p "\\translate{" (string-trim text))
+        (list :title title :translate t)
+      (list :title title))))
+
 (defun prettytex--theorem-options (options)
   "Extract simple key/value pairs from a thmtools declaration."
-  (let ((props (list :numbered t)))
+  (let ((props (list :numbered t)) heading)
     (dolist (part (split-string (or options "") "," t "[ \t\n]+"))
       (when (string-match (rx string-start (group (+ alpha)) (* space) "=" (* space)
                               (group (+ (or nonl "\n"))) string-end) part)
         (let ((key (match-string 1 part)) (value (match-string 2 part)))
-          (when (string-match (rx string-start "{" (group (* (not (any "{}")))) "}" string-end) value)
+          (when (string-match (rx string-start "{" (group (* nonl)) "}" string-end) value)
             (setq value (match-string 1 value)))
           (pcase key
-            ((or "name" "title") (setq props (plist-put props :title (prettytex--tex-title value))))
+            ((or "name" "title") (setq heading (prettytex--tex-heading value)))
             ("numbered" (setq props (plist-put props :numbered
                                               (not (member value '("no" "false"))))))
             ("style" (setq props (plist-put props :style value)))
             ((or "numberwithin" "parent" "within") (setq props (plist-put props :within value)))
             ((or "numberlike" "sibling" "sharenumber")
              (setq props (plist-put props :sibling value)))))))
-    props))
+    (append heading props)))
 
 (defun prettytex--environment-body (spec open close)
   "Recognize a simple wrapper or a literal heading, never execute either body."
@@ -141,11 +148,11 @@
           (pcase kind
             ("newtheorem"
              (let* ((sibling (prettytex--tex-group t))
-                    (title (prettytex--tex-title (prettytex--tex-group)))
+                    (heading (prettytex--tex-heading (prettytex--tex-group)))
                     (within (prettytex--tex-group t)))
-               (when title
-                 (list :title title :numbered (not star) :sibling sibling :within within
-                       :argument 'optional))))
+               (when heading
+                 (append heading (list :numbered (not star) :sibling sibling :within within
+                                       :argument 'optional)))))
             ("declaretheorem"
              (let ((parsed (prettytex--theorem-options (or options (prettytex--tex-group t)))))
                (when (plist-get parsed :title)

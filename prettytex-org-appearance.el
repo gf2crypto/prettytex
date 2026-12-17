@@ -17,6 +17,7 @@
 (require 'prettytex-environments)
 (require 'prettytex-fold)
 (defvar org-latex-default-class)
+(declare-function org-export-read-attribute "ox" (attribute element &optional property))
 
 (defcustom prettytex-block-start 'label
   "How to show beginning lines."
@@ -106,10 +107,21 @@
    (make-string prettytex-block-indent ?\s)))
 
 (defun prettytex-org--block-rule (name)
-  (when (or (assoc name prettytex-block-labels)
+  (when (or (assoc (string-remove-suffix "*" name) prettytex-block-labels)
             (assoc name prettytex-environment-rules))
     (let ((prettytex-block-language (if prettytex-org--labels-ru 'ru 'en)))
       (prettytex--resolve-environment name nil))))
+
+(defun prettytex-org--block-note (block entry)
+  "Read a single title passed to the environment by Org's LaTeX exporter."
+  (when (and (plist-get entry :argument) (org-element-property :attr_latex block))
+    (require 'ox)
+    (when-let* ((options (org-export-read-attribute :attr_latex block :options))
+                (pattern (if (eq (plist-get entry :argument) 'required)
+                             (rx bos "{" (group (+ (not (any "{}\n")))) "}" eos)
+                           (rx bos "[" (group (+ (not (any "[]\n")))) "]" eos)))
+                ((string-match pattern options)))
+      (match-string-no-properties 1 options))))
 
 (defun prettytex-org--decorate-block (block beg end compact)
   (when-let* ((name (downcase (org-element-property :type block)))
@@ -128,6 +140,7 @@
                         (close prettytex-block-end)))
            (face (plist-get entry :face))
            (title (plist-get entry :title))
+           (note (and open (eq style 'label) (prettytex-org--block-note block entry)))
            (mark (cond ((and close (plist-get entry :proof))
                         (let ((prettytex-proof-end
                                (if custom-end ending prettytex-proof-end)))
@@ -136,7 +149,7 @@
            (label (cond ((eq style 'source) nil)
                         (mark mark)
                         ((eq style 'hide) "")
-                        ((eq style 'label) (concat title "."))))
+                        ((eq style 'label) (concat title (when note (concat " (" note ")")) "."))))
            (prefix (if (equal label "") "" (prettytex-org--block-prefix face)))
            (ov (when (or label (not (string-empty-p prefix)))
                  (prettytex-org--appearance-mark

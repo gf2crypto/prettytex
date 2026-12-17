@@ -382,6 +382,46 @@ Pretty или Hybrid. Если оформление структуры выкл�
 
 В [[file:ANALYSIS.org::#numbered-references][отчёте]] приведена сверка номеров с двумя PDF для одного фрагмента.
 
+** Как показать утверждения, задачи и упражнения
+:PROPERTIES:
+:CUSTOM_ID: extra-environments
+:END:
+
+Откройте раздел «Утверждения и задачи» в [[file:examples/typography-demo.org][примере Org]] или [[file:examples/environments.tex][пример LaTeX]].
+Выполните =M-x prettytex-setup= и поставьте курсор в текст упражнения.
+На первой строке блока в Org появится «Упражнение (Дополнение слова).».
+Перейдите на эту строку, чтобы увидеть исходную запись.
+
+| Имя окружения | По-русски   | По-английски | Оформление заголовка        |
+|---------------+-------------+--------------+-----------------------------|
+| =statement=   | Утверждение | Statement    | =prettytex-statement-face=  |
+| =assertion=   | Утверждение | Assertion    | =prettytex-assertion-face=  |
+| =task=        | Задача      | Task         | =prettytex-task-face=       |
+| =exercise=    | Упражнение  | Exercise     | =prettytex-exercise-face=   |
+
+В Org подзаголовок задаётся перед блоком. При экспорте Org передаст
+его в LaTeX как =\begin{exercise}[Дополнение слова]=.
+
+#+begin_example
+#+attr_latex: :options [Дополнение слова]
+#+begin_exercise
+В слове 10110 замените каждый бит противоположным.
+#+end_exercise
+#+end_example
+
+При =prettytex-block-language= со значением =auto= в Org язык задаёт
+=#+language:=. Если директивы нет, кириллица в названии документа
+включает русские заголовки. В LaTeX по умолчанию используются
+английские названия. Чтобы включить русские, выберите =ru=.
+Тогда =\translate{Exercise}= в объявлении даст «Упражнение»,
+а явно заданное =\newtheorem{exercise}{Exercise}= сохранит «Exercise».
+
+В примере LaTeX после сборки заголовок имеет вид «Exercise 1.4
+(Complement of a word).». Последнее упражнение объявлено через
+=\newtheorem*{exercise*}{Exercise}= и остаётся без номера. Для
+[[#numbered-references][показа номеров]] нужны метки и актуальный файл =.aux=. В Org видны
+только заголовки и подзаголовки.
+
 ** Как добавить собственное окружение
 
 Если в статье среда =thm= означает теорему, её можно зарегистрировать

@@ -8,6 +8,11 @@
    (concat name ".tex")
    (concat "\\documentclass{article}\n\\usepackage{amsmath,amsthm,hyperref,cleveref}\n"
            "\\newtheorem{theorem}{Theorem}[section]\n\\newtheorem{lemma}[theorem]{Lemma}\n"
+           "\\newtheorem{statement}[theorem]{Statement}\n"
+           "\\newtheorem{assertion}[theorem]{Assertion}\n"
+           "\\newtheorem{task}[theorem]{Task}\n"
+           "\\newtheorem{exercise}[theorem]{Exercise}\n"
+           "\\newtheorem*{exercise*}{Exercise}\n"
            "\\begin{document}\n"
            (when extra "\\section{First}\n\\begin{equation}x=1\\end{equation}\n")
            "\\input{part}\n\\begin{thebibliography}{9}\n"
@@ -27,7 +32,10 @@
        (replace-regexp-in-string "[ \t]+" " " (string-trim (match-string 1))))
      '("^ *\\(Check: .*\\)" "^ *\\(Theorem .*\\.\\) First\\."
        "^ *\\(Lemma .*\\.\\) Second\\." "x *= *0 +\\(([0-9.]+)\\)"
-       "^ *\\(Objects: .*\\)"))))
+       "^ *\\(Objects: .*\\)"
+       "^ *\\(Statement .*\\.\\) Third\\." "^ *\\(Assertion .*\\.\\) Fourth\\."
+       "^ *\\(Task .*\\.\\) Fifth\\." "^ *\\(Exercise .*\\.\\) Sixth\\."
+       "^ *\\(Exercise\\.\\) Extra\\."))))
 
 (ert-deftest prettytex-real-reference-builds ()
   (prettytex-test-project
@@ -37,6 +45,11 @@
        (concat "\\section{Codes}\\label{sec:codes}\n"
                "\\begin{theorem}[Upper bound]\\label{thm:x}First.\\end{theorem}\n"
                "\\begin{lemma}\n\\label{lem:x}Second.\\end{lemma}\n"
+               "\\begin{statement}\\label{s}Third.\\end{statement}\n"
+               "\\begin{assertion}\\label{a}Fourth.\\end{assertion}\n"
+               "\\begin{task}\\label{t}Fifth.\\end{task}\n"
+               "\\begin{exercise}[Weight]\\label{e}Sixth.\\end{exercise}\n"
+               "\\begin{exercise*}Extra.\\end{exercise*}\n"
                "\\begin{equation}\\label{eq:x}x=0\\end{equation}\n"
                "Check: \\ref{sec:codes}, \\eqref{eq:x}, \\cref{sec:codes}, "
                "\\autoref{sec:codes}, \\cite{code}.\n\n"
@@ -59,7 +72,12 @@
                                    (car (prettytex-test-markup "lemma"))
                                    (car (prettytex-test-equation-tags))
                                    (apply #'format "Objects: Theorem %s, Lemma %s."
-                                          (cdr (prettytex-test-markup 'ref))))))))
+                                          (cdr (prettytex-test-markup 'ref)))
+                                   (car (prettytex-test-markup "statement"))
+                                   (car (prettytex-test-markup "assertion"))
+                                   (car (prettytex-test-markup "task"))
+                                   (car (prettytex-test-markup "exercise"))
+                                   (car (prettytex-test-markup "exercise*")))))))
           (delete-file "article.aux")
           (prettytex--check-files (current-buffer))
           (should (equal (car (prettytex-test-markup "lemma")) "Lemma."))
