@@ -262,7 +262,8 @@
 
 (defconst prettytex--master-directive
   (rx "\\" (or "input" "include" "usepackage" "RequirePackage" "documentclass"
-               "LoadClass" "newcommand" "providecommand" "renewcommand" "def"
+               "LoadClass" "graphicspath" "DeclareGraphicsExtensions"
+               "newcommand" "providecommand" "renewcommand" "def"
                "DeclareMathOperator" "NewDocumentCommand" "DeclareRobustCommand"
                "begingroup" "endgroup" "begin" "end" "label" "SetKwFunction"
                "newtheorem" "declaretheorem" "newenvironment" "renewenvironment"

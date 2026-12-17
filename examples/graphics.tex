@@ -1,0 +1,23 @@
+\documentclass{article}
+\usepackage{graphicx,hyperref}
+\graphicspath{{figures/}}
+\begin{document}
+\section{Changing one bit}
+The weight of a binary word is the number of ones in it.
+Changing one zero to a one increases the weight by one.
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=.85\linewidth]{weight}
+  \caption{Binary words of length three, grouped by weight.}
+  \label{fig:weight}
+\end{figure}
+
+Each edge in Figure~\ref{fig:weight} joins words that differ in one bit.
+The highlighted path changes the bits from left to right.
+How many shortest paths lead from $000$ to $111$?
+\end{document}
+
+% Local Variables:
+% TeX-master: t
+% End:

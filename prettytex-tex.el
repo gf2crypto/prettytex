@@ -193,7 +193,8 @@
                          (regexp
                           (regexp-opt
                            (append '("fi" "begin" "end" "begingroup" "endgroup"
-                                     "bgroup" "egroup" "SetKwFunction" "label")
+                                     "bgroup" "egroup" "SetKwFunction" "label"
+                                     "graphicspath" "DeclareGraphicsExtensions")
                                    prettytex--tex-input-forms prettytex--tex-environment-forms
                                    prettytex--tex-macro-forms))))))))
   "Find possible declarations without allocating the names of math commands.")
@@ -218,7 +219,8 @@ Never interpret code in SOURCE."
              ((and located (looking-at-p
                             (rx (* space) "\\" (or "def" "newcommand" "renewcommand" "providecommand"
                                                     "input" "begingroup" "DeclareMathOperator" "newtheorem"
-                                                    "newenvironment" "renewenvironment" "declaretheorem"))))
+                                                    "newenvironment" "renewenvironment" "declaretheorem"
+                                                    "graphicspath" "DeclareGraphicsExtensions"))))
               (push (list pos 'enter "group") events))
              (t (backward-char) (prettytex--tex-group))))
            ((string-prefix-p "if" kind) (cl-incf conditional))
@@ -226,6 +228,8 @@ Never interpret code in SOURCE."
            ((looking-at-p (rx (in "a-zA-Z@"))))
            ((equal kind "fi") (setq conditional (max 0 (1- conditional))))
            ((> conditional 0))
+           ((and located (member kind '("graphicspath" "DeclareGraphicsExtensions")))
+            (push (list pos 'graphics kind (prettytex--tex-group)) events))
            ((and located (equal kind "label"))
             (when (save-excursion (goto-char pos) (looking-at prettytex-tex-label-regexp))
               (push (list pos 'label (match-string-no-properties 1)) events)

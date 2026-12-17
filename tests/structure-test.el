@@ -1026,5 +1026,147 @@
         (should (equal (prettytex-test-markup "task") '("Задание." "")))
         (should (equal (prettytex-test-markup 'label) '("" "" "‹t›" "‹e›")))))))
 
+(defconst prettytex-test-graphic-file
+  (expand-file-name "../examples/figures/weight.png" (file-name-directory load-file-name)))
+
+(ert-deftest prettytex-structure-graphic-sizing ()
+  (let ((size '(800 . 400)))
+    (dolist (entry '(("width=.5\\textwidth" 0.25)
+                     ("width = \\linewidth" 0.5)
+                     ("width=1.5\\columnwidth" 0.5)
+                     ("width=2.54cm" 0.12)
+                     ("height=72bp" 0.24)
+                     ("scale=0.25" 0.25)
+                     ("width=\\linewidth, height=1in, keepaspectratio" 0.24)
+                     ("" 0.5)))
+      (let ((rule (prettytex--graphic-options (car entry))))
+        (should rule)
+        (should (< (abs (- (prettytex--graphic-scale rule size 400 300) (cadr entry))) 0.001))))
+    (dolist (bad '("width=\\macro" "scale=-1" "scale=0" "angle=10" "clip"
+                   "width=2cm,height=3cm" "draft" "trim=1 2 3 4"))
+      (should-not (prettytex--graphic-options bad)))))
+
+(ert-deftest prettytex-structure-graphic-paths ()
+  (prettytex-test-project
+    (prettytex-test--write "a.tex"
+      "\\documentclass{article}\n\\input{config}\n\\begin{document}\n\\input{sub/p}\n\\end{document}")
+    (prettytex-test--write "config.tex"
+      "\\graphicspath{{./images/}{pics/}}\n\\DeclareGraphicsExtensions{.jpg,.png}\n")
+    (prettytex-test--write "b.tex"
+      "\\documentclass{article}\n\\graphicspath{{other/}}\n\\begin{document}\n\\input{sub/p}\n\\end{document}")
+    (prettytex-test--write "sub/p.tex"
+      (concat "First. % \\graphicspath{{ignored/}}\n\\begingroup\\graphicspath{{local/}}\n"
+              "Second.\\endgroup\nThird.\n\\graphicspath{{\\unknown/}}\nLast."))
+    (with-current-buffer (prettytex-test--open "sub/p.tex")
+      (should-not (prettytex--graphic-candidates "plot" 1))
+      (prettytex-select-master "../a")
+      (let ((default-directory (file-name-as-directory prettytex-test--root)))
+        (should (equal (mapcar #'file-relative-name (prettytex--graphic-candidates "plot" 1))
+                       '("plot.jpg" "images/plot.jpg" "pics/plot.jpg"
+                         "plot.png" "images/plot.png" "pics/plot.png")))
+        (search-forward "Second")
+        (should (equal (mapcar #'file-relative-name (prettytex--graphic-candidates "plot.png" (point)))
+                       '("plot.png" "local/plot.png")))
+        (search-forward "Third")
+        (should (length= (prettytex--graphic-candidates "plot.png" (point)) 3))
+        (search-forward "Last")
+        (should-not (prettytex--graphic-candidates "plot.png" (point)))
+        (dolist (bad '("/tmp/x.png" "../x.png" "https://x.png" "/ssh:host:x.png" "\\macro.png"))
+          (should-not (prettytex--graphic-candidates bad 1))))
+      (prettytex-select-master "../b")
+      (should (string-suffix-p "/other/plot.png"
+                               (cadr (prettytex--graphic-candidates "plot.png" 1)))))))
+
+(ert-deftest prettytex-structure-graphic-caption ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\n\\begin{document}\nIntro.\n\\begin{figure*}\n"
+              "\\includegraphics{missing.png}\n\\caption[Short]{Weights}\n\\label{fig:w}\n"
+              "\\end{figure*}\nSee \\ref{fig:w}.\n\\caption{Outside}\n"
+              "\\begin{figure}\\caption*{Unnumbered}\\label{fig:no}\\end{figure}\n\\end{document}"))
+    (prettytex-test--write "main.aux"
+      "\\newlabel{fig:w}{{4}{1}{}{figure.4}{}}\n\\newlabel{fig:no}{{4}{1}{}{figure.4}{}}\n")
+    (with-current-buffer (prettytex-test--open "main.tex")
+      (let ((prettytex-block-language 'ru))
+        (prettytex-latex-appearance-mode 1)
+        (should (equal (prettytex-test-markup "caption")
+                       '("Рисунок 4. Weights" "Caption. Outside" "Caption. Unnumbered")))
+        (should (equal (prettytex-test-markup 'label) '("" "‹fig:no›")))
+        (search-forward "Intro")
+        (insert " today")
+        (should (equal (car (prettytex-test-markup "caption")) "Рисунок ↺4. Weights"))
+        (should (equal (prettytex-test-markup 'ref) '("↺4")))
+        (search-forward "label{fig:w")
+        (prettytex--structure-move)
+        (should-not (get-char-property (point) 'display))))))
+
+(ert-deftest prettytex-structure-graphic-lifecycle ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\n\\graphicspath{{figures/}}\n\\begin{document}\n"
+              "Intro.\n  \\includegraphics[width=.6\\linewidth]{plot}\n"
+              "% \\includegraphics{plot}\n\\verb|\\includegraphics{plot}|\n"
+              "\\begin{verbatim}\n\\includegraphics{plot}\n\\end{verbatim}\n"
+              "\\includegraphics[angle=90]{plot}\n\\end{document}\n"))
+    (make-directory "figures")
+    (let ((file (expand-file-name "figures/plot.png")))
+      (copy-file prettytex-test-graphic-file file)
+      (save-window-excursion
+        (switch-to-buffer (prettytex-test--open "main.tex"))
+        (let ((source (buffer-string)) (history buffer-undo-list))
+          (prettytex-latex-appearance-mode 1)
+          (jit-lock-fontify-now)
+          (if (not (display-graphic-p))
+              (should-not prettytex--graphics)
+            (should (length= prettytex--graphics 1))
+            (let* ((owner (car prettytex--graphics))
+                   (pos (overlay-start owner))
+                   (image (get-char-property pos 'display)))
+              (should (eq (car-safe image) 'image))
+              (should (equal (plist-get (cdr image) :file) file))
+              (goto-char (overlay-end owner))
+              (prettytex--structure-move)
+              (should-not (get-char-property pos 'display))
+              (let ((width (prettytex--preview-width)))
+                (cl-letf (((symbol-function 'prettytex--preview-width) (lambda () (/ width 2))))
+                  (prettytex--graphics-resize (selected-window))))
+              (should-not (get-char-property pos 'display))
+              (goto-char 1)
+              (prettytex--structure-move)
+              (should (< (car (image-size (get-char-property pos 'display) t))
+                         (car (image-size image t))))
+              ;; Some platforms deliver two actions under the same descriptor.
+              (prettytex--graphic-notify (current-buffer) (list 1 'attribute-changed file))
+              (let ((timer prettytex--graphic-timer))
+                (should (timerp timer))
+                (prettytex--graphic-notify (current-buffer) (list 1 'changed file))
+                (should (eq timer prettytex--graphic-timer))
+                (should (equal prettytex--graphic-changes (list file)))
+                (should (overlay-buffer owner))
+                (cancel-timer timer))
+              (delete-file file)
+              (prettytex--graphics-flush (current-buffer))
+              (jit-lock-fontify-now)
+              (should-not (get-char-property pos 'display))
+              (copy-file prettytex-test-graphic-file file)
+              (prettytex--graphics-changed (list file))
+              (jit-lock-fontify-now)
+              (should (get-char-property pos 'display))
+              (prettytex-toggle-graphics)
+              (should-not (get-char-property pos 'display))
+              (should-not prettytex--graphic-watches)
+              (prettytex-toggle-graphics)
+              (jit-lock-fontify-now)
+              (should (get-char-property pos 'display))
+              (prettytex-set-display 'source)
+              (should-not (get-char-property pos 'display))))
+          (prettytex-disable)
+          (should (equal source (buffer-string)))
+          (should (eq history buffer-undo-list))
+          (should-not (buffer-modified-p))
+          (should-not prettytex--graphic-watches)
+          (should-not prettytex--graphic-timer)
+          (should-not prettytex--graphics))))))
+
 (provide 'structure-test)
 ;;; structure-test.el ends here

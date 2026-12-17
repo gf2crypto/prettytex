@@ -9,6 +9,7 @@
 (require 'prettytex-latex)
 (require 'prettytex-fold)
 (require 'prettytex-references)
+(require 'prettytex-graphics)
 (require 'jit-lock)
 
 (declare-function LaTeX-current-environment "latex" (&optional arg))
@@ -23,11 +24,11 @@
 (defvar-local prettytex--proof-dirty nil)
 
 (defcustom prettytex-latex-appearance-features
-  '(text headings metadata preamble environments lists references annotations comments directives)
+  '(text headings metadata preamble environments lists references annotations graphics comments directives)
   "Groups of visual rules enabled by the LaTeX appearance mode."
   :type '(set (const text) (const headings) (const metadata) (const preamble)
               (const environments) (const lists)
-              (const references) (const annotations) (const comments) (const directives))
+              (const references) (const annotations) (const graphics) (const comments) (const directives))
   :group 'prettytex)
 
 (defcustom prettytex-environment-end-display nil
@@ -76,6 +77,7 @@
     ("huge" . 2.07) ("Huge" . 2.49)))
 
 (defun prettytex--structure-drop (owner)
+  (prettytex--graphic-forget owner)
   (when (eq owner prettytex--revealed-command) (setq prettytex--revealed-command nil))
   (when (overlay-get owner 'prettytex-proof-start)
     (setq prettytex--proof-ends (delq owner prettytex--proof-ends)))
@@ -185,6 +187,7 @@
                 (prettytex--center ov))))))))))
 
 (defun prettytex--structure-clear ()
+  (prettytex--graphics-clear)
   (save-restriction (widen) (prettytex--clear-equation-numbers))
   (setq prettytex--revealed-command nil prettytex--reference-overlays nil
         prettytex--proof-ends nil prettytex--proof-dirty nil)
@@ -232,7 +235,8 @@ overlay's exclusive end.  Never cross a newline to find its owner."
          (and (overlay-get ov 'prettytex-structure)
               (save-excursion
                 (goto-char (overlay-start ov))
-                (looking-at-p (rx "\\" (or "begin" "end" "title" "author" "date" "label")
+                (looking-at-p (rx "\\" (or "begin" "end" "title" "author" "date" "label"
+                                             "includegraphics" "caption")
                                   (not (in "a-zA-Z@")))))))
        (overlays-at (point))))))
 
@@ -367,8 +371,22 @@ overlay's exclusive end.  Never cross a newline to find its owner."
               (prettytex--structure-argument beg (point) name (car label) (cdr label) "" "" 'bold))
           (prettytex--structure-replace beg end name marker))))))
 
+(defun prettytex--figure-caption (beg bounds face)
+  "Show the selected build's figure number before a literal caption."
+  (when-let* (((member (save-excursion (goto-char beg) (LaTeX-current-environment))
+                        '("figure" "figure*")))
+              (label (prettytex--heading-label "figure" '(:numbered t) (point-max)))
+              (title (if (eq prettytex-block-language 'ru) "Рисунок"
+                       (or (nth 1 (assoc "figure" prettytex-reference-names)) "Figure")))
+              (owner (prettytex--structure-argument
+                      beg (point) "caption" (car bounds) (cdr bounds)
+                      (concat title " " (cadr label) ". ") "" face)))
+    (prettytex--attach-label owner label)
+    owner))
+
 (defun prettytex--structure-text (beg name props)
   (let* ((kind (plist-get props :kind))
+         (star (eq (char-after) ?*))
          (feature (pcase kind
                     ('heading 'headings)
                     ('metadata 'metadata)
@@ -388,6 +406,8 @@ overlay's exclusive end.  Never cross a newline to find its owner."
           (cond
            ((= start stop) (prettytex--structure-replace beg (point) name ""))
            ((eq feature 'references) (prettytex--structure-reference beg kind bounds))
+           ((and (eq kind 'caption) (not star) prettytex--references
+                 (prettytex--figure-caption beg bounds (plist-get props :face))))
            ((and (eq kind 'caps)
                  (string-match-p (rx (any "\\{}$%")) (buffer-substring-no-properties start stop))))
            (t
@@ -481,14 +501,23 @@ The anchor may name a shared counter rather than the environment."
              (if listp "" (concat title (when (and note (not (string-empty-p note)))
                                           (concat " (" note ")")) "."))
              face))))
-    (when (and label owner)
-      (overlay-put owner 'help-echo (prettytex--reference-help (car label)))
-      (overlay-put owner 'prettytex-reference t)
-      (push owner prettytex--reference-overlays)
-      (when-let* ((hidden (prettytex--structure-replace (nth 2 label) (nth 3 label) 'label "")))
-        (overlay-put hidden 'help-echo (car label))
-        (overlay-put hidden 'prettytex-peer owner)
-        (overlay-put owner 'prettytex-peer hidden)))))
+    (prettytex--attach-label owner label)))
+
+(defun prettytex--attach-label (owner label)
+  "Track a numbered heading or caption and its independently editable LABEL."
+  (when (and label owner)
+    (overlay-put owner 'help-echo (prettytex--reference-help (car label)))
+    (overlay-put owner 'prettytex-reference t)
+    (push owner prettytex--reference-overlays)
+    ;; JIT may already have shown the standalone label on the following line.
+    (dolist (old (overlays-at (nth 2 label)))
+      (when (and (eq (overlay-get old 'prettytex-structure) 'label)
+                 (not (overlay-get old 'prettytex-peer)))
+        (prettytex--structure-drop old)))
+    (when-let* ((hidden (prettytex--structure-replace (nth 2 label) (nth 3 label) 'label "")))
+      (overlay-put hidden 'help-echo (car label))
+      (overlay-put hidden 'prettytex-peer owner)
+      (overlay-put owner 'prettytex-peer hidden))))
 
 (defun prettytex--structure-environment (beg)
   (when (> (length prettytex-latex--pairs) 0)
@@ -548,7 +577,7 @@ The anchor may name a shared counter rather than the environment."
                     (cdr (assoc name prettytex--text-commands))))
          (metadata (eq (plist-get props :kind) 'metadata))
          (size (cdr (assoc name prettytex--sizes))))
-    (when (and (or props size (member name '("begin" "end" "%")))
+    (when (and (or props size (member name '("begin" "end" "%" "includegraphics")))
                (not (invisible-p beg))
                (not (TeX-escaped-p beg))
                (not (save-excursion (goto-char beg) (TeX-in-comment)))
@@ -562,6 +591,10 @@ The anchor may name a shared counter rather than the environment."
       (cond
        ((equal name "%") (prettytex--structure-comment beg))
        ((member name '("begin" "end")) (prettytex--structure-environment beg))
+       ((and (equal name "includegraphics") (not props))
+        (save-restriction
+          (narrow-to-region (point-min) (save-excursion (prettytex-latex--finish)))
+          (prettytex--graphic-at beg)))
        ((eq (plist-get props :kind) 'item) (prettytex--structure-item beg name))
        ((and (equal name "label") (prettytex--label-heading-p beg)) nil)
        (t

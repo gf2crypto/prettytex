@@ -120,6 +120,8 @@ Each visit records only positions at which effective definitions change."
                (push (list name rule file pos) bindings)))
             (`(environment ,name ,props)
              (push (list (cons 'environment name) props file pos) bindings))
+            (`(graphics ,name ,value)
+             (push (list (cons 'graphics name) value file pos) bindings))
             (`(label ,key)
              (when (and (prettytex--graph-target graph) (stringp file))
                (let ((labels (prettytex--graph-labels graph)))
