@@ -18,7 +18,11 @@
 (defvar-local prettytex--size-override nil
   "Body size in points, nil for the configured size or ‘emacs’ for no remap.")
 (defvar-local prettytex--size-cookie nil)
+(defvar-local prettytex--body-cookie nil)
 (defvar-local prettytex--body-height nil)
+
+(defface prettytex-body-size '((t nil))
+  "Buffer-local point size, independent of Emacs text scaling.")
 
 (defun prettytex--customize-size (symbol value)
   (when (and (eq symbol 'prettytex-font-size) value
@@ -32,10 +36,17 @@
           (prettytex--update-size))))))
 
 (defcustom prettytex-font-size 14
-  "Body size in points before text scaling.  Nil keeps the Emacs size.
+  "Body size for Org typography, optionally also for LaTeX.
+Nil keeps the Emacs size.  See `prettytex-latex-use-configured-size'.
 Use ‘prettytex-set-font-size’ to override this in one buffer."
   :type '(choice (const :tag "Keep Emacs size" nil) number)
   :set #'prettytex--customize-size)
+
+(defcustom prettytex-latex-use-configured-size nil
+  "If non-nil, use `prettytex-font-size' in LaTeX as well as Org.
+By default, keep the size selected by Emacs and AUCTeX.  An explicit
+size in the current buffer, including the edit preset, takes precedence."
+  :type 'boolean :set #'prettytex--customize-size)
 
 (defcustom prettytex-use-monitor-size t
   "Estimate physical points from the dimensions of the frame's monitor.
@@ -116,7 +127,10 @@ Do not multiply by a backing-store scale factor on HiDPI screens."
   (unless (or (eq prettytex--size-override 'emacs)
               (and (not prettytex-typography-mode) (derived-mode-p 'org-mode)
                    prettytex-org-math-only))
-    (or prettytex--size-override prettytex-font-size)))
+    (or prettytex--size-override
+        (and (or (not (derived-mode-p 'LaTeX-mode))
+                 prettytex-latex-use-configured-size)
+             prettytex-font-size))))
 
 (defun prettytex--size-height (frame)
   "Resolve the buffer size for FRAME in tenths of an Emacs point."
@@ -125,9 +139,11 @@ Do not multiply by a backing-store scale factor on HiDPI screens."
     (max 1 (round (* 10 points (prettytex--point-factor frame))))))
 
 (defun prettytex--clear-size ()
+  (when prettytex--body-cookie
+    (face-remap-remove-relative prettytex--body-cookie))
   (when prettytex--size-cookie
     (face-remap-remove-relative prettytex--size-cookie))
-  (setq prettytex--size-cookie nil prettytex--body-height nil))
+  (setq prettytex--body-cookie nil prettytex--size-cookie nil prettytex--body-height nil))
 
 (defun prettytex--update-size (&optional installing)
   "Remap only the body size.  INSTALLING means the caller refreshes math."
@@ -135,7 +151,10 @@ Do not multiply by a backing-store scale factor on HiDPI screens."
     (unless (equal height prettytex--body-height)
       (prettytex--clear-size)
       (when height
-        (setq prettytex--size-cookie (face-remap-add-relative 'default :height height)
+        ;; Olivetti interprets a numeric :height directly on ‘default’
+        ;; as a width multiplier.  Leave that slot to text-scale-mode.
+        (setq prettytex--size-cookie (face-remap-add-relative 'prettytex-body-size :height height)
+              prettytex--body-cookie (face-remap-add-relative 'default 'prettytex-body-size)
               prettytex--body-height height))
       (when (and prettytex--adapter (not installing)) (prettytex--recenter)))))
 
@@ -217,35 +236,42 @@ Leave unspecified families alone."
             (muted (if dark "#aeaeae" "#5c5c5c"))
             (tint (if dark "#191919" "#f5f5f5")))
         (setq prettytex--page-background background prettytex--page-foreground ink)
+        ;; Paint the whole buffer, including the space below the last
+        ;; line.  Shared faces such as ‘shadow’ can appear in the mode
+        ;; line too, so never give those faces a page background.
         (prettytex--remap 'default (list :background background :foreground ink))
+        ;; Olivetti puts its own face before ‘fringe’ in the remapping.
+        ;; Both need the page color, even with plain margins.
+        (dolist (face '(fringe olivetti-fringe line-number line-number-current-line))
+          (prettytex--remap face (list :background background :foreground muted)))
         (when (derived-mode-p 'org-mode)
           (prettytex--remap 'org-hide (list :foreground background))
           (dolist (face '(org-block-begin-line org-block-end-line))
-            (prettytex--remap face (list :background background :foreground muted)))
+            (prettytex--remap face (list :foreground muted)))
           (dolist (face '(org-block org-modern-tag org-modern-done org-modern-date-active))
             (prettytex--remap face (list :background tint :foreground ink)))
           (dolist (face '(org-meta-line org-document-info-keyword org-tag
                           org-special-keyword org-drawer org-property-value))
             (prettytex--remap face (list :foreground muted))))
-        (dolist (face '(fringe line-number line-number-current-line))
-          (prettytex--remap face (list :background background :foreground muted)))
         (prettytex--remap 'hl-line (list :background tint :foreground ink))
         (dolist (face '(shadow font-lock-comment-face font-lock-comment-delimiter-face))
-          (prettytex--remap face (list :background background :foreground muted)))
+          (prettytex--remap face (list :foreground muted)))
         (dolist (face (append
                        (prettytex--heading-faces)
                        (if (derived-mode-p 'org-mode)
                            '(org-document-title org-document-info org-link org-table org-code
                              org-verbatim org-latex-and-related org-formula org-date org-todo
                              org-done org-footnote org-cite)
-                         '(font-latex-math-face font-latex-verbatim-face font-latex-sedate-face))
+                         '(font-latex-math-face font-latex-verbatim-face font-latex-sedate-face
+                           font-latex-bold-face font-latex-italic-face font-latex-underline-face
+                           font-latex-string-face font-latex-warning-face font-latex-script-char-face))
                        '(link success warning error font-lock-keyword-face font-lock-type-face
                          font-lock-function-name-face font-lock-constant-face font-lock-string-face
                          font-lock-variable-name-face font-lock-builtin-face font-lock-doc-face)))
           (when (facep face)
             (let* ((color (face-foreground face frame t))
                    (accent (prettytex--page-color color (if dark 0.75 0.26))))
-              (prettytex--remap face (list :background background :foreground (or accent ink))))))))))
+              (prettytex--remap face (list :foreground (or accent ink))))))))))
 
 (defun prettytex--refresh-faces ()
   "Apply only the buffer's font families, size and colors."
