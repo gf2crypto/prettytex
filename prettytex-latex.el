@@ -213,8 +213,8 @@ names explicitly.  On ambiguity leave the remaining paragraph in source."
            ((equal action "end")
             (if (not (equal (pop stack) name)) (setq invalid t)
               (when (and env (null stack)) (setq done pos))))
-           ;; In text cells the table parser validates each pair of math delimiters.
-           ((equal env "tabular"))
+           ;; The block parser checks math delimiters inside individual cells or steps.
+           ((member env '("tabular" "algorithm" "algorithm*" "pchstack")))
            ((and (not env) (null stack) (equal close "$") (equal token "$$"))
             ;; Adjacent inline expressions share no delimiter: $a$$b$.
             (backward-char)
@@ -239,16 +239,16 @@ names explicitly.  On ambiguity leave the remaining paragraph in source."
                    (buffer-substring-no-properties inside done))
            :context prettytex-preamble-profile))))))
 
-(defun prettytex-latex--table (beg token limit)
-  "Recognize a supported standalone tabular without swallowing other math.
+(defun prettytex-latex--block (beg token name limit)
+  "Recognize a standalone table or pseudocode block without swallowing other math.
 On failure leave point after TOKEN so the usual inline scan continues."
   (when-let* (prettytex--cache
-              (table (save-excursion
-                       (prettytex-latex--pair beg token "tabular" (min limit (+ beg 4096)))))
-              ((prettytex--standalone-p table))
-              ((prettytex--parse-cached (prettytex-fragment-body table) beg)))
-    (goto-char (prettytex-fragment-end table))
-    table))
+              (block (save-excursion
+                       (prettytex-latex--pair beg token name (min limit (+ beg 4096)))))
+              ((prettytex--standalone-p block))
+              ((prettytex--parse-stored (prettytex-fragment-body block) beg)))
+    (goto-char (prettytex-fragment-end block))
+    block))
 
 (defun prettytex-latex--scan-to (pos)
   "Scan up to POS and finish the pair containing it, if any."
@@ -272,9 +272,9 @@ On failure leave point after TOKEN so the usual inline scan continues."
                 (name (match-string-no-properties 2)) (action (match-string 1)))
             (goto-char (match-end 0))
             (cond
-             ((and (equal action "begin") (equal name "tabular")
+             ((and (equal action "begin") (member name '("tabular" "algorithm" "algorithm*" "pchstack"))
                    (not (prettytex-latex--protected-p beg)))
-              (setq prettytex-latex--last (prettytex-latex--table beg token prettytex-latex--limit)))
+              (setq prettytex-latex--last (prettytex-latex--block beg token name prettytex-latex--limit)))
              ((and (or (and (equal action "begin")
                             (member name prettytex-latex--math-environments))
                        (member token '("$" "$$" "\\(" "\\[")))

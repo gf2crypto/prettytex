@@ -56,6 +56,7 @@
                          (rx string-start (* blank) "\\begin{"
                              (or (seq (or "equation" "eqnarray" "align" "gather" "multline") (? "*"))
                                  "aligned" "split" "gathered" "multlined" "tabular"
+                                 "algorithm" "algorithm*" "pchstack"
                                  (regexp (regexp-opt prettytex--grid-names))) "}")
                          value))))
         (prettytex-org--make-fragment

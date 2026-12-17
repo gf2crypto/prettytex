@@ -1,0 +1,41 @@
+#+title: Вес двоичного слова
+#+language: ru
+#+startup: showall
+#+latex_header: \usepackage[ruled,vlined,linesnumbered]{algorithm2e}
+#+latex_header: \usepackage{cryptocode}
+
+* Сколько в слове единиц
+
+В слове \(10110\) три единицы. В каких итерациях меняется счётчик?
+
+\begin{algorithm}[H]
+\caption{Вес двоичного слова}
+\KwData{Двоичное слово $x$ длины $n$}
+\KwResult{Число единиц в слове $x$}
+$s \gets 0$\;
+\For{$i \gets 1$ \KwTo $n$}{
+  \If{$x_i = 1$}{
+    $s \gets s+1$\;
+  }
+}
+\Return $s$\;
+\end{algorithm}
+
+* Две процедуры
+
+К исходному слову справа приписывают один бит. Как изменится вес
+слова в каждом из двух случаев?
+
+\begin{pchstack}[center]
+\procedure{$\mathrm{AppendZero}(x)$}{
+  y \gets x \parallel 0 \\
+  \pcreturn y
+}
+\pchspace
+\procedure{$\mathrm{AppendOne}(x)$}{
+  y \gets x \parallel 1 \\
+  \pcreturn y
+}
+\end{pchstack}
+
+Сравните результаты для \(x=10110\).

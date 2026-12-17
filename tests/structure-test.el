@@ -1283,5 +1283,128 @@
     (should-not (prettytex-test-table-overlay))
     (should (equal (prettytex-test-math) '("x" "y" "z" "b")))))
 
+(defconst prettytex-test-algorithm
+  (concat "\\begin{algorithm}[H]\n\\caption{Count ones}\\label{alg:count}\n"
+          "\\KwData{A word $x$}\n\\KwResult{Its weight}\n"
+          "$s\\gets 0$\\nllabel{init}\\;\n"
+          "\\For{$i\\gets 1$ \\KwTo $n$}{\n"
+          "  \\If{$x_i=1$}{\n    $s\\gets s+1$\\nllabel{add}\\;\n  }\n}\n"
+          "\\Return $s$\\nllabel{result}\\;\n\\end{algorithm}"))
+
+(defconst prettytex-test-stack
+  (concat "\\begin{pchstack}[center]\n"
+          "\\procedure{$\\mathrm{First}(x)$}{\ny\\gets x+1 \\\\\n\\pcreturn y\n}\n"
+          "\\pchspace\n\\procedure{$\\mathrm{Second}(x)$}{\n\\pcreturn x\n}\n"
+          "\\end{pchstack}"))
+
+(defun prettytex-test-pseudocode (name)
+  (jit-lock-fontify-now)
+  (let ((ov (cl-find-if (lambda (item)
+                          (and (overlay-get item 'prettytex-math)
+                               (save-excursion
+                                 (goto-char (overlay-start item))
+                                 (looking-at-p (concat (regexp-quote "\\begin{") name "}")))))
+                        (overlays-in (point-min) (point-max)))))
+    (when ov
+      (substring-no-properties
+       (concat (overlay-get ov 'before-string) (overlay-get ov 'display))))))
+
+(ert-deftest prettytex-structure-algorithm-org ()
+  (require 'ox-latex)
+  (with-temp-buffer
+    (org-mode)
+    (insert "Intro.\n\n" prettytex-test-algorithm "\n\n" prettytex-test-stack "\n\nEnd.\n")
+    (goto-char 1)
+    (buffer-enable-undo)
+    (set-buffer-modified-p nil)
+    (let* ((prettytex-time-budget nil) (org-export-use-babel nil)
+           (source (buffer-string)) (before (org-export-as 'latex nil nil t))
+           (prettytex-block-language 'ru))
+      (prettytex-set-display 'pretty)
+      (let ((shown (prettytex-test-pseudocode "algorithm"))
+            (pair (prettytex-test-pseudocode "pchstack")))
+        (should (string-search "Алгоритм: Count ones" shown))
+        (should (string-search "│  если" shown))
+        (should (string-search "│  │  s←s+1" shown))
+        (should (string-search "вернуть s" shown))
+        (should (string-match-p "First(x) +Second(x)" pair))
+        (should (string-match-p "y←x\\+1 +вернуть x" pair))
+        (should (equal before (org-export-as 'latex nil nil t))))
+      (search-forward "s+1")
+      (prettytex--move)
+      (should-not (get-char-property (point) 'prettytex-math))
+      (undo-boundary)
+      (insert "0")
+      (undo-boundary)
+      (goto-char 1)
+      (prettytex--move)
+      (should (string-search "s←s+10" (prettytex-test-pseudocode "algorithm")))
+      (undo-only 1)
+      (should (equal source (buffer-string)))
+      (should (equal before (org-export-as 'latex nil nil t)))
+      (prettytex-set-display 'source)
+      (should-not (prettytex-test-pseudocode "algorithm"))
+      (should-not (prettytex-test-pseudocode "pchstack"))
+      (prettytex-disable))))
+
+(ert-deftest prettytex-structure-algorithm-numbers ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\n\\begin{document}\nIntro.\n"
+              prettytex-test-algorithm "\nSee \\ref{alg:count}, \\ref{add}.\n"
+              prettytex-test-stack "\n\\end{document}\n"))
+    (prettytex-test--write "main.aux"
+      "\\newlabel{alg:count}{{1.2}{1}{}{algocf.1.2}{}}\n\\newlabel{add}{{7}{1}{}{AlgoLine.2.7}{}}\n")
+    (save-window-excursion
+      (switch-to-buffer (prettytex-test--open "main.tex"))
+      (should (string-search "Algorithm: Count ones" (prettytex-test-pseudocode "algorithm")))
+      (prettytex-latex-appearance-mode 1)
+      (let ((shown (prettytex-test-pseudocode "algorithm")))
+        (should (string-search "Algorithm 1.2: Count ones" shown))
+        (should (string-match-p "7 +│  │  s←s\\+1" shown))
+        (should (equal (prettytex-test-markup 'ref) '("1.2" "7")))
+        (should (string-search "First(x)" (prettytex-test-pseudocode "pchstack"))))
+      (prettytex-test--write "main.aux"
+        "\\newlabel{alg:count}{{1.3}{1}{}{algocf.1.3}{}}\n\\newlabel{add}{{8}{1}{}{AlgoLine.3.8}{}}\n")
+      (prettytex--check-files (current-buffer))
+      (should (string-search "Algorithm 1.3:" (prettytex-test-pseudocode "algorithm")))
+      (search-forward "Intro")
+      (insert " text")
+      (should (equal (prettytex-test-markup 'ref) '("↺1.3" "↺8")))
+      (should (string-match-p "↺8 +│" (prettytex-test-pseudocode "algorithm")))
+      (search-forward "\\ref{add")
+      (prettytex-follow-reference)
+      (prettytex--move)
+      (should (looking-at-p (regexp-quote "\\nllabel{add}")))
+      (should-not (get-char-property (point) 'prettytex-math))
+      (xref-go-back)
+      (prettytex--move)
+      (prettytex-latex-appearance-mode -1)
+      (should (string-search "Algorithm: Count ones" (prettytex-test-pseudocode "algorithm")))
+      (should-not prettytex--algorithm-number-function))))
+
+(ert-deftest prettytex-structure-algorithm-auto-language ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "#+language: ru\n\n" prettytex-test-algorithm "\n\n" prettytex-test-stack "\n")
+    (goto-char 1)
+    (let ((prettytex-time-budget nil) (prettytex-block-language 'auto))
+      (prettytex-set-display 'pretty)
+      (jit-lock-fontify-now)
+      (prettytex-org-appearance-mode 1)
+      (should (string-search "Алгоритм:" (prettytex-test-pseudocode "algorithm")))
+      (should (string-search "вернуть" (prettytex-test-pseudocode "pchstack")))
+      (prettytex-disable))))
+
+(ert-deftest prettytex-structure-algorithm-fallback ()
+  (dolist (body '("\\If{$x$}{$s$\\;" "\\If{$x$}{}" "\\unknown{$x$}\\;"
+                  "\\begin{algorithmic}\\State Test\\end{algorithmic}" "x" "a\\; b\\;"))
+    (should-not (prettytex--parse-algorithm (concat "\\begin{algorithm}\n" body "\n\\end{algorithm}"))))
+  (dolist (body '("\\procedure[linenumbering]{A}{x}" "\\procedure{A}{x}\\pchspace"
+                  "\\procedure{A}{\\unknown x}" "\\procedure{A}{x}\\procedure{B}{\\unknown}"))
+    (should-not (prettytex--parse-algorithm (concat "\\begin{pchstack}\n" body "\n\\end{pchstack}"))))
+  (should (prettytex--parse-algorithm
+           "\\begin{algorithm*}\n\\While{$x$}{\n\\eIf{$y$}{\na\\;\n}{\nb\\;\n}\n}\n\\end{algorithm*}")))
+
 (provide 'structure-test)
 ;;; structure-test.el ends here

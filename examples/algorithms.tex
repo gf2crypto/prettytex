@@ -1,0 +1,47 @@
+\documentclass{article}
+\usepackage{amsmath,amssymb}
+\usepackage[ruled,vlined,linesnumbered]{algorithm2e}
+\usepackage{cryptocode}
+\usepackage{hyperref}
+\begin{document}
+\section{Counting bits}
+The weight of a binary word is the number of ones in it.
+
+\begin{algorithm}[H]
+\caption{Count the ones}
+\label{alg:weight}
+\KwData{A word $x$ of length $n$}
+\KwResult{The weight of $x$}
+$s \gets 0$\nllabel{line:init}\;
+\For{$i \gets 1$ \KwTo $n$}{
+  \If{$x_i = 1$}{
+    $s \gets s+1$\nllabel{line:add}\;
+  }
+}
+\Return $s$\nllabel{line:result}\;
+\end{algorithm}
+
+Algorithm~\ref{alg:weight} initializes the counter on line~\ref{line:init},
+increments it on line~\ref{line:add} and returns it on line~\ref{line:result}.
+
+\section{Extending a word}
+Both procedures append a bit to the right of $x$.
+
+\begin{pchstack}[center]
+\procedure{$\mathrm{AppendZero}(x)$}{
+  y \gets x \parallel 0 \\
+  \pcreturn y
+}
+\pchspace
+\procedure{$\mathrm{AppendOne}(x)$}{
+  y \gets x \parallel 1 \\
+  \pcreturn y
+}
+\end{pchstack}
+
+Which procedure increases the weight?
+\end{document}
+
+% Local Variables:
+% TeX-master: t
+% End:

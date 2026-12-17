@@ -8,6 +8,7 @@
 (require 'jit-lock)
 (require 'prettytex-render)
 (require 'prettytex-tex)
+(require 'prettytex-algorithm)
 
 (cl-defstruct prettytex-fragment
   "One complete fragment in the current buffer, with exclusive END.
@@ -50,6 +51,12 @@ CONFLICT checks for incompatible display properties on BEG through END."
   :group 'prettytex :type 'boolean)
 
 (defun prettytex--parse-cached (body &optional pos)
+  (let ((tree (prettytex--parse-stored body pos)))
+    (if (eq (caar tree) 'pseudocode)
+        (prettytex--algorithm-grid tree (or pos (point)))
+      tree)))
+
+(defun prettytex--parse-stored (body pos)
   ;; Record failed lookups too.  A newly defined macro can unblock them.
   (let* ((env (prettytex--environment-at (or pos (point))))
          (key (if env (cons (nth 3 env) body) body)))
@@ -58,7 +65,10 @@ CONFLICT checks for incompatible display properties on BEG through END."
                    (prettytex--auto-rules (if env (car env) prettytex--auto-rules)))
                (when (>= (hash-table-count prettytex--cache) 2048)
                  (clrhash prettytex--cache))
-               (setcar prettytex--record-names (prettytex--parse body))
+               (setcar prettytex--record-names
+                       (if (string-match-p prettytex--algorithm-opener body)
+                           (prettytex--parse-algorithm body)
+                         (prettytex--parse body)))
                (puthash key prettytex--record-names prettytex--cache))))))
 
 (defun prettytex--update-notation (old rules files-changed)
@@ -199,6 +209,10 @@ CONFLICT checks for incompatible display properties on BEG through END."
                 ((not (string-empty-p text))))
           (let ((ov (make-overlay beg end nil t nil)))
             (overlay-put ov 'prettytex-math t)
+            (when (string-match prettytex--algorithm-opener body)
+              (overlay-put ov 'prettytex-pseudocode t)
+              (unless (equal (match-string 1 body) "pchstack")
+                (overlay-put ov 'prettytex-algorithm t)))
             (overlay-put ov 'evaporate t)
             ;; Delimiters can have a different font and line height in each
             ;; major mode.  The visible formula starts from the body face.
@@ -349,7 +363,7 @@ CONFLICT checks for incompatible display properties on BEG through END."
 
 ;;;###autoload
 (defun prettytex-edit-table-cell (&optional event)
-  "Reveal a tabular and go to the cell clicked in EVENT.
+  "Reveal the table cell or algorithm step clicked in EVENT.
 From the keyboard, ask for a row and a column starting at one.
 For a spanning cell, enter the first column of its span."
   (interactive (list (when (mouse-event-p last-input-event) last-input-event)))
@@ -360,7 +374,8 @@ For a spanning cell, enter the first column of its span."
          (beg (car bounds)) (end (cdr bounds))
          (body (and beg (<= (point-min) beg (point)) (< (point) end) (<= end (point-max))
                     (buffer-substring-no-properties beg end)))
-         (tree (and body (string-match-p (rx bos (* blank) "\\begin{tabular}") body)
+         (tree (and body (or (string-match-p (rx bos (* blank) "\\begin{tabular}") body)
+                             (and event (string-match-p prettytex--algorithm-opener body)))
                     (prettytex--parse-cached body beg)))
          (spec (nth 3 (car (nth 2 (car tree)))))
          (cells (and (prettytex--array-p spec) (prettytex--array-cell-starts spec))))

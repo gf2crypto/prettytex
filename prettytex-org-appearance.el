@@ -398,6 +398,10 @@
       (setq prettytex-org-appearance-mode nil)
       (user-error "This mode requires Org"))
     (setq prettytex-org--labels-ru (prettytex-org--russian-labels-p))
+    ;; Math can have rendered the first block before Org selected its language.
+    (save-restriction
+      (widen)
+      (remove-overlays (point-min) (point-max) 'prettytex-pseudocode t))
     (when (memq 'preamble prettytex-org-appearance-features)
       (add-hook 'prettytex-org--notation-updated-hook #'prettytex-org--fold-class nil t)
       (add-hook 'prettytex--before-refresh-hook #'prettytex-org--show-preamble-source nil t)

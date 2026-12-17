@@ -43,7 +43,8 @@ With nil, leave the original reference until a current build is available."
 (defcustom prettytex-reference-names
   '(("equation" "Equation" "eq.") ("section" "section" "section")
     ("subsection" "subsection" "section") ("chapter" "chapter" "chapter")
-    ("figure" "Figure" "fig.") ("table" "Table" "table"))
+    ("figure" "Figure" "fig.") ("table" "Table" "table")
+    ("algocf" "Algorithm" "algorithm") ("AlgoLine" "line" "line"))
   "Display labels by confirmed AUX type for autoref and cref, respectively."
   :type '(repeat (list string string string)) :group 'prettytex)
 
@@ -317,7 +318,8 @@ Use the standard xref history to return to the reference."
                     (widen)
                     (goto-char pos)
                     (let ((case-fold-search nil))
-                      (and (looking-at prettytex-tex-label-regexp)
+                      (and (or (looking-at prettytex-tex-label-regexp)
+                               (looking-at prettytex-tex-line-label-regexp))
                            (equal key (match-string-no-properties 1)))))))
         (user-error "Label position changed, refresh the build"))
       (xref-push-marker-stack)

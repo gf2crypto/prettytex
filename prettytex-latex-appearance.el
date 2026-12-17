@@ -20,6 +20,7 @@
 (defvar-local prettytex--reference-overlays nil)
 (defvar-local prettytex--labels-before-edit nil)
 (defvar-local prettytex--numbered-equations nil)
+(defvar-local prettytex--algorithm-overlays nil)
 (defvar-local prettytex--proof-ends nil)
 (defvar-local prettytex--proof-dirty nil)
 
@@ -97,6 +98,15 @@
       (jit-lock-refontify (overlay-start ov) (overlay-end ov))
       (prettytex--structure-drop ov))))
 
+(defun prettytex--clear-algorithms ()
+  (when prettytex--algorithm-overlays
+    (maphash (lambda (ov _)
+               (when (overlay-buffer ov)
+                 (jit-lock-refontify (overlay-start ov) (overlay-end ov))
+                 (delete-overlay ov)))
+             prettytex--algorithm-overlays)
+    (setq prettytex--algorithm-overlays nil)))
+
 (defun prettytex--clear-equation-numbers ()
   (when prettytex--numbered-equations
     (maphash (lambda (ov original)
@@ -152,6 +162,22 @@
       (add-face-text-property 0 (length tag) 'prettytex-number-face t tag)
       (concat gap tag))))
 
+(defun prettytex--algorithm-number (key pos type)
+  "Use the same record as a reference without guessing line numbers."
+  (when (and prettytex--references (memq 'references prettytex-latex-appearance-features))
+    (let ((anchor (cdr-safe (gethash (cons 'ref key) prettytex--references))))
+      (when (or (null anchor) (equal type anchor))
+        (prettytex--label-number key pos)))))
+
+(defun prettytex--track-numbered-block (ov)
+  "Keep algorithm labels in sync with references without scanning all math."
+  (if (overlay-get ov 'prettytex-algorithm)
+      (progn
+        (unless prettytex--algorithm-overlays
+          (setq prettytex--algorithm-overlays (make-hash-table :test #'eq :weakness 'key)))
+        (puthash ov t prettytex--algorithm-overlays))
+    (prettytex--number-equation ov)))
+
 (defun prettytex--number-equation (ov)
   "Attach numbers only when the source and displayed rows correspond."
   (when (and prettytex--references (memq 'references prettytex-latex-appearance-features)
@@ -193,6 +219,7 @@
         prettytex--proof-ends nil prettytex--proof-dirty nil)
   (save-restriction
     (widen)
+    (prettytex--clear-algorithms)
     (remove-overlays (point-min) (point-max) 'prettytex-appearance t)))
 
 (defun prettytex--structure-owner (beg end name)
@@ -646,7 +673,7 @@ The anchor may name a shared counter rather than the environment."
         (beginning-of-line)
         (skip-chars-backward " \t\r\n")
         (beginning-of-line)
-        (while (re-search-forward (rx "\\" (or "label" "input" "include")
+        (while (re-search-forward (rx "\\" (or "label" "nllabel" "input" "include")
                                      (* (any " \t\r\n")) "{" (+ (not (any "{}\n"))) "}")
                                   limit t)
           (let ((key (match-string-no-properties 0)) (start (match-beginning 0)))
@@ -664,6 +691,7 @@ The anchor may name a shared counter rather than the environment."
   (save-restriction
     (widen)
     (prettytex--clear-equation-numbers)
+    (prettytex--clear-algorithms)
     (let ((old prettytex--reference-overlays))
       (setq prettytex--reference-overlays nil)
       (dolist (owner old)
@@ -720,18 +748,23 @@ The anchor may name a shared counter rather than the environment."
       (user-error "Enable prettytex-latex-mode first"))
     (prettytex--use-handlers 'prettytex--structure-handlers)
     (setq prettytex-latex--excluded nil
+          prettytex--algorithm-number-function #'prettytex--algorithm-number
           prettytex--build-files-function #'prettytex--read-references)
     (if (memq 'preamble prettytex-latex-appearance-features)
         (prettytex--fold-start #'prettytex-latex--fold-region)
       (prettytex--fold-stop))
     (add-hook 'before-change-functions #'prettytex--structure-before-change nil t)
     (add-hook 'prettytex--before-refresh-hook #'prettytex--structure-clear nil t)
-    (add-hook 'prettytex--environment-shown-hook #'prettytex--number-equation nil t)
+    (add-hook 'prettytex--environment-shown-hook #'prettytex--track-numbered-block nil t)
     (add-hook 'prettytex-latex--yield-hook #'prettytex--structure-discard nil t)
     (add-hook 'after-change-functions #'prettytex--structure-change 85 t)
     (add-hook 'post-command-hook #'prettytex--structure-move 85 t)
     (add-hook 'after-save-hook #'prettytex--master-queue nil t)
     (jit-lock-register #'prettytex--structure-fontify)
+    ;; An algorithm can predate the optional reference reader.
+    (save-restriction
+      (widen)
+      (remove-overlays (point-min) (point-max) 'prettytex-algorithm t))
     (prettytex--master-update-outputs))
    (prettytex--build-files-function
     (prettytex--fold-stop)
@@ -739,13 +772,14 @@ The anchor may name a shared counter rather than the environment."
     (remove-hook 'before-change-functions #'prettytex--structure-before-change t)
     (setq prettytex-latex--pairs [])
     (remove-hook 'prettytex--before-refresh-hook #'prettytex--structure-clear t)
-    (remove-hook 'prettytex--environment-shown-hook #'prettytex--number-equation t)
+    (remove-hook 'prettytex--environment-shown-hook #'prettytex--track-numbered-block t)
     (remove-hook 'prettytex-latex--yield-hook #'prettytex--structure-discard t)
     (remove-hook 'after-change-functions #'prettytex--structure-change t)
     (remove-hook 'post-command-hook #'prettytex--structure-move t)
     (remove-hook 'after-save-hook #'prettytex--master-queue t)
     (jit-lock-unregister #'prettytex--structure-fontify)
-    (setq prettytex--build-files-function nil prettytex--references nil
+    (setq prettytex--algorithm-number-function nil
+          prettytex--build-files-function nil prettytex--references nil
           prettytex--last-good-references nil prettytex--reference-tick nil
           prettytex--labels-before-edit nil prettytex--reference-previous nil)
     (prettytex--structure-clear)

@@ -7,6 +7,10 @@
   (rx "\\label" (* (any " \t\r\n")) "{" (group (+ (or alnum (any ":._/-")))) "}")
   "A literal label whose key is captured in group 1.")
 
+(defconst prettytex-tex-line-label-regexp
+  (rx "\\nllabel" (* blank) "{" (group (+ (or alnum (any ":._/-")))) "}")
+  "A literal algorithm2e line label with the same capture as a label.")
+
 (defconst prettytex-tex-declaration-regexp
   (rx "\\" (group (or "newcommand" "renewcommand" "providecommand" "DeclareMathOperator"
                       "def" "DeclareRobustCommand" "NewDocumentCommand"))
@@ -193,7 +197,7 @@
                          (regexp
                           (regexp-opt
                            (append '("fi" "begin" "end" "begingroup" "endgroup"
-                                     "bgroup" "egroup" "SetKwFunction" "label"
+                                     "bgroup" "egroup" "SetKwFunction" "label" "nllabel"
                                      "graphicspath" "DeclareGraphicsExtensions")
                                    prettytex--tex-input-forms prettytex--tex-environment-forms
                                    prettytex--tex-macro-forms))))))))
@@ -205,7 +209,7 @@ With LOCATED, prefix events with their position and include scope markers.
 Never interpret code in SOURCE."
   (with-temp-buffer
     (insert source)
-    (let ((case-fold-search nil) (conditional 0) events)
+    (let ((case-fold-search nil) (conditional 0) algorithm events)
       (prettytex--tex-mask-literals)
       (goto-char 1)
       (while (re-search-forward prettytex--tex-event-candidate nil t)
@@ -216,6 +220,8 @@ Never interpret code in SOURCE."
              ((eq (char-before) ?}) (when located (push (list pos 'leave "group") events)))
              ;; Flat arguments such as subscripts need no string or recursion.
              ((looking-at (rx (* (not (any "\\{}"))) "}")) (goto-char (match-end 0)))
+             ;; A line label may be nested inside a loop or conditional body.
+             (algorithm (push (list pos 'enter "group") events))
              ((and located (looking-at-p
                             (rx (* space) "\\" (or "def" "newcommand" "renewcommand" "providecommand"
                                                     "input" "begingroup" "DeclareMathOperator" "newtheorem"
@@ -230,14 +236,19 @@ Never interpret code in SOURCE."
            ((> conditional 0))
            ((and located (member kind '("graphicspath" "DeclareGraphicsExtensions")))
             (push (list pos 'graphics kind (prettytex--tex-group)) events))
-           ((and located (equal kind "label"))
-            (when (save-excursion (goto-char pos) (looking-at prettytex-tex-label-regexp))
+           ((and located (or (equal kind "label") (and algorithm (equal kind "nllabel"))))
+            (when (save-excursion
+                    (goto-char pos)
+                    (looking-at (if (equal kind "label") prettytex-tex-label-regexp
+                                  prettytex-tex-line-label-regexp)))
               (push (list pos 'label (match-string-no-properties 1)) events)
               (goto-char (match-end 0))))
            ((and located (member kind '("begingroup" "endgroup" "bgroup" "egroup")))
             (push (list pos (if (string-prefix-p "b" kind) 'enter 'leave) "group") events))
            ((and located (member kind '("begin" "end")))
             (when-let* ((env (prettytex--tex-group)))
+              (when (member env '("algorithm" "algorithm*"))
+                (setq algorithm (equal kind "begin")))
               (if (and (equal env "document") (equal kind "end"))
                   (goto-char (point-max))
                 (push (list pos (if (equal kind "begin") 'enter 'leave) env) events))))

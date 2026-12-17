@@ -265,7 +265,7 @@
                "LoadClass" "graphicspath" "DeclareGraphicsExtensions"
                "newcommand" "providecommand" "renewcommand" "def"
                "DeclareMathOperator" "NewDocumentCommand" "DeclareRobustCommand"
-               "begingroup" "endgroup" "begin" "end" "label" "SetKwFunction"
+               "begingroup" "endgroup" "begin" "end" "label" "nllabel" "SetKwFunction"
                "newtheorem" "declaretheorem" "newenvironment" "renewenvironment"
                "NewDocumentEnvironment" "RenewDocumentEnvironment" "DeclareDocumentEnvironment")))
 

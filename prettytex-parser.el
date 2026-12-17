@@ -346,8 +346,8 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
             (setq body (string-trim (match-string 2 body))))))
       (prettytex--parse-sequence body stack parameters))))
 
-(defun prettytex--parse-sequence (body stack parameters)
-  "Parse a single sequence of math atoms in BODY."
+(defun prettytex--parse-sequence (body stack parameters &optional text)
+  "Parse BODY as math atoms, or as a mixed text cell when TEXT is set."
   (let ((i 0) (n (length body)) (display-depth 0) (scale 1.0) has-grid numbered-row-depth)
     (save-match-data
       (cl-labels
@@ -1106,7 +1106,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                      (if (not (eq (car node) 'switch)) (push node out)
                        (unless out (fail))
                        (setq out (list (list 'style (cadr node) out))))))))))
-        (let ((tree (sequence-of 0 nil)))
+        (let ((tree (if text (tabular-content 0) (sequence-of 0 nil))))
           (unless (= i n) (fail))
           (when (and (cdr tree) (assq 'rows tree)) (fail))
           (if has-grid (list (list 'grid-expression nil tree)) tree))))))

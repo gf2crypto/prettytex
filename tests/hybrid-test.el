@@ -408,6 +408,26 @@
         (should (equal (buffer-string) source))
         (should (equal (org-export-as 'latex nil nil t) export))))))
 
+(ert-deftest prettytex-algorithm-hybrid-selection ()
+  (prettytex-test-preview-buffer
+    (erase-buffer)
+    (insert "Intro.\n\n\\begin{algorithm}\n\\KwData{Input $x$\\\\Parameter $n$}\n"
+            "\\Return $x$\\;\n\\end{algorithm}\n\n"
+            "\\begin{pchstack}\n\\procedure{A}{\\pcif x=1 \\pcthen \\pcreturn 0 \\\\\n"
+            "\\pcreturn 1}\n\\end{pchstack}\n\n"
+            "\\begin{pchstack}\n\\procedure[linenumbering]{B}{x}\n\\end{pchstack}\n")
+    (goto-char 1)
+    (prettytex-set-display 'hybrid)
+    (jit-lock-fontify-now)
+    (should (length= (prettytex-test-overlays) 2))
+    (should (length= (prettytex-test-images) 1))
+    (let ((ov (car (prettytex-test-images))))
+      (should (string-search "linenumbering" (buffer-substring (overlay-start ov) (overlay-end ov)))))
+    (prettytex-set-display 'pretty)
+    (jit-lock-fontify-now)
+    (should (length= (prettytex-test-overlays) 2))
+    (should-not (prettytex-test-images))))
+
 (ert-deftest prettytex-extended-math-and-specialized-environments ()
   (prettytex-test-preview-buffer
     (erase-buffer)
