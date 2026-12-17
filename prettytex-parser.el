@@ -170,6 +170,14 @@
           ((> pt 96) (throw 'unsupported nil))
           (t (list 'literal (make-string (max 1 (round (/ pt 2.0))) ? ))))))
 
+(defun prettytex--spacing-node-p (node)
+  "Whether NODE consists entirely of horizontal spacing."
+  ;; TeX spacing commands produce Unicode spaces, including EM SPACE
+  ;; and THIN SPACE, which `string-blank-p' can miss.
+  (and (memq (car node) '(symbol literal))
+       (cl-every (lambda (c) (eq (get-char-code-property c 'general-category) 'Zs))
+                 (cadr node))))
+
 (defun prettytex--operator-space-p (left right)
   "Check the adjacent atoms of LEFT and RIGHT through expanded macros."
   ;; Keep the groups intact for scripts and rendering.  Only their edges
@@ -1023,7 +1031,8 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                  (cond
                   ((and (at "{}")
                         (or (and (eq grouped 'cell)
-                                 (or (null nodes) (and (< (+ i 2) n) (eq (aref body (+ i 2)) ?&))
+                                 (or (cl-every #'prettytex--spacing-node-p nodes)
+                                     (and (< (+ i 2) n) (eq (aref body (+ i 2)) ?&))
                                      (at "{}\\\\") (at "{}\\times")))
                             (equal (car nodes) '(symbol "←"))))
                    ;; TeX uses an empty atom for spacing at alignment points.

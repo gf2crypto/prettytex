@@ -564,6 +564,20 @@
                   "\\begin{align*}a&=1&b&=3&c&=4&d&=5\\\\xy&=22&x&=5\\end{align*}")
                  " a=1   b=3  c=4  d=5\nxy=22  x=5")))
 
+(ert-deftest prettytex-aligned-empty-atom-after-indent ()
+  ;; An empty group before a continuation sign supplies TeX spacing.
+  ;; Keep the indentation and the sign, including in a multi-line grid.
+  (dolist (indent '("\\quad" "\\qquad" "\\quad\\," "\\hspace{1em}"))
+    (let* ((body (concat "\\begin{aligned}&a=b\\\\&" indent
+                         "{}+\\sum_{\\substack{i>0\\\\j<k}}c_i\\end{aligned}"))
+           (expected (prettytex-test-draw (string-replace "{}+" "+" body))))
+      (should expected)
+      (should (equal (prettytex-test-draw body) expected))))
+  (should (equal (prettytex-test-draw "\\begin{aligned}&a\\\\&\\qquad{}+b\\end{aligned}")
+                 "a\n  +b"))
+  (dolist (bad '("x{}^2" "\\quad\\frac{}{x}" "\\quad\\boxed{}" "\\quad{}+\\unknown"))
+    (should-not (prettytex-test-draw (concat "\\begin{aligned}&" bad "\\end{aligned}")))))
+
 (ert-deftest prettytex-align-proportional-columns ()
   ;; Give single letters different widths and check both alignment points.
   (let* ((rows '(("W" "=1" "i" "=2") ("i" "=300" "W" "=4")))
