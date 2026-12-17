@@ -47,10 +47,8 @@ CONFLICT checks for incompatible display properties on BEG through END."
   "Translate a prose token at BEG..END after the adapter checks its context."
   (pcase (- end beg)
     (1 "\u00a0")
-    (2 (if (and (<= ?0 (or (char-before beg) 0) ?9)
-                (<= ?0 (or (char-after end) 0) ?9))
-           "–" "—"))
-    (3 "-")))
+    (2 "–")
+    (3 "—")))
 
 (defcustom prettytex-time-budget 0.008
   "Seconds per rendering pass, checked between fragments.  Nil is unlimited."

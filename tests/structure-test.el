@@ -59,7 +59,7 @@
 (ert-deftest prettytex-structure-prose-punctuation ()
   (prettytex-test-latex
       (concat "\\documentclass{article}\n\\title{A--B}\n\\begin{document}\n"
-              "Текст -- пример слово---слово, рис.~2, 1--3. \\emph{текст~текст}.\n"
+              "Текст -- пример, слово---слово, по-прежнему, рис.~2, 1--3. \\emph{текст~текст}.\n"
               "Ключ~\\ref{a--b}, \\cite{a---b}, \\input{some--file}.\n"
               "\\verb|x--y~z| \\texttt{a--b} $x--y~z$ \\~x ---- % a--b~c\n"
               "\\begin{verbatim}\nx---y~z\n\\end{verbatim}\n\\end{document}")
@@ -69,7 +69,7 @@
       (dotimes (_ 2)
         (prettytex--structure-fontify 1 (point-max))
         (should (equal (prettytex-test-markup 'punctuation)
-                       '("—" "-" "\u00a0" "–" "\u00a0" "\u00a0"))))
+                       '("–" "—" "\u00a0" "–" "\u00a0" "\u00a0"))))
       (search-forward "Текст --")
       (backward-char)
       (prettytex--structure-move)

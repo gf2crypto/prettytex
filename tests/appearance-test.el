@@ -22,14 +22,14 @@
     (prettytex-org-appearance-mode 1)
     (dotimes (_ 2)
       (prettytex-org--appearance-fontify 1 (point-max))
-      (should (equal (sort (prettytex-test-labels) #'string<) '(" " " " "–" "—"))))
+      (should (equal (sort (prettytex-test-labels) #'string<) '(" " " " "–" "–"))))
     (goto-char 1)
     (search-forward "--")
     (prettytex-org--appearance-move)
     (should-not (get-char-property (1- (point)) 'display))
     (end-of-line)
     (prettytex-org--appearance-move)
-    (should (equal (get-char-property 8 'display) "—"))
+    (should (equal (get-char-property 8 'display) "–"))
     (should (equal (get-char-property (point) 'display) " "))
     (forward-char)
     (insert "\n")
@@ -42,7 +42,7 @@
 (ert-deftest prettytex-org-prose-punctuation ()
   (with-temp-buffer
     (org-mode)
-    (insert "Текст -- пример слово---слово и рис.~2.\n\n"
+    (insert "Текст -- пример, слово---слово, по-прежнему и рис.~2.\n\n"
             "Код ~a---b~, =c--d=, ~/dir, \\~a, [[https://a--b.com][a--b]].\n\n"
             "\\(a--b~c\\) и ----.\n\n"
             "#+begin_src text\na---b~c\n#+end_src\n")
@@ -54,9 +54,12 @@
       (prettytex-set-display 'pretty)
       (prettytex-org-appearance-mode 1)
       (jit-lock-fontify-now)
-      (should (equal (sort (prettytex-test-labels) #'string<) '("-" "\u00a0" "—")))
+      (should (equal (sort (prettytex-test-labels) #'string<) '("\u00a0" "–" "—")))
+      (search-forward "--")
+      (should (equal (get-char-property (1- (point)) 'display) "–"))
       (search-forward "---")
       (backward-char)
+      (should (equal (get-char-property (point) 'display) "—"))
       (prettytex-org--appearance-move)
       (should-not (get-char-property (point) 'display))
       (goto-char 1)
