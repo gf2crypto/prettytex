@@ -147,7 +147,9 @@ minor mode also revokes it.  This command does not select Hybrid."
   (overlay-put ov 'prettytex-preview 'ready)
   (overlay-put ov 'prettytex-image image)
   (if (prettytex--preview-at-point-p ov)
-      (setq prettytex--preview-editing ov)
+      (progn
+        (setq prettytex--preview-editing ov)
+        (prettytex--schedule-idle))
     (overlay-put ov 'display image)))
 
 (defun prettytex--preview-fail (ov key)

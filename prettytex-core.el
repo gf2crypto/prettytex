@@ -36,6 +36,8 @@ CONFLICT checks for incompatible display properties on BEG through END."
 (defvar-local prettytex-display 'pretty)
 (defvar-local prettytex--cache nil)
 (defvar-local prettytex--current nil)
+(defvar-local prettytex--idle-timer nil)
+(defvar-local prettytex--idle-overlay nil)
 (defvar-local prettytex--pending nil)
 (defvar-local prettytex--resume-timer nil)
 (defvar-local prettytex--scroll-timer nil)
@@ -59,6 +61,12 @@ CONFLICT checks for incompatible display properties on BEG through END."
 (defcustom prettytex-center-display t
   "Center display equations rendered as text on their own lines."
   :group 'prettytex :type 'boolean)
+(defcustom prettytex-idle-delay 1.0
+  "Seconds of inactivity before showing the formula at point.
+The next command sees the source at the original position.  Set this
+to nil to keep the source visible until point leaves the formula."
+  :group 'prettytex :type '(choice (const :tag "Until point leaves" nil)
+                                  (number :tag "Seconds")))
 
 (defun prettytex--parse-cached (body &optional pos)
   (let ((tree (prettytex--parse-stored body pos)))
@@ -201,8 +209,9 @@ CONFLICT checks for incompatible display properties on BEG through END."
               (offer (prettytex-adapter-offer prettytex--adapter)))
     (funcall offer fragment)))
 
-(defun prettytex--show (fragment)
-  "Choose one representation for FRAGMENT, leaving foreign overlays alone."
+(defun prettytex--show (fragment &optional local-only)
+  "Return the math overlay for FRAGMENT, leaving foreign overlays alone.
+Unless LOCAL-ONLY, offer unsupported syntax to the preview adapter."
   (let ((beg (prettytex-fragment-beg fragment))
         (end (prettytex-fragment-end fragment))
         (standalone (prettytex--standalone-p fragment)))
@@ -236,8 +245,10 @@ CONFLICT checks for incompatible display properties on BEG through END."
               (when (or prettytex-center-display (overlay-get ov 'prettytex-lines))
                 (prettytex--center ov)))
             (when (eq (prettytex-fragment-kind fragment) 'environment)
-              (run-hook-with-args 'prettytex--environment-shown-hook ov)))
-        (prettytex--offer fragment)))))
+              (run-hook-with-args 'prettytex--environment-shown-hook ov))
+            ov)
+        (unless local-only (prettytex--offer fragment))
+        nil))))
 
 (defun prettytex--schedule ()
   (when (and prettytex--pending (not prettytex--resume-timer))
@@ -308,6 +319,61 @@ the display while waiting for that pass or rerendering unchanged math."
                                                 (cdr prettytex--current)))) ov)
        (t (prettytex--discard-display ov) nil)))))
 
+(defun prettytex--idle-display ()
+  "Render only the formula at point, without starting a preview job."
+  (if-let* ((bounds prettytex--current)
+            ((<= (point-min) (car bounds) (point)))
+            ((< (point) (cdr bounds)))
+            ((<= (cdr bounds) (point-max)))
+            (frag (prettytex--matching-fragment (car bounds) (cdr bounds))))
+      (prettytex--show frag t)
+    (when-let* (((eq prettytex-display 'hybrid))
+                (ov (cdr (get-char-property-and-overlay (point) 'prettytex-preview)))
+                ((eq (overlay-get ov 'prettytex-preview) 'ready))
+                (image (overlay-get ov 'prettytex-image)))
+      (overlay-put ov 'display image)
+      ov)))
+
+(defun prettytex--show-at-rest (buffer)
+  "Show the complete formula under point in BUFFER without moving point."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (setq prettytex--idle-timer nil)
+      (when (and prettytex--adapter prettytex-idle-delay
+                 (memq prettytex-display '(pretty hybrid))
+                 (eq (window-buffer) buffer)
+                 (not (or (use-region-p) (bound-and-true-p isearch-mode)
+                          (invisible-p (point)) prettytex--idle-overlay)))
+        (save-excursion
+          (save-match-data
+            (setq prettytex--idle-overlay (prettytex--idle-display))))))))
+
+(defun prettytex--cancel-idle ()
+  (when prettytex--idle-timer
+    (cancel-timer prettytex--idle-timer)
+    (setq prettytex--idle-timer nil)))
+
+(defun prettytex--schedule-idle ()
+  "Schedule at most one idle display for the selected buffer."
+  (when (and prettytex-idle-delay (not prettytex--idle-timer)
+             (not prettytex--idle-overlay) (eq (window-buffer) (current-buffer)))
+    ;; JIT can discover the formula after Emacs has already gone idle.
+    (let ((idle (current-idle-time)))
+      (setq prettytex--idle-timer
+            (run-with-idle-timer
+             (if idle (max prettytex-idle-delay (+ (float-time idle) 0.01))
+               prettytex-idle-delay)
+             nil #'prettytex--show-at-rest (current-buffer))))))
+
+(defun prettytex--resume-editing ()
+  "Expose the source before the command operates on the original point."
+  (when-let* ((ov prettytex--idle-overlay))
+    (setq prettytex--idle-overlay nil)
+    (when (overlay-buffer ov)
+      (if (overlay-get ov 'prettytex-math)
+          (delete-overlay ov)
+        (overlay-put ov 'display nil)))))
+
 (defun prettytex--fontify (start end &optional continuing)
   "Process lines from START to END, or resume at START if CONTINUING."
   (when (and prettytex--adapter (memq prettytex-display '(pretty hybrid)))
@@ -365,7 +431,9 @@ the display while waiting for that pass or rerendering unchanged math."
                     (when (overlay-get ov 'prettytex-recheck)
                       (prettytex--discard-display ov)))
                   (if (and (<= beg cursor) (< cursor finish))
-                      (setq prettytex--current (cons beg finish))
+                      (progn
+                        (setq prettytex--current (cons beg finish))
+                        (prettytex--schedule-idle))
                     (prettytex--show fragment))
                   (goto-char finish))))
               (when (and deadline (< (point) end) (> (float-time) deadline))
@@ -398,7 +466,12 @@ the display while waiting for that pass or rerendering unchanged math."
 
 (defun prettytex--move ()
   "Reveal the fragment at point and restore the one just left."
+  ;; A post-command hook can also run without an intervening command.
+  (when (and prettytex--idle-overlay
+             (not (memq prettytex--idle-overlay (overlays-at (point)))))
+    (setq prettytex--idle-overlay nil))
   (when-let* (((eq prettytex-display 'hybrid))
+              ((not prettytex--idle-overlay))
               (move (prettytex-adapter-move prettytex--adapter)))
     (funcall move))
   (when (memq prettytex-display '(pretty hybrid))
@@ -411,9 +484,14 @@ the display while waiting for that pass or rerendering unchanged math."
                 (prettytex--show frag)
               (prettytex--invalidate-edit (car old) (min (point-max) (cdr old))))))))
     (dolist (ov (overlays-at (point)))
-      (when (overlay-get ov 'prettytex-math)
+      (when (and (overlay-get ov 'prettytex-math) (not (eq ov prettytex--idle-overlay)))
         (setq prettytex--current (cons (overlay-start ov) (overlay-end ov)))
-        (delete-overlay ov)))))
+        (delete-overlay ov)))
+    (if (or prettytex--current
+            (and (eq prettytex-display 'hybrid)
+                 (eq (get-char-property (point) 'prettytex-preview) 'ready)))
+        (prettytex--schedule-idle)
+      (prettytex--cancel-idle))))
 
 ;;;###autoload
 (defun prettytex-edit-table-cell (&optional event)
@@ -481,6 +559,8 @@ For a spanning cell, enter the first column of its span."
 
 (defun prettytex--change (beg end old-length)
   (when (memq prettytex-display '(pretty hybrid))
+    ;; Programmatic edits need not go through the command loop.
+    (prettytex--resume-editing)
     (let ((old prettytex--current))
       (if (and old (< (car old) beg) (< (+ beg old-length) (cdr old)))
           ;; The fragment is already open for editing.  Keep it open
@@ -490,6 +570,8 @@ For a spanning cell, enter the first column of its span."
         (prettytex--invalidate-edit beg end)))))
 
 (defun prettytex--clear (&optional keep-previews)
+  (prettytex--cancel-idle)
+  (prettytex--resume-editing)
   (when-let* (((not keep-previews))
               (clear (prettytex-adapter-clear prettytex--adapter)))
     (funcall clear))
@@ -603,6 +685,7 @@ functions, including advice pending on an unloaded AUCTeX library."
     (remove-hook 'text-scale-mode-hook #'prettytex--recenter t)
     (remove-hook 'window-scroll-functions #'prettytex--scroll t)
     (remove-hook 'prettytex--profile-changed-hook #'prettytex--reset-notation t)
+    (remove-hook 'pre-command-hook #'prettytex--resume-editing t)
     (remove-hook 'post-command-hook #'prettytex--move t)
     (remove-hook 'after-change-functions #'prettytex--change t)
     (remove-hook 'change-major-mode-hook #'prettytex-core-stop t)
@@ -632,6 +715,7 @@ functions, including advice pending on an unloaded AUCTeX library."
   (add-hook 'text-scale-mode-hook #'prettytex--recenter nil t)
   (add-hook 'window-scroll-functions #'prettytex--scroll nil t)
   (add-hook 'prettytex--profile-changed-hook #'prettytex--reset-notation nil t)
+  (add-hook 'pre-command-hook #'prettytex--resume-editing -90 t)
   (add-hook 'post-command-hook #'prettytex--move nil t)
   (add-hook 'after-change-functions #'prettytex--change nil t)
   (add-hook 'change-major-mode-hook #'prettytex-core-stop nil t)

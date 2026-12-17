@@ -83,6 +83,26 @@
         (should (equal (buffer-string) source))
         (should (equal (org-export-as 'latex nil nil t) before))))))
 
+(ert-deftest prettytex-hybrid-idle-reuses-ready-image ()
+  (save-window-excursion
+    (prettytex-test-preview-buffer
+      (switch-to-buffer (current-buffer))
+      (prettytex-set-display 'hybrid)
+      (prettytex--fontify 1 (point-max))
+      (goto-char 1)
+      (search-forward "frac")
+      (prettytex--move)
+      (let ((ov (car (prettytex-test-images))))
+        (prettytex--preview-put ov "image")
+        (should-not (overlay-get ov 'display))
+        (cancel-timer prettytex--idle-timer)
+        (prettytex--show-at-rest (current-buffer))
+        (should (equal (overlay-get ov 'display) "image"))
+        (run-hooks 'pre-command-hook)
+        (should-not (overlay-get ov 'display))
+        (should (equal (overlay-get ov 'prettytex-image) "image"))
+        (should-not prettytex--preview-process)))))
+
 (ert-deftest prettytex-hybrid-edit-and-invalidate ()
   (prettytex-test-preview-buffer
     (prettytex-set-display 'hybrid)
