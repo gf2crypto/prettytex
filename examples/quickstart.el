@@ -6,7 +6,6 @@
   :vc (:url "https://github.com/gf2crypto/prettytex.git" :rev :newest)
   :demand t
   :config
-  (add-hook 'org-mode-hook #'prettytex-setup 90)
-  (add-hook 'LaTeX-mode-hook #'prettytex-setup 90))
+  (prettytex-enable-full-pretty))
 
 ;;; quickstart.el ends here

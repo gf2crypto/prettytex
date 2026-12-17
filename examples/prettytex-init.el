@@ -6,12 +6,6 @@
   (require 'prettytex)
   (prettytex-reload-commands (expand-file-name "prettytex-user.el" root)))
 
-(defun prettytex-example-org-setup ()
-  "Skip temporary buffers created by the Org exporter."
-  (unless (bound-and-true-p org-export-current-backend)
-    (prettytex-org-mode 1)))
-
-(add-hook 'org-mode-hook #'prettytex-example-org-setup 90)
-(add-hook 'LaTeX-mode-hook #'prettytex-latex-mode 90)
+(prettytex-enable-full-pretty)
 
 ;;; prettytex-init.el ends here

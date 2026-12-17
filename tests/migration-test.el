@@ -124,7 +124,7 @@
                    (should (equal prettytex-current-master (expand-file-name master dir)))
                    (prettytex-load-profile profile))
                (should (and prettytex-org-mode prettytex-org-appearance-mode))
-               (should (eq prettytex-display 'hybrid))
+               (should (eq prettytex-display 'pretty))
                (prettytex-select-profile 'paper)
                (prettytex-save-profile profile))
              (should (eq prettytex-profile 'paper))

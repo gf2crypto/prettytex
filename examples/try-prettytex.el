@@ -41,6 +41,7 @@
   (interactive)
   (remove-hook 'org-mode-hook #'prettytex-setup)
   (remove-hook 'LaTeX-mode-hook #'prettytex-setup)
+  (advice-remove 'org-mode #'prettytex--org-pretty-startup)
   (dolist (buf (prettytex-example-documents))
     (when (buffer-live-p buf) (with-current-buffer buf (prettytex-disable)))))
 

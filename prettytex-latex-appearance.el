@@ -24,8 +24,7 @@
 (defvar-local prettytex--proof-ends nil)
 (defvar-local prettytex--proof-dirty nil)
 
-(defcustom prettytex-latex-appearance-features
-  '(text headings metadata preamble environments lists references annotations graphics comments directives)
+(defcustom prettytex-latex-appearance-features (copy-sequence prettytex--latex-full-features)
   "Groups of visual rules enabled by the LaTeX appearance mode."
   :type '(set (const text) (const headings) (const metadata) (const preamble)
               (const environments) (const lists)

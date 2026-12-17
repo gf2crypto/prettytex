@@ -66,10 +66,23 @@ emacs -Q -L "$HOME/.emacs.d/elpa/auctex-14.1.0" -l "$PWD/examples/try-prettytex.
   (load (expand-file-name "~/git-projects/prettytex/examples/init.el") nil t t))
 #+end_src
 
-Для новых буферов Org включаются Hybrid и оформление блоков.
-В AUCTeX включаются Pretty и оформление структуры LaTeX. В обоих
-форматах используется профиль Minimal. Для запуска TeX в Hybrid
-нужно [[#hybrid][разрешить предпросмотр текущей сборки]].
+Теперь документы Org и LaTeX открываются в режиме Pretty. Включены
+все совместимые группы оформления, в том числе названия окружений,
+[[#numbered-references][номера и ссылки]], рисунки, таблицы и алгоритмы. В Org теги скрыты
+до редактирования. Профиль шрифтов по умолчанию остаётся Minimal.
+Для показа документа TeX не запускается. Если Emacs не может показать
+формулу целиком, вы увидите её исходник.
+
+Если пакет и ваши обозначения уже загружаются, добавьте после их
+загрузки одну строку в =init.el=.
+
+#+begin_src emacs-lisp :eval never
+(prettytex-enable-full-pretty)
+#+end_src
+
+В уже открытом документе выполните =M-x prettytex-enable-full-pretty=.
+Команда применит эти настройки к текущему буферу и ко всем документам,
+которые вы откроете до конца сеанса. Выбранный профиль шрифтов сохранится.
 
 Если вы собираете конфигурацию самостоятельно, вместо загрузки примера
 можно добавить следующий блок. Функция =prettytex-setup= подключает
@@ -82,15 +95,10 @@ emacs -Q -L "$HOME/.emacs.d/elpa/auctex-14.1.0" -l "$PWD/examples/try-prettytex.
     (add-to-list 'load-path root)
     (require 'prettytex)
     (prettytex-reload-commands (expand-file-name "prettytex-user.el" root)))
-  (setq prettytex-org-default-display 'hybrid
-        prettytex-latex-default-display 'pretty
-        prettytex-default-profile 'minimal
-        prettytex-setup-appearance '(org latex))
-  (add-hook 'org-mode-hook #'prettytex-setup 90)
-  (add-hook 'LaTeX-mode-hook #'prettytex-setup 90))
+  (prettytex-enable-full-pretty))
 #+end_src
 
-Чтобы включать оформление структуры только в Org, задайте
+Чтобы включать оформление структуры только в Org, после этого вызова задайте
 =prettytex-setup-appearance= значение ='(org)=. Чтобы оставить только
 показ формул, задайте этой переменной и =prettytex-default-profile=
 значение =nil=. Для дополнительных настроек используйте
@@ -101,8 +109,8 @@ emacs -Q -L "$HOME/.emacs.d/elpa/auctex-14.1.0" -l "$PWD/examples/try-prettytex.
 В [[file:prettytex-user.el][prettytex-user.el]] уже перенесены [[file:ANALYSIS.org::#migration][правила автора]]. Для своих дополнений
 создайте отдельный доверенный файл, например =~/prettytex-local.el=.
 Если используете первый вариант подключения, добавьте перед вызовом
-=load= следующую строку. Во втором варианте передайте путь к этому
-файлу непосредственно в =prettytex-reload-commands=.
+=load= следующую строку. Если вы загружаете обозначения самостоятельно,
+передайте путь к этому файлу непосредственно в =prettytex-reload-commands=.
 
 #+begin_src emacs-lisp :eval never
 (setq prettytex-example-rules-file (expand-file-name "~/prettytex-local.el"))
@@ -350,8 +358,21 @@ Pretty или Hybrid. Если оформление структуры выкл�
 :CUSTOM_ID: numbered-references
 :END:
 
-Включите =prettytex-latex-appearance-mode=. Если у главы несколько
-главных файлов, выберите сборку командой =M-x prettytex-select-master=.
+Чтобы увидеть номера без установки TeX, откройте [[file:examples/try-numbers.el][пример с сохранёнными метками]]
+через =M-x load-file RET ~/git-projects/prettytex/examples/try-numbers.el RET=.
+В копии документа в каталоге =.checks/= найдите заголовок
+«Exercise 1.4 (Complement of a word).». Отведите курсор со строки
+заголовка, чтобы увидеть его оформление. В тексте есть ссылки 1.2 и 1.3.
+
+В своём документе выполните =M-x prettytex-describe-build=. Строка
+=Environment headings= показывает, включены ли названия окружений,
+а строка =Numbers= указывает источник номеров. Если видите =missing=,
+по указанному пути нет файла с результатами сборки. В свежей копии
+репозитория это обычная ситуация. Названия окружений видны и без номеров.
+В Org у блоков есть названия, но нет нумерации по результатам сборки.
+
+Если у главы несколько главных файлов, выберите сборку командой
+=M-x prettytex-select-master=.
 PrettyTeX берёт номера из файлов =.aux= выбранной сборки. Если рядом
 есть журнал =.log=, пакет проверяет, как завершилась сборка. Сам
 PrettyTeX ради номеров TeX не запускает.
@@ -607,7 +628,9 @@ PrettyTeX берёт номера из [[#numbered-references][выбранно�
 
 1. В графическом Emacs откройте локальный документ. Если у главы несколько
    главных файлов, выберите один командой =M-x prettytex-select-master=.
-2. Выполните =M-x prettytex-set-display= и выберите =hybrid=.
+2. Если вы включили полный режим Pretty, разрешите автоматический
+   предпросмотр в этом буфере командой =M-: (setq-local prettytex-auto-preview t) RET=.
+   Выполните =M-x prettytex-set-display= и выберите =hybrid=.
 3. Если доверяете документу и всем подключённым файлам, выполните
    =M-x prettytex-trust-build=. Компилятор работает с отключённым
    shell escape, но может читать файлы. Выведите курсор из формулы.

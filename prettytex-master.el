@@ -340,6 +340,42 @@ With a prefix, or with nil for FILE, return to automatic selection."
       (message "PrettyTeX main file: %s" prettytex-current-master)
     (when (called-interactively-p 'interactive) (prettytex-describe-build))))
 
+(defvar prettytex-latex-appearance-features)
+(defvar prettytex-org-appearance-features)
+(defvar prettytex-block-start)
+(defvar prettytex--references)
+(defvar prettytex--reference-previous)
+(defvar prettytex-show-previous-numbers)
+
+(defun prettytex--describe-presentation ()
+  "Describe activation separately from the availability of build numbers."
+  (let* ((latex (bound-and-true-p prettytex-latex-mode))
+         (features (if latex
+                       (and (bound-and-true-p prettytex-latex-appearance-mode)
+                            prettytex-latex-appearance-features)
+                     (and (bound-and-true-p prettytex-org-appearance-mode)
+                          prettytex-org-appearance-features)))
+         (aux (and latex prettytex-current-master
+                   (concat (file-name-sans-extension prettytex-current-master) ".aux"))))
+    (format "Display: %s\nEnvironment headings: %s\nNumbers: %s\n"
+            prettytex-display
+            (if (and (not (eq prettytex-display 'source))
+                     (if latex (memq 'environments features)
+                       (and (memq 'blocks features) (eq prettytex-block-start 'label))))
+                "on" "off")
+            (cond
+             ((not (or latex (bound-and-true-p prettytex-org-mode))) "PrettyTeX disabled")
+             ((not latex) "Org blocks have no build numbers")
+             ((eq prettytex-display 'source) "hidden in Source")
+             ((not (memq 'references features)) "references disabled")
+             ((not aux) "select a main file with M-x prettytex-select-master")
+             ((not (file-exists-p aux)) (concat "missing " aux))
+             ((or (not prettytex--references) (zerop (hash-table-count prettytex--references)))
+              (concat "no usable data from " aux))
+             (prettytex--reference-previous
+              (concat (if prettytex-show-previous-numbers "previous (↺): " "previous, hidden: ") aux))
+             (t (concat "current: " aux))))))
+
 ;;;###autoload
 (defun prettytex-describe-build ()
   "Report main file, inclusion paths and unresolved dependencies."
@@ -348,11 +384,13 @@ With a prefix, or with nil for FILE, return to automatic selection."
                   (if (bound-and-true-p prettytex-latex-mode)
                       "No unique main file" (or buffer-file-name "current buffer"))))
         (paths prettytex--master-paths)
+        (presentation (prettytex--describe-presentation))
         (profile (or prettytex-preamble-profile
                      (if prettytex--manual-default "global" "automatic")))
         (problems prettytex-build-diagnostics))
     (with-output-to-temp-buffer "*PrettyTeX build*"
       (princ (format "Main file: %s\nNotation: %s\n" main profile))
+      (princ presentation)
       (dolist (visit paths)
         (princ (format "\n%s\n" (mapconcat (lambda (path) (format "%s" path))
                                          (car visit) " → "))))

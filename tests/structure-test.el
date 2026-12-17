@@ -2,6 +2,8 @@
 
 (require 'profile-test)
 (require 'prettytex-latex-appearance)
+(defvar LaTeX-mode-hook)
+(defvar prettytex-org-appearance-features)
 (defvar reftex-mode)
 (defvar reftex-label-alist)
 
@@ -1405,6 +1407,45 @@
     (should-not (prettytex--parse-algorithm (concat "\\begin{pchstack}\n" body "\n\\end{pchstack}"))))
   (should (prettytex--parse-algorithm
            "\\begin{algorithm*}\n\\While{$x$}{\n\\eIf{$y$}{\na\\;\n}{\nb\\;\n}\n}\n\\end{algorithm*}")))
+
+(ert-deftest prettytex-structure-full-pretty-offline ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\n\\newtheorem{thm}{Theorem}\n\\begin{document}\n"
+              "\\begin{thm}\\label{x}Body.\\end{thm}\n"
+              "See \\ref{x}. $\\unknown{x}$\n\\end{document}\n"))
+    (let ((org-mode-hook nil) (LaTeX-mode-hook nil)
+          (prettytex-org-default-display 'hybrid)
+          (prettytex-latex-default-display 'source)
+          (prettytex-setup-appearance nil)
+          (prettytex-auto-preview t)
+          (prettytex-org-appearance-features nil)
+          (prettytex-latex-appearance-features nil)
+          (prettytex-show-previous-numbers nil))
+      (with-current-buffer (prettytex-test--open "main.tex")
+        (prettytex-latex-appearance-mode 1)
+        (prettytex-set-display 'source)
+        (setq-local prettytex-latex-appearance-features '(text)
+                    prettytex-auto-preview t
+                    prettytex-latex-default-display 'source)
+        (cl-letf (((symbol-function 'start-process) (lambda (&rest _) (ert-fail "No TeX")))
+                  ((symbol-function 'make-process) (lambda (&rest _) (ert-fail "No TeX"))))
+          (call-interactively #'prettytex-enable-full-pretty)
+          (should (eq prettytex-display 'pretty))
+          (should-not prettytex-auto-preview)
+          (should (equal (prettytex-test-markup "thm") '("Theorem." "")))
+          (should-not (prettytex-test-markup 'ref))
+          (should (string-search "missing " (prettytex--describe-presentation)))
+          (prettytex-test--write "main.aux" "\\newlabel{x}{{2.4}{1}{}{thm.2.4}{}}\n")
+          (prettytex--check-files (current-buffer))
+          (should (equal (prettytex-test-markup "thm") '("Theorem 2.4." "")))
+          (should (equal (prettytex-test-markup 'ref) '("2.4")))
+          (should (string-search "current: " (prettytex--describe-presentation)))
+          (goto-char (point-max))
+          (insert " ")
+          (should (equal (prettytex-test-markup 'ref) '("↺2.4")))
+          (should (string-search "previous (↺)" (prettytex--describe-presentation)))
+          (should-not prettytex--preview-process))))))
 
 (provide 'structure-test)
 ;;; structure-test.el ends here

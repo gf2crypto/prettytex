@@ -9,7 +9,6 @@
   (prettytex-reload-commands
    (or prettytex-example-rules-file (expand-file-name "prettytex-user.el" root))))
 
-(add-hook 'org-mode-hook #'prettytex-setup 90)
-(add-hook 'LaTeX-mode-hook #'prettytex-setup 90)
+(prettytex-enable-full-pretty)
 
 ;;; init.el ends here

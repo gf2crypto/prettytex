@@ -36,7 +36,7 @@
 (declare-function prettytex--master-rebuild "prettytex-master" ())
 (declare-function prettytex-org--refresh-preamble "prettytex-org-auto" ())
 
-(defcustom prettytex-org-default-display 'hybrid
+(defcustom prettytex-org-default-display 'pretty
   "Initial math display for Org buffers opened with `prettytex-setup'.
 Hybrid requires explicit trust before it can request a preview."
   :group 'prettytex :type '(choice (const hybrid) (const pretty) (const source)))
@@ -53,6 +53,14 @@ Hybrid requires explicit trust before it can request a preview."
 (defcustom prettytex-setup-appearance '(org latex)
   "Formats in which `prettytex-setup' also enables markup display."
   :group 'prettytex :type '(set (const org) (const latex)))
+
+(defconst prettytex--org-full-features
+  '(blocks stars tags preamble export metadata properties drawers comments emphasis prose)
+  "All compatible Org features.  Hidden tags take precedence over muted tags.")
+
+(defconst prettytex--latex-full-features
+  '(text headings metadata preamble environments lists references annotations graphics comments directives)
+  "All built-in LaTeX markup features.")
 
 ;;;###autoload
 (defun prettytex-disable ()
@@ -107,6 +115,64 @@ Org buffers used to expand INCLUDE during export."
             ((and (not orgp) (memq 'latex prettytex-setup-appearance)
                   (not (bound-and-true-p prettytex-latex-appearance-mode)))
              (prettytex-latex-appearance-mode 1))))))
+
+(defvar org-startup-options)
+(defvar org-startup-with-latex-preview)
+
+(defun prettytex--org-pretty-startup (start &rest args)
+  "Keep Org from starting TeX before its mode hook can enable Pretty.
+Only shadow the startup option while entering Org.  Manual previews
+and export commands are independent of this setting."
+  (if (and (memq #'prettytex-setup (default-value 'org-mode-hook))
+           (eq prettytex-org-default-display 'pretty)
+           (not prettytex-auto-preview))
+      (let ((org-startup-with-latex-preview nil)
+            (org-startup-options
+             (cons '("latexpreview" org-startup-with-latex-preview nil)
+                   org-startup-options)))
+        (apply start args))
+    (apply start args)))
+
+;;;###autoload
+(defun prettytex-enable-full-pretty (&optional current)
+  "Enable full Pretty in Org and AUCTeX without automatic TeX previews.
+Call once after loading the notation rules in your init file.  When
+called interactively or with CURRENT non-nil, also apply the settings
+in the current document.
+Keep the user's typography profile independent of the display mode."
+  (interactive (list t))
+  (setq-default prettytex-org-default-display 'pretty
+                prettytex-latex-default-display 'pretty
+                prettytex-auto-preview nil
+                prettytex-setup-appearance '(org latex)
+                prettytex-org-appearance-features (copy-sequence prettytex--org-full-features)
+                prettytex-latex-appearance-features (copy-sequence prettytex--latex-full-features)
+                prettytex-block-start 'label
+                prettytex-block-end 'hide
+                prettytex-block-border t
+                prettytex-show-previous-numbers t
+                prettytex-org-auto-preamble t)
+  (add-hook 'org-mode-hook #'prettytex-setup 90)
+  (add-hook 'LaTeX-mode-hook #'prettytex-setup 90)
+  (with-eval-after-load 'org
+    (advice-add 'org-mode :around #'prettytex--org-pretty-startup))
+  (when (and current (not (bound-and-true-p org-export-current-backend))
+             (derived-mode-p 'org-mode 'LaTeX-mode))
+    ;; Reinstall the appearance hooks even when a partial setup was active.
+    (when (bound-and-true-p prettytex-org-appearance-mode)
+      (prettytex-org-appearance-mode -1))
+    (when (bound-and-true-p prettytex-latex-appearance-mode)
+      (prettytex-latex-appearance-mode -1))
+    (kill-local-variable 'prettytex-auto-preview)
+    (kill-local-variable 'prettytex-setup-appearance)
+    (mapc #'kill-local-variable
+          (if (derived-mode-p 'org-mode)
+              '(prettytex-org-default-display prettytex-org-appearance-features
+                prettytex-block-start prettytex-block-end prettytex-block-border
+                prettytex-org-auto-preamble)
+            '(prettytex-latex-default-display prettytex-latex-appearance-features
+              prettytex-show-previous-numbers)))
+    (prettytex-setup)))
 
 (provide 'prettytex)
 ;;; prettytex.el ends here
