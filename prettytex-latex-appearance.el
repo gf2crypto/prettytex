@@ -800,7 +800,7 @@ The anchor may name a shared counter rather than the environment."
     (add-hook 'prettytex-latex--yield-hook #'prettytex--structure-discard nil t)
     (add-hook 'after-change-functions #'prettytex--structure-change 85 t)
     (add-hook 'post-command-hook #'prettytex--structure-move 85 t)
-    (add-hook 'after-save-hook #'prettytex--master-queue nil t)
+    (add-hook 'after-save-hook #'prettytex--master-after-save nil t)
     (jit-lock-register #'prettytex--structure-fontify)
     ;; An algorithm can predate the optional reference reader.
     (save-restriction
@@ -818,7 +818,7 @@ The anchor may name a shared counter rather than the environment."
     (remove-hook 'prettytex-latex--yield-hook #'prettytex--structure-discard t)
     (remove-hook 'after-change-functions #'prettytex--structure-change t)
     (remove-hook 'post-command-hook #'prettytex--structure-move t)
-    (remove-hook 'after-save-hook #'prettytex--master-queue t)
+    (remove-hook 'after-save-hook #'prettytex--master-after-save t)
     (jit-lock-unregister #'prettytex--structure-fontify)
     (setq prettytex--algorithm-number-function nil
           prettytex--build-files-function nil prettytex--references nil

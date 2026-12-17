@@ -193,24 +193,41 @@
             (puthash key (append merged (list (hash-table-count prettytex--environments)))
                      prettytex--environments))))))
 
+(defun prettytex--master-dependencies ()
+  "Return project inputs other than the source handled by change hooks."
+  (cl-remove buffer-file-name prettytex--master-files :key #'car :test #'equal))
+
 (defun prettytex--master-watch ()
   "Watch inputs and any additional outputs used by the structure mode."
   (prettytex--watch
    (append (when prettytex--build-files-function
              (funcall prettytex--build-files-function prettytex--master-files))
-           (cl-remove buffer-file-name prettytex--master-files :key #'car :test #'equal))
-   (if prettytex--build-files-function #'prettytex--master-update-outputs
+           (prettytex--master-dependencies))
+   (if prettytex--build-files-function (lambda () (prettytex--master-update-outputs t))
      #'prettytex--master-rebuild)))
 
-(defun prettytex--master-update-outputs ()
-  "Refresh references without discarding math when only outputs changed."
+(defun prettytex--master-watched-files ()
+  "Return watched file versions without directory timestamps.
+Searching for an AUX also watches directories where Emacs creates
+lock files and backups."
+  (cl-remove-if (lambda (entry) (directory-name-p (car entry))) prettytex--watched-files))
+
+(defun prettytex--master-update-outputs (&optional notified)
+  "Refresh references without discarding math when only outputs changed.
+When NOTIFIED by a watch, ignore directory changes that leave the same files."
   (if (or prettytex--master-timer
           (not (equal prettytex--last-master-input (prettytex--master-input)))
-          (prettytex--versions-changed-p prettytex--master-files))
+          ;; Typing may already have resumed since the file was saved.
+          (prettytex--versions-changed-p
+           (if (and notified (buffer-modified-p))
+               (prettytex--master-dependencies)
+             prettytex--master-files)))
       (prettytex--master-rebuild)
-    (prettytex--master-watch)
-    (run-hooks 'prettytex--before-refresh-hook)
-    (save-restriction (widen) (jit-lock-refontify))))
+    (let ((old (and notified (prettytex--master-watched-files))))
+      (prettytex--master-watch)
+      (unless (and notified (equal old (prettytex--master-watched-files)))
+        (run-hooks 'prettytex--before-refresh-hook)
+        (save-restriction (widen) (jit-lock-refontify))))))
 
 (defun prettytex--master-rebuild ()
   "Replace the snapshot for this buffer.  No file variables are evaluated."
@@ -308,6 +325,20 @@ can change its meaning even when its spelling stays the same."
 (defun prettytex--master-after (beg end _old)
   (when (or prettytex--master-dirty (prettytex--master-directive-p beg end))
     (prettytex--master-queue)))
+
+(defun prettytex--master-after-save ()
+  "Record the saved source version without clearing the current display.
+Change hooks already queue a rebuild for edits to definitions and labels.
+Keep that request intact and check other files independently."
+  (unless prettytex--master-timer
+    (let ((entry (assoc buffer-file-name prettytex--master-files)))
+      (cond
+       ((or (not (equal prettytex--last-master-input (prettytex--master-input)))
+            (and entry (not (cdr entry))))
+        (prettytex--master-queue))
+       (t
+        (when entry (setcdr entry (prettytex--version buffer-file-name)))
+        (prettytex--schedule-check))))))
 
 (defun prettytex--master-start ()
   (setq prettytex--environment-function #'prettytex--master-environment)
