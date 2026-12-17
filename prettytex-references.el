@@ -147,6 +147,7 @@ With nil, leave the original reference until a current build is available."
          (adjacent (expand-file-name name root))
          (choice (cdr prettytex--aux-choice))
          (dir (unless choice (or (bound-and-true-p TeX-output-dir)
+                                 (plist-get prettytex--build-presentation :template-dir)
                                  (prettytex--aux-latexmk-dir root)))))
     (cond
      ((or dir choice)

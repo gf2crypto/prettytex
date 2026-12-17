@@ -123,6 +123,30 @@
                      (literal (nth 2 parts)) eos)))
     (seq-filter (lambda (path) (string-match-p pattern path)) paths)))
 
+(defun prettytex--working-template (graph dir default)
+  "Read a local build/active-template as data.  Never evaluate a build script."
+  (let* ((file (expand-file-name "build/active-template" dir))
+         (version (prettytex--version file)))
+    ;; A selection changes which inputs to read, not the age of their numbers.
+    (cl-pushnew (cons file version)
+                (plist-get (prettytex--graph-presentation graph) :recorder) :test #'equal)
+    (if (not (file-exists-p file)) default
+      (if-let* ((version) ((not (bufferp (car version)))) ((<= (cadr version) 128))
+                ((not (file-symlink-p file))) ((file-in-directory-p file dir))
+                (name (ignore-errors
+                        (with-temp-buffer
+                          (let ((file-name-handler-alist nil))
+                            (insert-file-contents-literally file nil 0 128))
+                          (when (looking-at (rx bos (group (in "a-zA-Z0-9")
+                                                           (* (in "a-zA-Z0-9_-")))
+                                                (? (or "\r\n" "\n")) eos))
+                            (match-string 1))))))
+          (progn
+            (setf (plist-get (prettytex--graph-presentation graph) :template-dir)
+                  (concat "build/" name))
+            name)
+        (prettytex--problem graph 'invalid-template file)))))
+
 (defun prettytex--template-path (graph dir name bindings)
   "Resolve one directory component of NAME from a literal TeX definition.
 Only a default declared with providecommand can vary between recorded jobs."
@@ -134,8 +158,13 @@ Only a default declared with providecommand can vary between recorded jobs."
                 ((string-match-p (rx bos (+ (or alnum (any "_-"))) eos) value)))
       (let* ((matches (and (nth 4 entry) prettytex--template-records
                            (prettytex--template-matches parts prettytex--template-records)))
-             (relative (or (car matches) (concat (car parts) value (nth 2 parts))))
-             (path (prettytex--local-path dir relative "tex")))
+             (choice (if (and (not matches) (nth 4 entry)
+                              (equal (car parts) "templates/")
+                              (equal (nth 2 parts) "/preamble.tex"))
+                         (prettytex--working-template graph dir value)
+                       value))
+             (relative (or (car matches) (concat (car parts) choice (nth 2 parts))))
+             (path (and choice (prettytex--local-path dir relative "tex"))))
         (when (and (not (cdr matches)) path (file-in-directory-p path dir))
           (cl-pushnew relative (plist-get (prettytex--graph-presentation graph) :templates)
                       :test #'equal)

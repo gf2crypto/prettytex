@@ -233,6 +233,7 @@ When NOTIFIED by a watch, ignore directory changes that leave the same files."
           (not (equal prettytex--last-master-input (prettytex--master-input)))
           (prettytex--versions-changed-p (plist-get prettytex--build-presentation :recorder))
           (and (or (plist-get prettytex--build-presentation :templates)
+                   (plist-get prettytex--build-presentation :recorder)
                    (plist-get prettytex--build-presentation :template-aux))
                (not (equal (cdr prettytex--aux-choice)
                            (plist-get prettytex--build-presentation :template-aux))))
