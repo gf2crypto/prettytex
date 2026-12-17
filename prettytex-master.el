@@ -18,6 +18,10 @@
 (defvar-local prettytex-master-candidates nil
   "Main files found to include this buffer.")
 (defvar-local prettytex--master-choice nil)
+(defvar-local prettytex--aux-choice nil
+  "Explicit (MASTER . AUX) choice for this buffer.")
+(declare-function prettytex--aux-recorder-paths "prettytex-references" (master main))
+(defvar prettytex--aux-watches)
 (defvar-local prettytex--last-master-input nil)
 (defvar-local prettytex--master-paths nil)
 (defvar-local prettytex--master-timer nil)
@@ -71,10 +75,19 @@
     (nreverse files)))
 
 (defun prettytex--master-visit (graph node)
-  (prettytex--walk-tex graph node
-                       (if (stringp (car node)) (file-name-directory (car node))
-                         default-directory)
-                       nil))
+  (let* ((master (car node))
+         (job (and (equal master (car prettytex--aux-choice)) (cdr prettytex--aux-choice)))
+         (prettytex--aux-watches nil)
+         (prettytex--template-records
+          (and job (ignore-errors (prettytex--aux-recorder-paths master job)))))
+    (prettytex--walk-tex graph node
+                         (if (stringp master) (file-name-directory master) default-directory)
+                         nil)
+    ;; The recorder is an output.  Its timestamp must not date the AUX.
+    (when (and job (or (plist-get (prettytex--graph-presentation graph) :templates)
+                       (assq 'dynamic (prettytex--graph-problems graph))))
+      (setf (plist-get (prettytex--graph-presentation graph) :template-aux) job
+            (plist-get (prettytex--graph-presentation graph) :recorder) prettytex--aux-watches))))
 
 (defun prettytex--master-discover (graph file)
   "Keep only verified paths to FILE, with a shared budget for all candidates."
@@ -200,7 +213,8 @@
 (defun prettytex--master-watch ()
   "Watch inputs and any additional outputs used by the structure mode."
   (prettytex--watch
-   (append (when prettytex--build-files-function
+   (append (plist-get prettytex--build-presentation :recorder)
+           (when prettytex--build-files-function
              (funcall prettytex--build-files-function prettytex--master-files))
            (prettytex--master-dependencies))
    (if prettytex--build-files-function (lambda () (prettytex--master-update-outputs t))
@@ -217,6 +231,11 @@ lock files and backups."
 When NOTIFIED by a watch, ignore directory changes that leave the same files."
   (if (or prettytex--master-timer
           (not (equal prettytex--last-master-input (prettytex--master-input)))
+          (prettytex--versions-changed-p (plist-get prettytex--build-presentation :recorder))
+          (and (or (plist-get prettytex--build-presentation :templates)
+                   (plist-get prettytex--build-presentation :template-aux))
+               (not (equal (cdr prettytex--aux-choice)
+                           (plist-get prettytex--build-presentation :template-aux))))
           ;; Typing may already have resumed since the file was saved.
           (prettytex--versions-changed-p
            (if (and notified (buffer-modified-p))
@@ -443,11 +462,16 @@ With a prefix, or with nil for FILE, return to automatic selection."
                       "No unique main file" (or buffer-file-name "current buffer"))))
         (paths prettytex--master-paths)
         (presentation (prettytex--describe-presentation))
+        (class (plist-get prettytex--build-presentation :class))
+        (class-file (plist-get prettytex--build-presentation :class-file))
         (profile (or prettytex-preamble-profile
                      (if prettytex--manual-default "global" "automatic")))
         (problems prettytex-build-diagnostics))
     (with-output-to-temp-buffer "*PrettyTeX build*"
       (princ (format "Main file: %s\nNotation: %s\n" main profile))
+      (when class
+        (princ (format "Document class: %s%s\n" class
+                       (if (stringp class-file) (concat " in " class-file) ""))))
       (princ presentation)
       (dolist (visit paths)
         (princ (format "\n%s\n" (mapconcat (lambda (path) (format "%s" path))

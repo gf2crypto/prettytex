@@ -3,7 +3,7 @@
 ;;; Commentary:
 ;; Cache syntax per source version.  Replay it on every inclusion, using
 ;; the build directory for TeX paths and the including file for Org paths.
-;; A binding is (NAME RULE FILE POSITION).  A list of bindings is immutable:
+;; A binding is (NAME RULE FILE POSITION [PROVIDE]).  Bindings are immutable:
 ;; a checkpoint in one chapter can share its tail with the next chapter.
 
 ;;; Code:
@@ -104,6 +104,43 @@
            (t (cons file (prettytex--read-events file version org-reader)))))
       (file-error (prettytex--problem graph 'unreadable file))))))
 
+(defvar prettytex--template-records nil
+  "Verified local input names for an explicitly selected LaTeX job.")
+
+(defun prettytex--template-parts (name)
+  "Split a relative TeX input into (PREFIX MACRO SUFFIX) or return nil."
+  (when (and (not (file-name-absolute-p name))
+             (not (member ".." (split-string name "/")))
+             (string-match (rx bos (group (* (+ (or alnum (any "_.-"))) "/"))
+                               "\\" (group (+ (in "a-zA-Z")))
+                               (group "/" (+ (or alnum (any "_./-"))) ".tex") eos)
+                           name))
+    (list (match-string 1 name) (match-string 2 name) (match-string 3 name))))
+
+(defun prettytex--template-matches (parts paths)
+  "Find recorded PATHS matching the literal components of PARTS."
+  (let ((pattern (rx bos (literal (car parts)) (+ (or alnum (any "_-")))
+                     (literal (nth 2 parts)) eos)))
+    (seq-filter (lambda (path) (string-match-p pattern path)) paths)))
+
+(defun prettytex--template-path (graph dir name bindings)
+  "Resolve one directory component of NAME from a literal TeX definition.
+Only a default declared with providecommand can vary between recorded jobs."
+  (let ((case-fold-search nil))
+    (when-let* ((dir)
+                (parts (prettytex--template-parts name))
+                (entry (assoc (cadr parts) bindings))
+                (value (pcase (cadr entry) (`(macro 0 ,text nil) text)))
+                ((string-match-p (rx bos (+ (or alnum (any "_-"))) eos) value)))
+      (let* ((matches (and (nth 4 entry) prettytex--template-records
+                           (prettytex--template-matches parts prettytex--template-records)))
+             (relative (or (car matches) (concat (car parts) value (nth 2 parts))))
+             (path (prettytex--local-path dir relative "tex")))
+        (when (and (not (cdr matches)) path (file-in-directory-p path dir))
+          (cl-pushnew relative (plist-get (prettytex--graph-presentation graph) :templates)
+                      :test #'equal)
+          path)))))
+
 (defun prettytex--walk-tex (graph node dir bindings &optional ancestors)
   "Apply NODE to BINDINGS in order.  DIR stays fixed throughout the build.
 Capture every visit to GRAPH's target, including the path of inclusion.
@@ -121,11 +158,14 @@ Each visit records only positions at which effective definitions change."
         (let ((old bindings) (pos (car event)))
           (pcase (cdr event)
             (`(presentation ,key ,value)
-             (unless scopes
+             (unless (or scopes (and (eq key :class)
+                                     (plist-get (prettytex--graph-presentation graph) :class)))
+               (when (eq key :class)
+                 (setf (plist-get (prettytex--graph-presentation graph) :class-file) file))
                (setf (plist-get (prettytex--graph-presentation graph) key) value)))
             (`(rule ,name ,rule ,provide)
              (unless (and provide (or (assoc name bindings) (prettytex--known-p name)))
-               (push (list name rule file pos) bindings)))
+               (push (list name rule file pos provide) bindings)))
             (`(environment ,name ,props)
              (push (list (cons 'environment name) props file pos) bindings))
             (`(graphics ,name ,value)
@@ -135,10 +175,9 @@ Each visit records only positions at which effective definitions change."
                (let ((labels (prettytex--graph-labels graph)))
                  (puthash key (if (gethash key labels) 'ambiguous (cons file pos)) labels))))
             (`(file ,name ,ext)
-             (when (and (equal ext "cls") (not ancestors)
-                        (not (plist-get (prettytex--graph-presentation graph) :class)))
-               (setf (plist-get (prettytex--graph-presentation graph) :class) name))
-             (if-let* ((child (prettytex--local-path dir name ext)))
+             (if-let* ((child (or (prettytex--local-path dir name ext)
+                                  (and (equal ext "tex")
+                                       (prettytex--template-path graph dir name bindings)))))
                  (when-let* ((data (prettytex--load-node graph child path)))
                    (setq bindings (prettytex--walk-tex graph data dir bindings path)))
                (prettytex--problem graph 'dynamic name)))

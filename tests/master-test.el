@@ -217,6 +217,32 @@
       (dolist (kind '(cycle missing dynamic not-local))
         (should (assq kind prettytex-build-diagnostics))))))
 
+(ert-deftest prettytex-master-template-scope ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\def\\Choice{one}\\providecommand{\\Choice}{other}\n"
+              "\\input{templates/\\Choice/setup.tex}\\begin{document}\n"
+              "$\\Result$ \\begingroup\\renewcommand{\\Choice}{two}\n"
+              "\\input{templates/\\Choice/setup.tex}$\\Result$\\endgroup\n"
+              "\\input{templates/\\Choice/setup.tex}$\\Result$\\end{document}"))
+    (prettytex-test--write "templates/one/setup.tex" "\\def\\Result{A}")
+    (prettytex-test--write "templates/two/setup.tex" "\\def\\Result{B}")
+    (with-current-buffer (prettytex-test--open "main.tex")
+      (should (equal (prettytex-test--strings (current-buffer)) '("A" "B" "A")))
+      (should-not prettytex-build-diagnostics))))
+
+(ert-deftest prettytex-master-template-unsafe-or-unknown ()
+  (dolist (declaration '("" "\\def\\Choice{..}" "\\def\\Choice{one/two}"
+                         "\\def\\Choice{\\Choice}" "\\def\\Choice#1{one}"
+                         "\\def\\Choice{\\input{other}}" "\\ifx\\def\\Choice{one}\\fi"))
+    (let* ((source (concat declaration "\n\\input{templates/\\Choice/setup.tex}\n"
+                           "\\def\\Choice{one}"))
+           (graph (make-prettytex--graph)))
+      (prettytex--walk-tex graph (cons :buffer (prettytex-tex-events source t))
+                           default-directory nil)
+      (should (assq 'dynamic (prettytex--graph-problems graph)))
+      (should-not (prettytex--graph-files graph)))))
+
 (ert-deftest prettytex-master-invalidation ()
   (prettytex-test-project
     (prettytex-test--copy-example)

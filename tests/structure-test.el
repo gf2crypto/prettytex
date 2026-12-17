@@ -1830,6 +1830,54 @@
           (should (string-search "previous (↺)" (prettytex--describe-presentation)))
           (should-not prettytex--preview-process))))))
 
+(ert-deftest prettytex-structure-template-class ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\providecommand{\\Variant}{draft}\n\\input{styles/\\Variant/setup.tex}\n"
+              "\\title{Работа}\n\\begin{document}\\input{part}\\end{document}"))
+    (prettytex-test--write "part.tex"
+      "Intro.\n\\begin{proposition}\\label{x}\nText.\\end{proposition}\nSee \\ref{x}.")
+    (prettytex-test--write "styles/draft/setup.tex" "\\documentclass[12pt]{sample}")
+    (prettytex-test--write "sample.cls" "\\LoadClass{base}")
+    (prettytex-test--write "styles/print/setup.tex"
+      "\\documentclass{article}\\newtheorem{proposition}{Факт}")
+    (prettytex-test--write "main.aux" "\\newlabel{x}{{9}{1}}\n")
+    (prettytex-test--write "print.aux" "\\newlabel{x}{{4}{1}}\n")
+    (let ((prettytex-class-labels '(("sample" :language ru :titles (("proposition" . "Утверждение")))))
+          (records (concat "PWD " (directory-file-name default-directory) "\nINPUT main.tex\n")))
+      (with-current-buffer (prettytex-test--open "part.tex")
+        (prettytex-latex-appearance-mode 1)
+        (should (equal (plist-get prettytex--build-presentation :class) "sample"))
+        (should (equal (plist-get prettytex--build-presentation :class-file)
+                       (expand-file-name "styles/draft/setup.tex")))
+        (should-not (assq 'dynamic prettytex-build-diagnostics))
+        (should (equal (car (prettytex-test-markup "proposition")) "Утверждение."))
+        (should-not (prettytex-test-markup 'ref))
+        (prettytex-test--write "main.fls"
+          (concat records "INPUT styles/draft/setup.tex\nOUTPUT main.aux\n"))
+        (prettytex--check-files (current-buffer))
+        (should (equal (car (prettytex-test-markup "proposition")) "Утверждение 9."))
+        (should (equal (prettytex-test-markup 'ref) '("9")))
+        (prettytex-test--write "print.fls"
+          (concat records "INPUT styles/print/setup.tex\nOUTPUT print.aux\n"))
+        (prettytex-select-aux-file "print.aux")
+        (should (equal (plist-get prettytex--build-presentation :class) "article"))
+        (should (equal (car (prettytex-test-markup "proposition")) "Факт 4."))
+        (should (equal (prettytex-test-markup 'ref) '("4")))
+        ;; Two possible directories do not identify a build.
+        (prettytex-test--write "print.fls"
+          (concat records "INPUT styles/print/setup.tex\nINPUT styles/draft/setup.tex\n"
+                  "OUTPUT print.aux\n"))
+        (prettytex--check-files (current-buffer))
+        (should-not (plist-get prettytex--build-presentation :class))
+        (should-not (prettytex-test-markup 'ref))
+        (prettytex-select-aux-file nil)
+        (should (equal (car (prettytex-test-markup "proposition")) "Утверждение 9."))
+        (prettytex-test--write "styles/draft/setup.tex" "\\documentclass{another}")
+        (prettytex--check-files (current-buffer))
+        (should (equal (plist-get prettytex--build-presentation :class) "another"))
+        (should (equal (car (prettytex-test-markup "proposition")) "Предложение ↺9."))))))
+
 (ert-deftest prettytex-structure-build-language ()
   (prettytex-test-project
     (let ((prettytex-class-labels '(("sample" :language ru :titles (("proposition" . "Утверждение")))))

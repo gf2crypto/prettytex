@@ -84,8 +84,6 @@ With nil, leave the original reference until a current build is available."
       (when-let* ((title (and (not cite) (prettytex--tex-title (prettytex--aux-field value 2)))))
         (puthash (cons 'title key) title table))))))
 
-(defvar-local prettytex--aux-choice nil
-  "Explicit (MASTER . AUX) choice for this buffer.")
 (defvar-local prettytex--aux-file nil)
 (defvar-local prettytex--aux-problem nil)
 (defvar prettytex--aux-watches nil
@@ -194,22 +192,14 @@ With a prefix argument or nil FILE, resume automatic lookup."
     (message "%s" (prettytex--describe-presentation))))
 
 (defun prettytex--aux-recorded-p (problem paths)
-  "Does a dynamic input such as dir/\\Variant/file.tex occur in PATHS?"
-  (let ((name (cdr problem)))
-    (when (and (eq (car problem) 'dynamic)
-               (string-match (rx bos (group (* (or alnum (any "_./-"))))
-                                 "\\" (+ alpha)
-                                 (group "/" (+ (or alnum (any "_./-"))) ".tex") eos)
-                             name))
-      (let ((pattern (rx bos (literal (match-string 1 name)) (+ (or alnum (any "_-")))
-                         (literal (match-string 2 name)) eos)))
-        (cl-some (lambda (path) (string-match-p pattern path)) paths)))))
+  "Does exactly one input in PATHS account for this dynamic dependency?"
+  (when-let* (((eq (car problem) 'dynamic))
+              (parts (prettytex--template-parts (cdr problem))))
+    (length= (prettytex--template-matches parts paths) 1)))
 
-(defun prettytex--aux-recorded-inputs (main problems inputs)
-  "Verify dynamic directory components against MAIN's TeX recorder file.
-Augment INPUTS for dating numbers only, never for expanding math commands."
-  (let* ((master prettytex-current-master)
-         (root (file-name-directory master))
+(defun prettytex--aux-recorder-paths (master main)
+  "Return local input names only for a recorder matching MASTER and MAIN."
+  (let* ((root (file-name-directory master))
          (fls (concat (file-name-sans-extension main) ".fls"))
          (case-fold-search nil)
          paths output)
@@ -228,17 +218,27 @@ Augment INPUTS for dating numbers only, never for expanding math commands."
                 (unless (string-suffix-p ".aux" name) (push name paths))))))
         (setq paths (delete-dups paths))
         (when (and output (member (file-name-nondirectory master) paths)
-                   (<= (length paths) 256)
-                   (cl-every (lambda (problem) (prettytex--aux-recorded-p problem paths))
-                             problems))
-          (catch 'missing
-            (dolist (name paths)
-              (let ((path (expand-file-name name root)))
-                (unless (assoc path inputs)
-                  (unless (and (file-in-directory-p path root) (prettytex--aux-watch path))
-                    (throw 'missing nil))
-                  (push (car prettytex--aux-watches) inputs))))
-            inputs))))))
+                   (<= (length paths) 256))
+          paths)))))
+
+(defun prettytex--aux-recorded-inputs (main problems inputs)
+  "Check template choices against MAIN and date numbers using recorded inputs."
+  (let* ((root (file-name-directory prettytex-current-master))
+         (paths (prettytex--aux-recorder-paths prettytex-current-master main))
+         (case-fold-search nil))
+    (when (and paths
+               (cl-every (lambda (name) (member name paths))
+                         (plist-get prettytex--build-presentation :templates))
+               (cl-every (lambda (problem) (prettytex--aux-recorded-p problem paths))
+                         problems))
+      (catch 'missing
+        (dolist (name paths)
+          (let ((path (expand-file-name name root)))
+            (unless (assoc path inputs)
+              (unless (and (file-in-directory-p path root) (prettytex--aux-watch path))
+                (throw 'missing nil))
+              (push (car prettytex--aux-watches) inputs))))
+        inputs))))
 
 (defun prettytex--aux-path (root path)
   (when (and path (string-match-p (rx string-start (+ (in "a-zA-Z0-9_./-")) ".aux" string-end)
@@ -324,7 +324,7 @@ Augment INPUTS for dating numbers only, never for expanding math commands."
       (unless (equal (car prettytex--last-good-references) key)
         (setq prettytex--last-good-references nil))
       (when prettytex--aux-file
-        (when problems
+        (when (or problems (plist-get prettytex--build-presentation :templates))
           (unless (and (cl-every (lambda (p) (eq (car p) 'dynamic)) problems)
                        (setq inputs (ignore-errors
                                       (prettytex--aux-recorded-inputs
