@@ -392,18 +392,19 @@
             "\\begin{tabular}{cc}\n\\(x\\)&0\\\\$y$&1\n\\end{tabular}\n\n"
             "\\[\\hspace{10000pt minus 1fil}\\begin{pmatrix}a&b\\end{pmatrix}\\]\n\n"
             "\\begin{tabular}{cc}\nHeading&\\(\\alpha\\)\n\\end{tabular}\n\n"
+            "\\begin{tabular}{lp{5cm}}\nParagraph&Text\n\\end{tabular}\n\n"
             "\\[\\only<2>{\\color{red}}x\\]\n\n")
     (let* ((source (buffer-string)) (org-export-use-babel nil)
            (export (org-export-as 'latex nil nil t)))
       (dolist (mode '(pretty hybrid pretty hybrid))
         (prettytex-set-display mode)
         (jit-lock-fontify-now)
-        (should (length= (prettytex-test-overlays) 3))
+        (should (length= (prettytex-test-overlays) 4))
         (should (= (length (prettytex-test-images)) (if (eq mode 'hybrid) 2 0)))
         (when (eq mode 'hybrid)
-          (let ((ov (car (overlays-at (save-excursion (goto-char 1) (search-forward "Heading"))))))
+          (let ((ov (car (overlays-at (save-excursion (goto-char 1) (search-forward "Paragraph"))))))
             (should (equal (buffer-substring (overlay-start ov) (overlay-end ov))
-                           "\\begin{tabular}{cc}\nHeading&\\(\\alpha\\)\n\\end{tabular}"))))
+                           "\\begin{tabular}{lp{5cm}}\nParagraph&Text\n\\end{tabular}"))))
         (should (equal (buffer-string) source))
         (should (equal (org-export-as 'latex nil nil t) export))))))
 

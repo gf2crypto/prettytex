@@ -1,0 +1,46 @@
+\documentclass{article}
+\usepackage{booktabs,hyperref}
+\begin{document}
+\section{Binary words}
+The weight of a word is the number of ones in it.
+Table~\ref{tab:words} gives two examples of length four.
+
+\begin{table}[ht]
+\centering
+\caption{A word and its complement}
+\label{tab:words}
+\begin{tabular}{@{}lcr@{}}
+\toprule
+\textbf{Word} & \textbf{Bits} & \textbf{Weight} \\
+\midrule
+Original $x$ & 1000 & 1 \\
+Complement $\overline{x}$ & 0111 & 3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The next table counts words of each weight.
+The counts add up to $2^4=16$.
+
+\begin{tabular}{|l|*{5}{r|}}
+\hline
+\multicolumn{1}{|c|}{Length} & \multicolumn{5}{c|}{Weight $i$} \\
+\cline{2-6}
+$n$ & 0 & 1 & 2 & 3 & 4 \\
+\hline
+4 & 1 & 4 & 6 & 4 & 1 \\
+\hline
+\end{tabular}
+
+\subsection{Text in a fixed width column}
+\begin{tabular}{lp{5cm}}
+Word & Description \\
+\hline
+0000 & The only word with weight $0$ has no ones in any position. \\
+1111 & The only word with weight $4$ has no zeros in any position.
+\end{tabular}
+\end{document}
+
+% Local Variables:
+% TeX-master: t
+% End:

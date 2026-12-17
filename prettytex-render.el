@@ -8,6 +8,14 @@
   "Display mathematical notation in text buffers."
   :group 'text)
 
+(defface prettytex-table-face '((t nil)) "Text in table cells." :group 'prettytex)
+(declare-function prettytex-edit-table-cell "prettytex-core" (&optional event))
+
+(defconst prettytex--table-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map [mouse-1] #'prettytex-edit-table-cell)
+    map))
+
 (defcustom prettytex-script-scale 0.75
   "Size factor per level of scripts."
   :type 'float)
@@ -71,6 +79,8 @@ both are single letters or short integers outside scripts."
     ("pmb" 'bold)
     ("boxed" '(:box t))
     ("texttt" 'fixed-pitch)
+    ("textbf" 'bold)
+    ((or "textit" "emph") 'italic)
     ("textsf" 'variable-pitch)
     ("textsc" '(:slant normal))
     (_ (list :height (or (cdr (assoc style '(("small" . 0.9) ("footnotesize" . 0.8)
@@ -421,6 +431,7 @@ Measure single cells first, then widen spans that need more room."
          (row-count (length boxes))
          (bars (prettytex--array-bars spec))
          (overrides (prettytex--array-overrides spec))
+         (cells (prettytex--array-cell-starts spec))
          (rules (prettytex--array-rules spec))
          (spacing (prettytex--array-spacing spec))
          (sides (prettytex--array-sides spec))
@@ -490,6 +501,7 @@ Measure single cells first, then widen spans that need more room."
                          (let ((s (propertize (make-string (/ w quantum) ?─) 'face face)))
                            (push (cons x s) (aref output 0))))
                      (let* ((box (car row))
+                            (cell (and cells (gethash (cons r i) cells)))
                             (left (padding i))
                             (extra (- w left (padding (+ i size)) (car box)))
                             (start (+ x left (pcase (aref align i)
@@ -497,7 +509,16 @@ Measure single cells first, then widen spans that need more room."
                             (top (- (/ (1- height) 2) (/ (1- (length (cdr box))) 2))))
                        (cl-loop for line in (cdr box) for j from top do
                                 (dolist (run line)
-                                  (push (cons (+ start (car run)) (cdr run)) (aref output j))))
+                                  (let ((text (cdr run)))
+                                    (when cell
+                                      (setq text (propertize text 'prettytex-cell cell
+                                                             'keymap prettytex--table-map
+                                                             'mouse-face 'highlight
+                                                             'help-echo "Edit this cell"))
+                                      ;; Keep the face of the hidden \begin command
+                                      ;; from changing the measured cell width.
+                                      (add-face-text-property 0 (length text) 'default t text))
+                                    (push (cons (+ start (car run)) text) (aref output j)))))
                        (setq row (nthcdr size row))))
                    (cl-incf x w)
                    (cl-incf i size))))
@@ -638,8 +659,9 @@ Measure single cells first, then widen spans that need more room."
     (when (cl-every (lambda (c) (= c char)) text)
       (* width (length text)))))
 
-(defun prettytex--grid-layout (model measure unit)
-  "Lay out MODEL using MEASURE in character columns or pixels of size UNIT."
+(defun prettytex--grid-layout (model measure unit &optional absolute)
+  "Lay out MODEL using MEASURE in character columns or pixels of size UNIT.
+With ABSOLUTE, retain offsets from the left edge instead of inter-run gaps."
   (cl-labels
       ((visible-rows (box)
          ;; A one-sided arrow reserves the opposite row only until the
@@ -726,12 +748,12 @@ Measure single cells first, then widen spans that need more room."
                       (cons gap (if right (prettytex--fence-box right height measure)
                                   '(0 nil))))))))))
     (let ((box (sequence-box model 1.0)))
-      ;; The overlay renderer uses distances from the preceding glyph.
       (cons (car box)
             (cl-loop for row in (visible-rows box) collect
-                     (cl-loop with x = 0 for (start . text) in row
-                              collect (cons (- start x) text)
-                              do (setq x (+ start (funcall measure text)))))))))
+                     (if absolute row
+                       (cl-loop with x = 0 for (start . text) in row
+                                collect (cons (- start x) text)
+                                do (setq x (+ start (funcall measure text))))))))))
 
 (defun prettytex--grid-text (model graphical)
   "Build a terminal representation and retain MODEL for graphical reflow."
@@ -991,7 +1013,8 @@ Use compact matrices and labelled arrows when INLINE."
                                                            (prettytex--styled c alphabet))
                                                          value)))
                                         (t (copy-sequence value))))
-                            (face (cond ((and alphabet (not roman) (not italic))
+                            (face (cond ((eq kind 'table-text) 'prettytex-table-face)
+                                        ((and alphabet (not roman) (not italic))
                                          'prettytex-symbol-face)
                                         ((string-match-p "^[0-9]$" text)
                                          'prettytex-number-face)

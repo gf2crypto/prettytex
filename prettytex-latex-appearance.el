@@ -371,13 +371,15 @@ overlay's exclusive end.  Never cross a newline to find its owner."
               (prettytex--structure-argument beg (point) name (car label) (cdr label) "" "" 'bold))
           (prettytex--structure-replace beg end name marker))))))
 
-(defun prettytex--figure-caption (beg bounds face)
-  "Show the selected build's figure number before a literal caption."
-  (when-let* (((member (save-excursion (goto-char beg) (LaTeX-current-environment))
-                        '("figure" "figure*")))
-              (label (prettytex--heading-label "figure" '(:numbered t) (point-max)))
-              (title (if (eq prettytex-block-language 'ru) "Рисунок"
-                       (or (nth 1 (assoc "figure" prettytex-reference-names)) "Figure")))
+(defun prettytex--float-caption (beg bounds face)
+  "Use the selected build's figure or table number before a literal caption."
+  (when-let* ((env (save-excursion (goto-char beg) (LaTeX-current-environment)))
+              ((member env '("figure" "figure*" "table" "table*")))
+              (type (string-remove-suffix "*" env))
+              (label (prettytex--heading-label type '(:numbered t) (point-max)))
+              (title (if (eq prettytex-block-language 'ru)
+                         (if (equal type "table") "Таблица" "Рисунок")
+                       (or (nth 1 (assoc type prettytex-reference-names)) (capitalize type))))
               (owner (prettytex--structure-argument
                       beg (point) "caption" (car bounds) (cdr bounds)
                       (concat title " " (cadr label) ". ") "" face)))
@@ -407,7 +409,7 @@ overlay's exclusive end.  Never cross a newline to find its owner."
            ((= start stop) (prettytex--structure-replace beg (point) name ""))
            ((eq feature 'references) (prettytex--structure-reference beg kind bounds))
            ((and (eq kind 'caption) (not star) prettytex--references
-                 (prettytex--figure-caption beg bounds (plist-get props :face))))
+                 (prettytex--float-caption beg bounds (plist-get props :face))))
            ((and (eq kind 'caps)
                  (string-match-p (rx (any "\\{}$%")) (buffer-substring-no-properties start stop))))
            (t

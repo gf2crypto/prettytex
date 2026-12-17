@@ -84,11 +84,14 @@ CONFLICT checks for incompatible display properties on BEG through END."
 (defun prettytex--layout-rows (ov lines center measure)
   "Align LINES in pixels, keeping OV a single editing target."
   (let* ((grid (get-text-property 0 'prettytex-grid (car lines)))
+         (table (and (prettytex--array-p (car-safe (car grid)))
+                     (prettytex--array-cell-starts (caar grid))))
          (cells (mapcar (lambda (line) (get-text-property 0 'prettytex-cells line))
                         lines))
          (layout (cond
                   (grid (prettytex--grid-layout
-                         grid measure (funcall measure (propertize "0" 'face 'prettytex-number-face))))
+                         grid measure (funcall measure (propertize "0" 'face 'prettytex-number-face))
+                         table))
                   ((car cells)
                    (prettytex--column-layout
                     cells measure (funcall measure (propertize "000" 'face 'prettytex-number-face))))))
@@ -104,15 +107,24 @@ CONFLICT checks for incompatible display properties on BEG through END."
           (when-let* ((suffix (pop suffixes))) (push suffix parts))
           (push (if grid (propertize "\n" 'line-spacing spacing 'face 'default) "\n") parts)
           (setq spacing 0))
-        (when center
+        (when (and center (not table))
           (let ((width (if layout (car layout) (funcall measure line))))
             (push (prettytex--center-space (/ width 2)) parts)))
         (dolist (cell row)
           (when-let* ((pt (get-text-property 0 'prettytex-row-space (cdr cell))))
             ;; Scale a TeX point interval with the surrounding font.
             (setq spacing (max spacing (/ pt 12.0))))
-          (when (> (car cell) 0)
-            (push (propertize " " 'face 'default 'display (list 'space :width (list (car cell)))) parts))
+          (cond
+           (table
+            ;; Anchor each cell independently.  Font substitution in a
+            ;; preceding label should not move the remaining columns.
+            (let* ((x (- (car cell) (if center (/ (car layout) 2) 0)))
+                   (target (if center (list (if (< x 0) '- '+) 'center (list (abs x)))
+                             (list x))))
+              (when (or center (> x 0))
+                (push (propertize " " 'face 'default 'display (list 'space :align-to target)) parts))))
+           ((> (car cell) 0)
+            (push (propertize " " 'face 'default 'display (list 'space :width (list (car cell)))) parts)))
           (push (cdr cell) parts))))
     (overlay-put ov 'display (pop parts))
     (overlay-put ov 'before-string (apply #'concat (nreverse parts)))))
@@ -334,6 +346,33 @@ CONFLICT checks for incompatible display properties on BEG through END."
       (when (overlay-get ov 'prettytex-math)
         (setq prettytex--current (cons (overlay-start ov) (overlay-end ov)))
         (delete-overlay ov)))))
+
+;;;###autoload
+(defun prettytex-edit-table-cell (&optional event)
+  "Reveal a tabular and go to the cell clicked in EVENT.
+From the keyboard, ask for a row and a column starting at one.
+For a spanning cell, enter the first column of its span."
+  (interactive (list (when (mouse-event-p last-input-event) last-input-event)))
+  (when event (mouse-set-point event))
+  (let* ((ov (cl-find-if (lambda (item) (overlay-get item 'prettytex-math))
+                         (overlays-at (point))))
+         (bounds (if ov (cons (overlay-start ov) (overlay-end ov)) prettytex--current))
+         (beg (car bounds)) (end (cdr bounds))
+         (body (and beg (<= (point-min) beg (point)) (< (point) end) (<= end (point-max))
+                    (buffer-substring-no-properties beg end)))
+         (tree (and body (string-match-p (rx bos (* blank) "\\begin{tabular}") body)
+                    (prettytex--parse-cached body beg)))
+         (spec (nth 3 (car (nth 2 (car tree)))))
+         (cells (and (prettytex--array-p spec) (prettytex--array-cell-starts spec))))
+    (unless cells (user-error "No supported tabular at point"))
+    (let ((offset
+           (if event
+               (when-let* ((hit (posn-string (event-start event))))
+                 (get-text-property (cdr hit) 'prettytex-cell (car hit)))
+             (gethash (cons (1- (read-number "Row: ")) (1- (read-number "Column: "))) cells))))
+      (unless offset (user-error "No cell starts here"))
+      (goto-char (+ beg offset))
+      (prettytex--move))))
 
 (defun prettytex--change (beg end old-length)
   (when (memq prettytex-display '(pretty hybrid))

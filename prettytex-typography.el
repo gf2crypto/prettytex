@@ -33,7 +33,6 @@ Set to nil to keep the theme everywhere.  Reselect the profile to apply."
 (defface prettytex-source-face '((t nil))
   "Unrendered LaTeX fragments.")
 (defface prettytex-code-face '((t nil)) "Program source text.")
-(defface prettytex-table-face '((t nil)) "Table cells.")
 (defface prettytex-tag-face '((t nil)) "Headline tags.")
 
 (defconst prettytex--builtin-profiles

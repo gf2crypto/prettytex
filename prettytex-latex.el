@@ -213,6 +213,8 @@ names explicitly.  On ambiguity leave the remaining paragraph in source."
            ((equal action "end")
             (if (not (equal (pop stack) name)) (setq invalid t)
               (when (and env (null stack)) (setq done pos))))
+           ;; In text cells the table parser validates each pair of math delimiters.
+           ((equal env "tabular"))
            ((and (not env) (null stack) (equal close "$") (equal token "$$"))
             ;; Adjacent inline expressions share no delimiter: $a$$b$.
             (backward-char)
@@ -237,6 +239,17 @@ names explicitly.  On ambiguity leave the remaining paragraph in source."
                    (buffer-substring-no-properties inside done))
            :context prettytex-preamble-profile))))))
 
+(defun prettytex-latex--table (beg token limit)
+  "Recognize a supported standalone tabular without swallowing other math.
+On failure leave point after TOKEN so the usual inline scan continues."
+  (when-let* (prettytex--cache
+              (table (save-excursion
+                       (prettytex-latex--pair beg token "tabular" (min limit (+ beg 4096)))))
+              ((prettytex--standalone-p table))
+              ((prettytex--parse-cached (prettytex-fragment-body table) beg)))
+    (goto-char (prettytex-fragment-end table))
+    table))
+
 (defun prettytex-latex--scan-to (pos)
   "Scan up to POS and finish the pair containing it, if any."
   (let ((case-fold-search nil))
@@ -258,12 +271,16 @@ names explicitly.  On ambiguity leave the remaining paragraph in source."
           (let ((token (match-string-no-properties 0))
                 (name (match-string-no-properties 2)) (action (match-string 1)))
             (goto-char (match-end 0))
-            (when (and (or (and (equal action "begin")
-                                (member name prettytex-latex--math-environments))
-                           (member token '("$" "$$" "\\(" "\\[")))
-                       (not (prettytex-latex--protected-p beg)))
+            (cond
+             ((and (equal action "begin") (equal name "tabular")
+                   (not (prettytex-latex--protected-p beg)))
+              (setq prettytex-latex--last (prettytex-latex--table beg token prettytex-latex--limit)))
+             ((and (or (and (equal action "begin")
+                            (member name prettytex-latex--math-environments))
+                       (member token '("$" "$$" "\\(" "\\[")))
+                   (not (prettytex-latex--protected-p beg)))
               (setq prettytex-latex--last
-                    (prettytex-latex--pair beg token name prettytex-latex--limit)))))))
+                    (prettytex-latex--pair beg token name prettytex-latex--limit))))))))
     (setq prettytex-latex--through (point))))
 
 (defun prettytex-latex--cached (pos)

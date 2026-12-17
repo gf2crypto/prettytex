@@ -1168,5 +1168,120 @@
           (should-not prettytex--graphic-timer)
           (should-not prettytex--graphics))))))
 
+(defconst prettytex-test-table
+  (concat "\\begin{tabular}{@{}lcr@{}}\n\\toprule\n"
+          "  \\textbf{Word} & Bits & Weight \\\\\n\\midrule\n"
+          "  Original $x$ & 1000 & 1 \\\\\n"
+          "  Complement \\(\\overline{x}\\) & 0111 & 3 \\\\\n\\bottomrule\n"
+          "\\end{tabular}"))
+
+(defun prettytex-test-table-overlay ()
+  (jit-lock-fontify-now)
+  (cl-find-if (lambda (ov)
+                (and (overlay-get ov 'prettytex-math)
+                     (save-excursion
+                       (goto-char (overlay-start ov))
+                       (looking-at-p (rx (* blank) "\\begin{tabular}")))))
+              (overlays-in 1 (point-max))))
+
+(defun prettytex-test-table-edit ()
+  "Exercise the same editing cycle in both adapters."
+  (let ((text (buffer-string)) (history buffer-undo-list)
+        (ov (prettytex-test-table-overlay)))
+    (should ov)
+    (should (equal history buffer-undo-list))
+    (goto-char (overlay-start ov))
+    (prettytex--move)
+    (should-not (overlay-buffer ov))
+    (let ((answers '(3 2)))
+      (cl-letf (((symbol-function 'read-number) (lambda (&rest _) (pop answers))))
+        (prettytex-edit-table-cell)))
+    (should (looking-at-p "0111"))
+    (undo-boundary)
+    (insert "0")
+    (undo-boundary)
+    (goto-char 1)
+    (prettytex--move)
+    (setq ov (prettytex-test-table-overlay))
+    (should ov)
+    (should (string-search "00111" (concat (overlay-get ov 'before-string)
+                                           (overlay-get ov 'display))))
+    (undo-only 1)
+    (goto-char 1)
+    (prettytex--move)
+    (should (equal text (buffer-string)))
+    (should (prettytex-test-table-overlay))
+    (should-not (buffer-modified-p))
+    (prettytex-set-display 'source)
+    (should-not (prettytex-test-table-overlay))
+    (should (equal text (buffer-string)))))
+
+(ert-deftest prettytex-structure-tabular-org ()
+  (require 'ox-latex)
+  (with-temp-buffer
+    (org-mode)
+    (insert "Intro.\n\n" prettytex-test-table "\n\n| Native | 3 |\n")
+    (buffer-enable-undo)
+    (set-buffer-modified-p nil)
+    (goto-char 1)
+    (let* ((prettytex-time-budget nil) (org-export-use-babel nil)
+           (before (org-export-as 'latex nil nil t)))
+      (prettytex-set-display 'pretty)
+      (prettytex-test-table-edit)
+      (should (equal before (org-export-as 'latex nil nil t)))
+      (prettytex-disable))))
+
+(ert-deftest prettytex-structure-tabular-latex ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\n\\begin{document}\n\\begin{table}\n"
+              "\\caption{Words}\\label{tab:w}\n" prettytex-test-table
+              "\n\\end{table}\nSee \\ref{tab:w}.\n\\end{document}"))
+    (prettytex-test--write "main.aux" "\\newlabel{tab:w}{{2}{1}{}{table.2}{}}\n")
+    (with-current-buffer (prettytex-test--open "main.tex")
+      (let ((prettytex-block-language 'ru))
+        (prettytex-latex-appearance-mode 1)
+        (should (equal (prettytex-test-markup "caption") '("Таблица 2. Words")))
+        (should (equal (prettytex-test-markup 'ref) '("2")))
+        (should-not (prettytex-test-markers "textbf"))
+        (prettytex-test-table-edit)))))
+
+(ert-deftest prettytex-structure-tabular-window ()
+  "Compare actual glyph positions and follow a click in a before-string."
+  (skip-unless (display-graphic-p))
+  (save-window-excursion
+    (prettytex-test-latex (concat "Start.\n" prettytex-test-table "\nEnd.\n")
+      (switch-to-buffer (current-buffer))
+      (prettytex-select-profile 'paper)
+      (let* ((ov (prettytex-test-table-overlay))
+             (beg (overlay-start ov))
+             (size (window-text-pixel-size nil beg (1+ (overlay-end ov))))
+             (hits (make-hash-table :test #'equal)))
+        (redisplay t)
+        (cl-loop for y from 3 below (+ (cdr size) (* 2 (frame-char-height))) by 7 do
+                 (cl-loop for x from 1 below (window-body-width nil t) by 3 do
+                          (when-let* ((pos (posn-at-x-y x y))
+                                      (hit (posn-string pos))
+                                      ((< (cdr hit) (length (car hit))))
+                                      (offset (get-text-property (cdr hit) 'prettytex-cell (car hit))))
+                            (unless (gethash offset hits) (puthash offset pos hits)))))
+        (let ((first (gethash (string-search "1000" prettytex-test-table) hits))
+              (second (gethash (string-search "0111" prettytex-test-table) hits)))
+          (should (and first second))
+          (should (<= (abs (- (car (posn-x-y first)) (car (posn-x-y second)))) 3))
+          (prettytex-edit-table-cell (list 'mouse-1 second))
+          (should (looking-at-p "0111"))
+          (should-not (overlay-buffer ov))))
+      (prettytex-disable))))
+
+(ert-deftest prettytex-structure-tabular-fallback ()
+  (prettytex-test-latex
+      (concat "Start.\n\\begin{tabular}{lp{5cm}}\nWord & $x$ \\\\\n\\end{tabular}\n"
+              "\\begin{tabular}{cc}\n\\multirow{2}{*}{A}&$y$\\\\\n&$z$\\end{tabular}\n"
+              "\\begin{verbatim}\n" prettytex-test-table "\n\\end{verbatim}\n"
+              "Inline \\begin{tabular}{cc}A & $b$\\end{tabular}.\n")
+    (should-not (prettytex-test-table-overlay))
+    (should (equal (prettytex-test-math) '("x" "y" "z" "b")))))
+
 (provide 'structure-test)
 ;;; structure-test.el ends here

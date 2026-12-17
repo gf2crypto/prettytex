@@ -316,15 +316,29 @@
                  "\\hspace{-3pt}x" "\\hspace{1pt minus 0fil}x" "\\hspace{1.2.3pt}x"))
     (should-not (prettytex-test-draw bad))))
 
-(ert-deftest prettytex-tabular-math-only ()
+(ert-deftest prettytex-tabular-math-and-text ()
   (should (equal (prettytex-test-draw
                   (concat "\\begin{tabular}{ccc}\\(a_1\\)&=&$b$\\\\"
                           "&\\(\\vdots\\)&\\\\(1&0&2)\\end{tabular}"))
                  "a_{1}  =  b\n       ⋮\n (1    0  2)"))
   (should (equal (prettytex-test-draw "\\begin{tabular}{c|c}$x$&0\\\\\\hline 1&\\(\\alpha\\)\\end{tabular}")
                  (prettytex-test-draw "\\begin{array}{c|c}x&0\\\\\\hline 1&\\alpha\\end{array}")))
-  (dolist (bad '("words&$a$" "$x&y$&1" "\\(x&y\\)&2" "\\(x$&y" "1&$\\unknown$"
-                 "\\(12\\)&3&4" "1&\\textbf{XYZ}" "$$x$$&1"))
+  (let* ((body (concat "\\begin{tabular}{@{}lr@{}}\n\\toprule\n"
+                       "\\textbf{Слово} & \\textit{Вес} \\\\\n\\midrule\n"
+                       "Вес $x_i$ & 12 \\\\ A \\& B & 5\\% \\\\\n\\bottomrule\n\\end{tabular}"))
+         (shown (prettytex-test-draw body)))
+    (should (equal (split-string shown "\n")
+                   '("──────────────" "Слово      Вес" "──────────────"
+                     "Вес x_{i}   12" "A & B       5%" "──────────────")))
+    (should (memq 'bold (flatten-tree (get-text-property (string-search "Слово" shown) 'face shown))))
+    (let ((offset (get-text-property (string-search "12" shown) 'prettytex-cell shown)))
+      (should (= offset (string-search "12" body)))))
+  (should (equal (prettytex-test-draw
+                  "\\begin{tabular}{lr}\\multicolumn{2}{c}{Common}\\\\\\cmidrule{1-2}A&2\\end{tabular}")
+                 "Common\n──────\nA    2"))
+  (dolist (bad '("\\multirow{2}{*}{A}&1" "\\multicolumn{3}{c}{A}" "\\toprule[1pt]A&B"
+                 "a_b&x" "a%\\foo&b" "$x&y$&1" "\\(x&y\\)&2" "\\(x$&y" "1&$\\unknown$"
+                 "\\(12\\)&3&4" "1&\\textbf{XYZ" "$$x$$&1"))
     (should-not (prettytex-test-draw (concat "\\begin{tabular}{cc}" bad "\\end{tabular}")))))
 
 (ert-deftest prettytex-array-alignment-and-rules ()
