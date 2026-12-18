@@ -53,7 +53,8 @@ Recorded before extracting the shared engine.  A nil result leaves source visibl
 
 (ert-deftest prettytex-org-math-baseline ()
   (prettytex-test-with-registry
-    (let ((prettytex-auto-profile-function nil)
+    (let ((prettytex-math-spacing 'compact)
+          (prettytex-auto-profile-function nil)
           (prettytex-org-preview-template-function nil)
           (prettytex-colors (copy-tree prettytex-colors)))
       (prettytex-reload-commands (locate-library "prettytex-user.el"))

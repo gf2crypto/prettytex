@@ -136,7 +136,7 @@
       (cl-some (lambda (sizes) (member name sizes)) prettytex--delimiter-sizes)
       (member name '("operatorname" "text" "sample" "binom" "tbinom" "dbinom" "sqrt"
                      "frac" "tfrac" "dfrac" "sfrac" "cfrac" "begin" "end" "\\" "hline" "cline" "multicolumn"
-                     "mathpunct" "mathord" "mathbin" "stackrel" "rm" "pmod" "pod" "alert" "ensuremath"
+                     "mathpunct" "mathord" "mathbin" "mathrel" "stackrel" "rm" "pmod" "pod" "alert" "ensuremath"
                      "limits" "nolimits" "liminf" "limsup" "xrightarrow" "xleftarrow"
                      "big" "Big" "bigg" "Bigg" "not" "!"
                      "qed" "qedhere" "label" "pmb" "mathop" "boxed" "hskip" "hspace"
@@ -177,20 +177,6 @@
   (and (memq (car node) '(symbol literal))
        (cl-every (lambda (c) (eq (get-char-code-property c 'general-category) 'Zs))
                  (cadr node))))
-
-(defun prettytex--operator-space-p (left right)
-  "Check the adjacent atoms of LEFT and RIGHT through expanded macros."
-  ;; Keep the groups intact for scripts and rendering.  Only their edges
-  ;; determine spacing, as in \rank\matr{G} or \dim\code{C}.
-  (while (eq (car left) 'group)
-    (setq left (car (last (nth 2 left)))))
-  (when (memq (car left) '(operator mathop))
-    (while (eq (car right) 'group)
-      (setq right (car (nth 2 right))))
-    (and (not (string-match-p (rx space string-end) (cadr left)))
-         (or (memq (car right) '(variable alphabet))
-             (and (memq (car right) '(operator literal symbol))
-                  (string-match-p (rx string-start alnum) (cadr right)))))))
 
 (defconst prettytex--grid-fences
   '(("pmatrix" "()" "⎛⎜⎝" "⎞⎟⎠")
@@ -362,7 +348,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
           ((fail () (throw 'unsupported nil))
            (peek () (and (< i n) (aref body i)))
            (take () (prog1 (or (peek) (fail)) (cl-incf i)))
-           ;; An explicit \! suppresses the automatic operator space.
+           ;; An explicit \! suppresses automatic spacing at this boundary.
            (space ()
              (let (tight)
                (while (cond ((memq (peek) '(?\s ?\t)) (take))
@@ -855,6 +841,10 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                  (unless (eq (peek) ?{) (fail))
                  (list 'alert nil (argument (1+ depth))))
                 ((equal name "thicksim") (list 'symbol symbol 'bold))
+                ((member name '("lvert" "lVert")) (list 'symbol symbol nil 'open))
+                ((member name '("rvert" "rVert")) (list 'symbol symbol nil 'close))
+                ((equal name "colon") '(symbol ":" nil punct))
+                ((equal name "bot") '(symbol "⊥" nil ord))
                 (symbol (list 'symbol symbol))
                 ;; Cryptocode's sampling relation is one atom, including the dollar.
                 ((equal name "sample") '(sample "←$"))
@@ -876,12 +866,13 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                        (append (if (equal name "pod") '((literal " (")) '((operator " (mod ")))
                                (argument (1+ depth))
                                '((literal ")")))))
-                ((member name '("mathpunct" "mathord" "mathbin"))
+                ((member name '("mathpunct" "mathord" "mathbin" "mathrel"))
                  (let ((arg (argument (1+ depth))))
                    (unless (and (= (length arg) 1)
                                 (memq (caar arg) '(literal symbol variable)))
                      (fail))
-                   (car arg)))
+                   (list (caar arg) (cadar arg) (nth 2 (car arg))
+                         (intern (substring name 4)))))
                 ((member name '("stackrel" "overset" "underset"))
                  (let ((label (argument (1+ depth))) (base (argument (1+ depth))))
                    (if (and (equal name "stackrel") (equal base '((literal "=")))
@@ -982,9 +973,10 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                    (let ((value (string-replace "~" " "
                                                 (string-replace "\\," " " (substring body beg i)))))
                      (take)
-                     (if (member name '("textsc" "texttt" "textsf"))
-                         (list 'style name (list (list 'operator value)))
-                       (list 'operator value)))))
+                     (cond ((equal name "operatorname") (list 'operator value))
+                           ((member name '("textsc" "texttt" "textsf"))
+                            (list 'style name (list (list 'operator value 'text))))
+                           (t (list 'operator value 'text))))))
                 (t (fail)))))
            (atom-at (depth)
              (when (or (> depth 24) (< (cl-decf (car prettytex--budget)) 0)) (fail))
@@ -997,9 +989,10 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                              (nodes (sequence-of (1+ depth) ?})))
                         (cond ((null (cdr nodes)) (car nodes))
                               ((and (equal (car nodes) '(symbol "←"))
-                                    (eq (caadr nodes) 'style)
-                                    (equal (nth 2 (cadr nodes)) '((symbol "$")))
-                                    (null (cddr nodes))) '(sample "←$"))
+                                    (let ((rest (if (eq (caadr nodes) 'tight)
+                                                    (cddr nodes) (cdr nodes))))
+                                      (and (length= rest 1) (eq (caar rest) 'style)
+                                           (equal (nth 2 (car rest)) '((symbol "$")))))) '(sample "←$"))
                               ((and outer (string-blank-p (substring body i)))
                                (list 'group "" nodes))
                               (t (fail)))))
@@ -1080,10 +1073,16 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                                ((and pairs (equal (cdr (car pairs)) (list name char)))
                                 (pop pairs))
                                (t (fail)))
-                         (setq next (if char (list 'symbol char) '(metadata)))))
-                     (when (and (not tight)
-                                (prettytex--operator-space-p (car nodes) next))
-                       (push '(literal " ") nodes))
+                         (setq next
+                               (cond ((null char) '(metadata))
+                                     ((member char '("|" "‖" "∣" "/"))
+                                      (list 'symbol char nil
+                                            (cond (sizes 'open)
+                                                  ((member name '("middle" "bigm" "Bigm" "biggm" "Biggm")) 'rel)
+                                                  (t 'close))))
+                                     (t (list 'symbol char))))))
+                     (when (and tight nodes (not (eq (car next) 'metadata)))
+                       (push '(tight) nodes))
                      (when (and (eq (car next) 'switch)
                                 (> (+ depth (cl-incf switches)) 24))
                        (fail))

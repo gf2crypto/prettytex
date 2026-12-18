@@ -232,7 +232,7 @@
         (search-forward "Text ")
         (should-not (get-char-property (point) 'before-string))
         (forward-line)
-        (should (equal "a∗b" (get-char-property (point) 'display)))
+        (should (equal "a ∗ b" (get-char-property (point) 'display)))
         (should (equal '(space :align-to (- center (60)))
                        (get-text-property 0 'display (get-char-property (point) 'before-string))))
         (prettytex--move)
@@ -243,7 +243,7 @@
         (prettytex--refresh)
         (prettytex--fontify 1 (point-max))
         (forward-line -1)
-        (should (equal "a∗b" (get-char-property (point) 'display)))
+        (should (equal "a ∗ b" (get-char-property (point) 'display)))
         (should-not (get-char-property (point) 'before-string))))))
 
 (ert-deftest prettytex-edit-copy-and-export ()

@@ -45,6 +45,19 @@
   \quad\overleftarrow{XYZ}\quad\overleftrightarrow{AB}
 \]
 
+** Интервалы в формулах
+:PROPERTIES:
+:CUSTOM_ID: math-spacing
+:END:
+
+Переключите =tex= и =compact= командой =M-x prettytex-set-math-spacing=.
+Сравните минус в \(-x\), \(x-y\) и \(a+b=-c\), запятые в \(f(i,j)\)
+и \(a_{i,j}\), пробелы в \(\log_2 x\), \(\log_2\!x\) и \(\sin(x)\).
+
+\[
+  f(x,y)=\sum_{k=1}^{n} x_k y_k,\qquad A\subseteq B\cup C
+\]
+
 ** Отношения, пределы и дроби
 
 \(A\preceq B\), \(P\not\ll Q\), \(x\gtrsim y\), \(a\equiv b\pmod{7}\).

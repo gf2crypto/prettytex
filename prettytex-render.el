@@ -38,8 +38,18 @@ Linear uses a slash at the surrounding size.  In graphical Emacs,
 compact also raises the numerator and lowers the denominator when
 both are single letters or short integers outside scripts."
   :type '(choice (const compact) (const linear) (const :tag "Source or LaTeX" nil)))
+(defcustom prettytex-math-spacing 'auto
+  "How to space adjacent mathematical atoms.
+Use TeX-like intervals in graphical Emacs and compact spacing in a
+terminal with `auto'.  Select `tex' or `compact' to force either style."
+  :type '(choice (const auto) (const tex) (const compact)))
+(defcustom prettytex-math-spacing-scale 0.75
+  "Width multiplier for automatic TeX-like intervals in graphical Emacs.
+Explicit spaces and a custom `prettytex-relation-space' keep their width."
+  :type 'float)
 (defcustom prettytex-relation-space ""
-  "Extra space on each side of a relation."
+  "Custom spacing around relations.
+An empty string uses the current style's default, zero in compact mode."
   :type 'string)
 (defcustom prettytex-colors nil
   "Additional xcolor names mapped to six-digit RGB strings."
@@ -209,8 +219,118 @@ first and last parentheses in (a+b)(c+d) do not enclose the product."
   '("=" "∈" "∉" "→" "≤" "≥" "≠" "<" ">" "≈" "≡" "⪯" "⪰" "≳" "≲" "≪̸" "≫̸" "≝"
     "∼" "≅" "≃" "⋍" "≍" "∝" "≐" "≜" "⋘" "⋙" "⊋" "⊏" "⊐" "⊑" "⊒" "⊧" "⊢"
     "↔" "⟷" "⟺" "⟹" "⟸" "⇝" "↪" "↩" "↠" "↞" "↕" "⇑" "⇓" "⇕" "↗" "↘" "↖" "↙"
-    "∥" "∦" "≶" "≷" "⋚" "⋛" "≻" "≽" "⊸" "⇜" "⇌" "⇋" "⌣" "⌢" "∴" "∵")
+    "∥" "∦" "≶" "≷" "⋚" "⋛" "≻" "≽" "⊸" "⇜" "⇌" "⇋" "⌣" "⌢" "∴" "∵"
+    "∋" "∌" "⊂" "⊃" "⊆" "⊇" "⊊" "⊈" "⊄" "∣" "∤" "⊥" "≺" "≼" "≪" "≫"
+    "≮" "≯" "≢" "≁" "⩽" "⩾" "←" "↦" "⇒" "⇐" "⇔" "⟶" "⟵" "⟼" "↑" "↓" ":")
   "Relations spaced according to `prettytex-relation-space'.")
+
+(defconst prettytex--glyph-classes
+  (let ((classes (make-hash-table :test #'equal)))
+    (dolist (entry `((rel . ,prettytex--spaced-relations)
+                     (op . ,prettytex--large-operators)
+                     (bin "+" "-" "−" "±" "∓" "*" "×" "÷" "⋅" "·" "∗" "∘" "⋆"
+                          "∩" "∪" "∖" "⊕" "⊗" "⊙" "⊖" "⊘" "⊞" "⊠" "⊔" "⊓"
+                          "⊎" "∧" "∨" "⋄" "∙" "◁" "▷" "⊛" "⊚")
+                     (bar "|" "‖") (punct "," ";")
+                     (open "(" "[" "{" "⟨" "⌊" "⌈")
+                     (close ")" "]" "}" "⟩" "⌋" "⌉")))
+      (dolist (glyph (cdr entry)) (puthash glyph (car entry) classes)))
+    classes)
+  "Spacing classes for glyphs without an explicit TeX class.")
+
+(defun prettytex--operator-space-p (left right)
+  "Check the adjacent atoms of LEFT and RIGHT through expanded macros."
+  ;; Keep the groups intact for scripts and rendering.  Only their edges
+  ;; determine spacing, as in \rank\matr{G} or \dim\code{C}.
+  (while (eq (car left) 'group)
+    (setq left (car (last (nth 2 left)))))
+  (when (memq (car left) '(operator mathop))
+    (while (eq (car right) 'group)
+      (setq right (car (nth 2 right))))
+    (and (not (string-match-p (rx space string-end) (cadr left)))
+         (or (memq (car right) '(variable alphabet))
+             (and (memq (car right) '(operator literal symbol))
+                  (string-match-p (rx string-start alnum) (cadr right)))))))
+
+(defun prettytex--math-class (node &optional last)
+  "Return the spacing class at the first or LAST edge of NODE."
+  (pcase (car node)
+    ((or 'group 'style 'scale 'alert)
+     (let ((items (nth 2 node)))
+       (prettytex--math-class
+        (if last (cl-find-if-not (lambda (item) (eq (car item) 'script))
+                                 items :from-end t)
+          (car items))
+        last)))
+    ((or 'sample 'arrow) 'rel)
+    ('annotation
+     (if (equal (cadr node) "stackrel") 'rel
+       (if (and (member (cadr node) '("overset" "underset")) (length= (nth 2 node) 1))
+           (prettytex--math-class (car (nth 2 node))) 'ord)))
+    ('mathop 'op)
+    ('operator
+     (cond ((string-match-p (if last (rx (or space " ") eos) (rx bos (or space " "))) (cadr node)) 'space)
+           ((eq (nth 2 node) 'text) 'ord)
+           (t 'op)))
+    ((or 'tight 'table-text 'gap) 'space)
+    ('variable (or (nth 3 node) 'ord))
+    ((or 'symbol 'literal)
+     (or (nth 3 node) (gethash (cadr node) prettytex--glyph-classes)
+         (if (prettytex--spacing-node-p node) 'space 'ord)))
+    (_ 'ord)))
+
+(defun prettytex--math-gap (left right script)
+  "Choose one interval between LEFT and RIGHT, keeping scripts compact."
+  (cond ((or (null left) (eq left 'open) (memq right '(close punct))) nil)
+        ((and (eq left 'rel) (eq right 'rel)) nil)
+        ((or (eq left 'rel) (eq right 'rel))
+         (unless script (if (string-empty-p prettytex-relation-space) '(gap " ")
+                          (list 'gap prettytex-relation-space 'custom))))
+        ((or (eq left 'bin) (eq right 'bin)) (unless script '(gap " ")))
+        ((eq left 'punct) (unless script '(gap " ")))
+        ((or (and (eq left 'op) (memq right '(ord op)))
+             (and (eq right 'op) (memq left '(ord close)))) '(gap " "))))
+
+(defun prettytex--next-atom-class (nodes)
+  "Find the next operand or sign, ignoring explicit spacing and scripts."
+  (cl-loop for node in nodes
+           unless (eq (car node) 'script)
+           thereis (let ((class (prettytex--math-class node)))
+                     (unless (eq class 'space) class))))
+
+(defun prettytex--space-list (nodes script &optional aligned)
+  "Space NODES without changing the cached tree.
+SCRIPT suppresses large intervals.  ALIGNED marks the right half
+of an alignment pair, where an initial relation has a left operand."
+  (let ((left (and aligned 'ord)) explicit result)
+    (while nodes
+      (let ((node (pop nodes)))
+        (cond
+         ((eq prettytex-math-spacing 'compact)
+          (when (prettytex--operator-space-p (car result) node)
+            (push '(gap " ") result)))
+         ;; A script belongs to the preceding atom, even for an operator
+         ;; with both limits.  Insert the gap only after the last script.
+         ((eq (car node) 'script))
+         (t
+          (let* ((right (prettytex--math-class node))
+                 (prefix (memq left '(nil op bin rel open punct)))
+                 (end (if (memq (car node) '(group style scale alert operator))
+                          (prettytex--math-class node t) right)))
+            (when (eq right 'bar)
+              (setq right (if prefix 'open 'close) end right))
+            (when (and (eq right 'bin)
+                       (or prefix (memq (prettytex--next-atom-class nodes)
+                                        '(nil rel close punct))))
+              (when (eq end 'bin) (setq end 'ord))
+              (setq right 'ord))
+            (unless (or explicit (eq right 'space))
+              (when-let* ((gap (prettytex--math-gap left right script)))
+                (push gap result)))
+            (setq explicit (eq end 'space))
+            (unless explicit (setq left end)))))
+        (push node result)))
+    (nreverse result)))
 
 (defun prettytex--column-layout (rows measure gap &optional style)
   "Return the block width and rows of (PADDING . TEXT) for rendered ROWS.
@@ -298,12 +418,12 @@ meets at an alignment point.  Missing trailing cells take no space."
 (defun prettytex--grid-model (nodes draw inline)
   "Render leaves of NODES once with DRAW, retaining the table structure."
   (cl-labels
-      ((sequence-model (seq)
-         (let (run parts)
+      ((sequence-model (seq &optional aligned)
+         (let ((seq (prettytex--space-list seq nil aligned)) run parts)
            (while seq
              (cond
               ((and (not inline) (eq (caar seq) 'annotation))
-               (when run (push (funcall draw (nreverse run) t) parts) (setq run nil))
+               (when run (push (funcall draw (nreverse run) t nil t) parts) (setq run nil))
                (pcase-let ((`(annotation ,name ,base ,label) (pop seq)))
                  (push (list 'annotation name (sequence-model base)
                              (when label (funcall draw label nil t))
@@ -318,7 +438,7 @@ meets at an alignment point.  Missing trailing cells take no space."
                                         (member (cadar run) prettytex--large-operators)))
                            (funcall draw (list (pop run)))))
                      above below)
-                 (when run (push (funcall draw (nreverse run) t) parts) (setq run nil))
+                 (when run (push (funcall draw (nreverse run) t nil t) parts) (setq run nil))
                  (while (eq (caar seq) 'script)
                    (let* ((node (pop seq)) (arg (nth 2 node))
                           (lines (if (and (length= arg 1) (eq (caar arg) 'substack))
@@ -327,15 +447,16 @@ meets at an alignment point.  Missing trailing cells take no space."
                      (if (eq (cadr node) ?^) (setq above labels) (setq below labels))))
                  (push (list 'substack op above below) parts)))
               ((and (not inline) (eq (caar seq) 'arrow))
-               (when run (push (funcall draw (nreverse run) t) parts) (setq run nil))
+               (when run (push (funcall draw (nreverse run) t nil t) parts) (setq run nil))
                (pcase-let ((`(arrow ,head ,above ,below) (pop seq)))
                  (push (list 'arrow head
                              (and above (funcall draw above nil t))
                              (and below (funcall draw below nil t))
-                             prettytex-scale prettytex-relation-space)
+                             prettytex-scale
+                             (and (eq prettytex-math-spacing 'compact) prettytex-relation-space))
                        parts)))
               ((eq (caar seq) 'scale)
-               (when run (push (funcall draw (nreverse run) t) parts) (setq run nil))
+               (when run (push (funcall draw (nreverse run) t nil t) parts) (setq run nil))
                (let* ((node (pop seq))
                       (factor (cadr node))
                       (prettytex-scale (* factor prettytex-scale)))
@@ -372,12 +493,15 @@ meets at an alignment point.  Missing trailing cells take no space."
                                  (prettytex--array-braces style))))
                  ;; A fraction next to a matrix needs the same grouping as
                  ;; a fraction next to an ordinary factor.
-                 (when run (push (funcall draw (nreverse run) t) parts) (setq run nil))
+                 (when run (push (funcall draw (nreverse run) t nil t) parts) (setq run nil))
                  (if (or (and (eq style 'matrix) (or inline small))
                          (and inline (prettytex--array-p style)))
                      (push (prettytex--compact-grid (nth 2 node) fences draw (nth 3 node)) parts)
                    (push (list style
-                               (mapcar (lambda (row) (mapcar #'sequence-model row)) (nth 2 node))
+                               (mapcar (lambda (row)
+                                         (cl-loop for cell in row for i from 0
+                                                  collect (sequence-model cell (and (null style) (cl-oddp i)))))
+                                       (nth 2 node))
                                (mapcar (lambda (s) (funcall draw (list (list 'symbol s))))
                                        (cdr fences)))
                          parts)
@@ -385,7 +509,7 @@ meets at an alignment point.  Missing trailing cells take no space."
                                (not (eq (caar (nth 2 (car seq))) 'substack)))
                      (let ((script (pop seq)))
                        (push (list 'index (cadr script) (funcall draw (list script))) parts))))))))
-           (when run (push (funcall draw (nreverse run) (consp parts)) parts))
+           (when run (push (funcall draw (nreverse run) (consp parts) nil t) parts))
            (nreverse parts))))
     (sequence-model nodes)))
 
@@ -579,9 +703,8 @@ Measure single cells first, then widen spans that need more room."
                (width (max (if above (funcall measure above) 0)
                            (if below (funcall measure below) 0)))
                (shaft (make-string (max 2 (1+ (ceiling width unit))) ?─))
-               ;; The line glyph fills its entire cell, even in a profile
-               ;; with no extra relation spacing.
-               (margin (if (string-empty-p gap) " " gap))
+               ;; Nil means the surrounding runs already supply the gaps.
+               (margin (if (equal gap "") " " gap))
                (arrow (propertize (if (equal head "→") (concat margin shaft head margin)
                                     (concat margin head shaft margin)) 'face face))
                (total (funcall measure arrow)))
@@ -777,7 +900,10 @@ With ABSOLUTE, retain offsets from the left edge instead of inter-run gaps."
   "Render TREE with raised scripts when GRAPHICAL.
 Use compact matrices and labelled arrows when INLINE."
   (catch 'unsupported
-    (let ((remaining 8192) in-fraction)
+    (let ((remaining 8192) in-fraction
+          (prettytex-math-spacing (if (eq prettytex-math-spacing 'auto)
+                                      (if graphical 'tex 'compact)
+                                    prettytex-math-spacing)))
      (cl-labels
         ((wrap (text depth offset)
            (concat (draw '((literal "(")) depth offset nil) text
@@ -810,17 +936,23 @@ Use compact matrices and labelled arrows when INLINE."
                              index (draw '((symbol "√")) depth offset nil))
                    (concat (draw '((symbol "√") (literal "[")) depth offset nil)
                            index (draw '((literal "]")) depth offset nil))))))))
-         (draw (nodes depth offset alphabet &optional independent)
-           (let ((tail (cons nil nodes))
-                 (size (max prettytex-script-minimum
-                            (expt prettytex-script-scale depth))))
+         (draw (nodes depth offset alphabet &optional independent spaced aligned)
+           (let* ((nodes (if (and (not spaced) (or aligned (cdr nodes)))
+                             (prettytex--space-list nodes (> depth 0) aligned)
+                           nodes))
+                  (tail nodes) previous
+                  (size (max prettytex-script-minimum
+                             (expt prettytex-script-scale depth))))
              (mapconcat
               (lambda (node)
-                (when (< (cl-decf remaining) 0) (throw 'unsupported nil))
+                (unless (memq (car node) '(gap tight))
+                  (when (< (cl-decf remaining) 0) (throw 'unsupported nil)))
                 (let ((kind (car node)) (value (cadr node)) (children (nth 2 node))
-                      (previous (car tail)))
+                      (before previous))
                   (setq tail (cdr tail))
+                  (unless (memq kind '(gap tight)) (setq previous node))
                   (pcase kind
+                    ('tight "")
                     ('mathop (draw children depth offset alphabet))
                     ('style
                      (let ((s (draw children depth offset alphabet)))
@@ -843,17 +975,17 @@ Use compact matrices and labelled arrows when INLINE."
                     ('grid-expression
                      (prettytex--grid-text
                       (prettytex--grid-model children
-                       (lambda (seq &optional adjacent label)
-                         (draw seq (if label (1+ depth) depth) offset nil (not adjacent)))
+                       (lambda (seq &optional adjacent label spaced)
+                         (draw seq (if label (1+ depth) depth) offset nil (not adjacent) spaced))
                        inline)
                       graphical))
                     ('grid (throw 'unsupported nil))
                     ('rows
                      (prettytex--join-rows
                       (mapcar (lambda (row)
-                                (mapcar (lambda (cell)
-                                          (draw cell depth offset nil (not value)))
-                                        row))
+                                (cl-loop for cell in row for i from 0
+                                         collect (draw cell depth offset nil (not value)
+                                                       nil (and value (cl-oddp i)))))
                               children)
                       value graphical))
                     ('substack
@@ -880,7 +1012,8 @@ Use compact matrices and labelled arrows when INLINE."
                                          depth offset nil)))))))
                     ('arrow
                      ;; Inside a paragraph or a script, keep the arrow on one line.
-                     (let ((gap prettytex-relation-space))
+                     (let ((gap (and (eq prettytex-math-spacing 'compact) prettytex-relation-space))
+                           (prettytex-relation-space ""))
                        (concat gap
                                (draw (list (list 'symbol (if (equal value "→") "⟶" "⟵")))
                                      depth offset nil)
@@ -891,7 +1024,7 @@ Use compact matrices and labelled arrows when INLINE."
                     ('sample
                      ;; Keep the two glyphs together.  Only the dollar is
                      ;; raised, and the relation spacing surrounds the pair.
-                     (let ((gap prettytex-relation-space)
+                     (let ((gap (and (eq prettytex-math-spacing 'compact) prettytex-relation-space))
                            (prettytex-relation-space ""))
                        (concat gap
                                (draw (if graphical
@@ -901,7 +1034,7 @@ Use compact matrices and labelled arrows when INLINE."
                                gap)))
                     ('root
                      (let* ((degree (nth 3 node))
-                            (sign (radical degree depth offset previous))
+                            (sign (radical degree depth offset before))
                             (base (draw children depth offset alphabet t)))
                        (prettytex--require-visible base)
                        (concat sign
@@ -938,8 +1071,9 @@ Use compact matrices and labelled arrows when INLINE."
                        ;; A following power or adjacent factor must not look
                        ;; like part of the denominator or a mixed number.
                        (if (and independent
-                                (prettytex--fraction-boundary-p previous t)
-                                (prettytex--fraction-boundary-p (cadr tail) nil))
+                                (prettytex--fraction-boundary-p before t)
+                                (prettytex--fraction-boundary-p
+                                 (if (memq (caar tail) '(gap tight)) (cadr tail) (car tail)) nil))
                            ratio
                          (wrap ratio depth offset))))
                     ('binomial
@@ -1007,6 +1141,8 @@ Use compact matrices and labelled arrows when INLINE."
                             (italic (equal alphabet "mathit"))
                             ;; Avoid highlighting by nobreak-char-display in formulas.
                             (gap (and graphical (prettytex--space-width value)))
+                            (auto (and (eq kind 'gap) (eq prettytex-math-spacing 'tex)
+                                       (not (eq children 'custom))))
                             (text (cond (gap (make-string (ceiling gap) ?\s))
                                         ((and alphabet (not roman) (not italic))
                                          (concat (mapcar (lambda (c)
@@ -1026,13 +1162,15 @@ Use compact matrices and labelled arrows when INLINE."
                        (when (and (or graphical (not noninteractive))
                                   (not (cl-every #'char-displayable-p text)))
                          (throw 'unsupported nil))
-                       (when (and (not (string-empty-p prettytex-relation-space))
+                       (when (and (eq prettytex-math-spacing 'compact)
+                                  (not (string-empty-p prettytex-relation-space))
                                   (member text prettytex--spaced-relations))
                          (setq text (concat prettytex-relation-space text
                                             prettytex-relation-space)))
                        (when graphical
                          (setq face (list (list :height (float (* size prettytex-scale
-                                                                  (if gap (/ gap (length text)) 1))))
+                                                                  (if gap (/ gap (length text)) 1)
+                                                                  (if auto prettytex-math-spacing-scale 1))))
                                           face))
                          (when (> depth 0)
                            (push 'prettytex-script-face (cdr face))

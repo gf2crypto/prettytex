@@ -621,6 +621,18 @@ For a spanning cell, enter the first column of its span."
     (prettytex--refresh)))
 
 ;;;###autoload
+(defun prettytex-set-math-spacing (style)
+  "Set math spacing in this buffer.  Use `default' to follow the global style."
+  (interactive
+   (list (intern (completing-read "Math spacing: " '("tex" "compact" "auto" "default")
+                                 nil t nil nil "default"))))
+  (pcase style
+    ('default (kill-local-variable 'prettytex-math-spacing))
+    ((or 'auto 'tex 'compact) (setq-local prettytex-math-spacing style))
+    (_ (user-error "Unknown math spacing style")))
+  (when prettytex--adapter (prettytex--refresh t)))
+
+;;;###autoload
 (defun prettytex-set-fraction-style (style)
   "Set STYLE locally.  Use `default' to follow the global setting.
 Nil selects source in Pretty and LaTeX in Hybrid."
