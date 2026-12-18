@@ -436,9 +436,39 @@ overlay's exclusive end.  Never cross a newline to find its owner."
     (prettytex--attach-label owner label)
     owner))
 
+(defun prettytex--numbered-section (beg name bounds short props)
+  "Prefix the full heading at BEG with a number from the selected build.
+SHORT supplies the TOC title, never the displayed argument in BOUNDS."
+  (when (and prettytex--references (memq 'references prettytex-latex-appearance-features))
+    (let* ((label (prettytex--heading-label name '(:numbered t) (point-max)))
+           (title (or short bounds))
+           (key (prettytex--toc-key name (buffer-substring-no-properties (car title) (cdr title))))
+           (toc (and key (prettytex--label-number key beg)))
+           (number (or (cadr label) toc)))
+      ;; Below secnumdepth a label can inherit the preceding counter.
+      (when (and number (not (eq (gethash key prettytex--references) 'unnumbered))
+                 (or (not toc) (equal number toc)))
+        ;; The hidden control word has a different face than its argument.
+        ;; Copy only the sectioning face, preserving the previous-build mark.
+        (let* ((face (seq-find (lambda (f) (and (symbolp f)
+                                                (string-prefix-p "font-latex-sectioning-"
+                                                                 (symbol-name f))))
+                               (ensure-list (get-text-property (car bounds) 'face))))
+               (prefix (concat number " " (plist-get props :prefix))))
+          (add-face-text-property 0 (length prefix) (or face 'default) t prefix)
+          (when-let* ((owner (prettytex--structure-argument
+                              beg (point) name (car bounds) (cdr bounds) prefix
+                              (or (plist-get props :suffix) "") (plist-get props :face))))
+            (if label (prettytex--attach-label owner label)
+              (overlay-put owner 'help-echo (prettytex--reference-help (nth 2 key)))
+              (overlay-put owner 'prettytex-reference t)
+              (push owner prettytex--reference-overlays))
+            owner))))))
+
 (defun prettytex--structure-text (beg name props)
   (let* ((kind (plist-get props :kind))
          (star (eq (char-after) ?*))
+         short
          (feature (pcase kind
                     ('heading 'headings)
                     ('metadata 'metadata)
@@ -451,13 +481,15 @@ overlay's exclusive end.  Never cross a newline to find its owner."
              (forward-char))
             ((memq kind '(heading caption metadata))
              (skip-chars-forward " \t\n")
-             (when (eq (char-after) ?\[) (prettytex--structure-group t))))
+             (when (eq (char-after) ?\[) (setq short (prettytex--structure-group t)))))
       (when-let* ((bounds (prettytex--structure-group))
                   ((or (eq kind 'metadata) (< (car bounds) (cdr bounds)))))
         (let ((start (car bounds)) (stop (cdr bounds)))
           (cond
            ((= start stop) (prettytex--structure-replace beg (point) name ""))
            ((eq feature 'references) (prettytex--structure-reference beg kind bounds))
+           ((and (eq kind 'heading) (not star)
+                 (prettytex--numbered-section beg name bounds short props)))
            ((and (eq kind 'caption) (not star) prettytex--references
                  (prettytex--float-caption beg bounds (plist-get props :face))))
            ((and (eq kind 'caps)

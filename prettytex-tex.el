@@ -42,6 +42,16 @@
   (rx "\\label" (* (any " \t\r\n")) "{" (group (+ (or alnum (any ":._/-")))) "}")
   "A literal label whose key is captured in group 1.")
 
+(defconst prettytex--section-commands
+  '("part" "chapter" "section" "subsection" "subsubsection" "paragraph" "subparagraph"))
+
+(defun prettytex--toc-key (level title)
+  "Key for a literal TITLE at LEVEL, disjoint from all label strings."
+  (when (and (member level prettytex--section-commands) title
+             (not (string-match-p (rx (any "\\{}$%#")) title)))
+    (let ((text (string-join (split-string title "[ \t\r\n]+" t) " ")))
+      (unless (string-empty-p text) (list 'toc level text)))))
+
 (defconst prettytex-tex-line-label-regexp
   (rx "\\nllabel" (* blank) "{" (group (+ (or alnum (any ":._/-")))) "}")
   "A literal algorithm2e line label with the same capture as a label.")
@@ -235,6 +245,7 @@
                                      "bgroup" "egroup" "SetKwFunction" "label" "nllabel"
                                      "graphicspath" "DeclareGraphicsExtensions"
                                      "title" "setmainlanguage" "setdefaultlanguage")
+                                   prettytex--section-commands
                                    prettytex--tex-input-forms prettytex--tex-environment-forms
                                    prettytex--tex-macro-forms))))))))
   "Find possible declarations without allocating the names of math commands.")
@@ -265,6 +276,8 @@ Never interpret code in SOURCE."
                                                     "graphicspath" "DeclareGraphicsExtensions"))))
               (push (list pos 'enter "group") events))
              (t (backward-char) (prettytex--tex-group))))
+           ;; The mathematical relation \iff does not start a conditional.
+           ((equal kind "iff"))
            ((string-prefix-p "if" kind) (cl-incf conditional))
            ;; A candidate may be just the prefix of a longer control word.
            ((looking-at-p (rx (in "a-zA-Z@"))))
@@ -280,6 +293,14 @@ Never interpret code in SOURCE."
                   (push (list pos 'presentation :language lang) events)))))
            ((and located (member kind '("graphicspath" "DeclareGraphicsExtensions")))
             (push (list pos 'graphics kind (prettytex--tex-group)) events))
+           ((and located (member kind prettytex--section-commands))
+            ;; The optional title is the one written to the table of contents.
+            ;; Do not consume a malformed argument or a starred command.
+            (save-excursion
+              (let* ((short (prettytex--tex-group t))
+                     (full (prettytex--tex-group))
+                     (key (and full (prettytex--toc-key kind (or short full)))))
+                (when key (push (list pos 'label key) events)))))
            ((and located (or (equal kind "label") (and algorithm (equal kind "nllabel"))))
             (when (save-excursion
                     (goto-char pos)

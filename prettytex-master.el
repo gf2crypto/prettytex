@@ -30,7 +30,7 @@
 (defvar-local prettytex--master-files nil
   "Input versions used to compute the current notation, including this file.")
 (defvar-local prettytex--master-labels nil
-  "Unique source positions of literal labels in the selected build.")
+  "Unique positions of labels and literal TOC titles in the selected build.")
 (defvar-local prettytex--build-files-function nil
   "Optional reader of build outputs given input versions.  Return files to watch.")
 
@@ -305,6 +305,8 @@ When NOTIFIED by a watch, ignore directory changes that leave the same files."
 
 (defconst prettytex--master-directive
   (rx "\\" (or "input" "include" "usepackage" "RequirePackage" "documentclass"
+               (seq (regexp (regexp-opt prettytex--section-commands))
+                    (or eol (not (in "a-zA-Z@"))))
                "LoadClass" "graphicspath" "DeclareGraphicsExtensions"
                "title" "setmainlanguage" "setdefaultlanguage"
                "newcommand" "providecommand" "renewcommand" "def"

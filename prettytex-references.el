@@ -249,11 +249,32 @@ With a prefix argument or nil FILE, resume automatic lookup."
     (let ((file (expand-file-name path root)))
       (when (file-in-directory-p file root) file))))
 
+(defun prettytex--aux-toc (table)
+  "Record a literal contents line from a TOC write in the current AUX line.
+Keep the printed number, never the page or the Hyperref destination."
+  (when (and (save-excursion (prettytex--tex-group))
+             (looking-at (rx (* blank) "{" (* blank) "\\contentsline" (* blank) "{")))
+    (goto-char (1- (match-end 0)))
+    (when-let* ((level (prettytex--tex-group))
+                (entry (prettytex--tex-group))
+                ((prettytex--tex-group))) ; Page.
+      (let* ((numbered (string-match
+                        (rx bos (* blank) "\\numberline" (* blank)
+                            "{" (group (+ (or alnum (any ".:+/-")))) "}") entry))
+             (number (and numbered (match-string 1 entry)))
+             (title (if numbered (substring entry (match-end 0)) entry))
+             (key (prettytex--toc-key level title)))
+        (when key
+          ;; A repeated title, even on an unnumbered line, is ambiguous.
+          (puthash key (if (gethash key table) 'ambiguous (or number 'unnumbered))
+                   table))))))
+
 (defun prettytex--aux-parse (table root)
   "Read one AUX buffer into TABLE.  Return safe include paths below ROOT."
   (let (children)
     (while (re-search-forward
-            (rx bol (* blank) "\\" (group (or "@input" "newlabel" "bibcite" "bibdata")) "{")
+            (rx bol (* blank) "\\" (group (or "@input" "newlabel" "bibcite" "bibdata"
+                                               "@writefile")) "{")
             nil t)
       (let ((command (match-string 1)))
         (backward-char)
@@ -262,6 +283,7 @@ With a prefix argument or nil FILE, resume automatic lookup."
           (let ((key (prettytex--tex-group)))
             (unless key (throw 'stale nil))
             (pcase command
+              ("@writefile" (when (equal key "toc") (prettytex--aux-toc table)))
               ("@input" (push (or (prettytex--aux-path root key) (throw 'stale nil)) children))
               ("bibdata" (puthash 'bibdata (append (split-string key "," t "[ \t]+")
                                                   (gethash 'bibdata table)) table))
@@ -395,11 +417,14 @@ With a prefix argument or nil FILE, resume automatic lookup."
              prettytex--reference-previous t)))
     files))
 
+(defun prettytex--references-current-p ()
+  ;; Font locking can temporarily mark a buffer modified by adding properties.
+  (and prettytex--references (eql prettytex--reference-tick (buffer-chars-modified-tick))
+       (equal prettytex--last-master-input (prettytex--master-input))))
+
 (defun prettytex--reference-text (kind keys)
   "Format a confirmed reference, or nil to keep the entire source."
-  ;; Font locking can temporarily mark a buffer modified by adding properties.
-  (when (and prettytex--references (eql prettytex--reference-tick (buffer-chars-modified-tick))
-             (equal prettytex--last-master-input (prettytex--master-input)))
+  (when (prettytex--references-current-p)
     (let ((names (split-string keys "," nil "[ \t]+")))
       (cond
        ((eq kind 'cite)
@@ -449,12 +474,16 @@ With a prefix argument or nil FILE, resume automatic lookup."
           (cons (car values) (mapcar (lambda (value) (concat ", " value)) (cdr values))))))))
 
 (defun prettytex--label-number (key pos)
-  "Return a number only for KEY's actual definition at POS."
+  "Return a number only for KEY's actual label or heading at POS."
   (when-let* (prettytex--master-labels
               (target (gethash key prettytex--master-labels))
               ((equal (car-safe target) buffer-file-name))
               ((= (cdr target) pos)))
-    (prettytex--reference-text 'ref key)))
+    (if (stringp key) (prettytex--reference-text 'ref key)
+      (when (and (prettytex--references-current-p)
+                 (or (not prettytex--reference-previous) prettytex-show-previous-numbers))
+        (let ((number (gethash key prettytex--references)))
+          (when (stringp number) (prettytex--mark-number number)))))))
 
 (defconst prettytex--reference-map
   (let ((map (make-sparse-keymap)))

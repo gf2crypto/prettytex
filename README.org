@@ -574,6 +574,28 @@ Pretty или Hybrid. Если оформление структуры выкл�
 и сохраняет отображение математики. Группы правил можно выбрать через
 =M-x customize-option= для =prettytex-latex-appearance-features=.
 
+** Как увидеть номер раздела
+:PROPERTIES:
+:CUSTOM_ID: section-numbers
+:END:
+
+Если раздел =\section[Codes]{Linear codes over a finite field}= в оглавлении
+идёт под номером 2, в буфере вы увидите «2 Linear codes over a finite field».
+Подведите курсор к заголовку, чтобы отредактировать команду. Если у главы
+несколько главных файлов, выберите нужную сборку через =M-x prettytex-select-master=.
+
+PrettyTeX читает номера из =.aux= выбранной сборки. Если сразу за
+заголовком стоит =\label=, номер можно получить по метке. Без метки
+PrettyTeX ищет запись оглавления по уровню раздела и названию. В примере
+выше он ищет =Codes=. Если на этом уровне название повторяется или
+содержит команды LaTeX, добавьте метку сразу после заголовка и соберите
+документ. У заголовков со звёздочкой, например =\section*{Preface}=,
+номера не появятся.
+
+Для показа номеров включите группы =headings= и =references= в
+=prettytex-latex-appearance-features=. Знак [[#previous-numbers][↺]] отмечает номер из предыдущей
+сборки. Если номера нет, проверьте строчку =Numbers= в =M-x prettytex-describe-build=.
+
 ** Как перейти от номера к теореме или формуле
 :PROPERTIES:
 :CUSTOM_ID: numbered-references

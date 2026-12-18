@@ -747,6 +747,108 @@
                 (sort (overlays-in 1 (point-max))
                       (lambda (a b) (< (overlay-start a) (overlay-start b)))))))
 
+(ert-deftest prettytex-structure-section-numbers ()
+  (with-temp-buffer
+    (insert "$\\partial x$")
+    (should-not (prettytex--master-directive-p 1 (point-max))))
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\n\\begin{document}\n"
+              "\\section{Overview}\\label{sec:overview}\n"
+              "$a\\iff b$.\n\\ifdraft\\section{Details}\\fi\n"
+              "\\subsection[Short]{Long title}\n\\section{Details}\n"
+              "\\subsubsection{Last}\n\\label{sec:last}\n"
+              "\\section*{Overview}\nSee \\ref{sec:overview}.\n\\end{document}\n"))
+    (prettytex-test--write "main.aux"
+      (concat "\\newlabel{sec:overview}{{3}{6}{Overview}{section.3}{}}\n"
+              "\\@writefile{toc}{\\contentsline {subsection}{\\numberline {3.1}Short}{7}"
+              "{subsection.3.1}\\protected@file@percent }\n"
+              "\\@writefile{toc}{\\contentsline{section}{\\numberline{4}Details}{8}}\n"
+              "\\newlabel{sec:last}{{4.1.1}{8}{}{subsubsection.4.1.1}{}}\n"))
+    (with-current-buffer (prettytex-test--open "main.tex")
+      (let ((text (buffer-string)) (undo buffer-undo-list))
+        (prettytex-latex-appearance-mode 1)
+        (should (equal (prettytex-test-markup "section")
+                       '("3 Overview" "Details" "4 Details" "Overview")))
+        (should (equal (prettytex-test-markup "subsection") '("3.1 Long title")))
+        (should (equal (prettytex-test-markup "subsubsection") '("4.1.1 Last")))
+        (should (equal (prettytex-test-markup 'label) '(" ‹sec:overview›" "")))
+        (should (equal (prettytex-test-markup 'ref) '("3")))
+        (search-forward "Long")
+        (prettytex--structure-move)
+        (should (equal (prettytex-test-markup "subsection") '("\\subsection[Short]{Long title}")))
+        (goto-char 1)
+        (prettytex--structure-move)
+        (should (equal (prettytex-test-markup "subsection") '("3.1 Long title")))
+        (prettytex-set-display 'source)
+        (should-not (prettytex-test-markers))
+        (prettytex-set-display 'pretty)
+        (should (equal (prettytex-test-markup "subsection") '("3.1 Long title")))
+        (should (eq undo buffer-undo-list))
+        (should (equal text (buffer-string)))
+        (should-not (buffer-modified-p))
+        (search-forward "See ")
+        (insert "also ")
+        (should (equal (prettytex-test-markup "subsection") '("↺3.1 Long title")))
+        (let ((prettytex-show-previous-numbers nil))
+          (prettytex--structure-refresh-all)
+          (should (equal (prettytex-test-markup "subsection") '("Long title"))))
+        (goto-char 1)
+        (search-forward "Short")
+        (insert "er")
+        (should prettytex--master-timer)
+        (goto-char 1)
+        (prettytex--master-rebuild)
+        (should (equal (prettytex-test-markup "subsection") '("Long title")))))))
+
+(ert-deftest prettytex-structure-section-number-build-choice ()
+  (prettytex-test-project
+    (dolist (name '("a" "b"))
+      (prettytex-test--write (concat name ".tex")
+        "\\documentclass{book}\n\\begin{document}\n\\input{shared}\n\\end{document}\n"))
+    (prettytex-test--write "shared.tex" "Intro.\n\\chapter{Общие  сведения}\n")
+    (prettytex-test--write "shared.aux"
+      "\\@writefile{toc}{\\contentsline {chapter}{\\numberline {A}Общие сведения}{12}}\n")
+    (prettytex-test--write "a.aux" "\\@input{shared.aux}\n")
+    (prettytex-test--write "b.aux"
+      "\\@writefile{toc}{\\contentsline {chapter}{\\numberline {II}Общие сведения}{9}}\n")
+    (with-current-buffer (prettytex-test--open "shared.tex")
+      (prettytex-latex-appearance-mode 1)
+      (should (equal (prettytex-test-markup "chapter") '("Общие  сведения")))
+      (prettytex-select-master "a")
+      (should (equal (prettytex-test-markup "chapter") '("A Общие  сведения")))
+      (prettytex-select-master "b")
+      (should (equal (prettytex-test-markup "chapter") '("II Общие  сведения")))
+      (delete-file "b.aux")
+      (prettytex--check-files (current-buffer))
+      (should (equal (prettytex-test-markup "chapter") '("Общие  сведения"))))))
+
+(ert-deftest prettytex-structure-section-uncertain-numbers ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\n\\begin{document}\n\\input{other}\n"
+              "\\section{Same}\n\\section{Repeated}\n\\section{Conflict}\\label{s}\n"
+              "\\section{No number}\\label{old}\n\\section{Wrong}\\label{wrong}\n\\section{Broken}\n"
+              "\\subsection{Same}\n\\section*{Star}\\label{star}\n\\end{document}\n"))
+    (prettytex-test--write "other.tex" "\\section{Same}\n")
+    (prettytex-test--write "main.aux"
+      (concat "\\@writefile{toc}{\\contentsline{section}{\\numberline{1}Same}{1}}\n"
+              "\\@writefile{toc}{\\contentsline{section}{\\numberline{2}Repeated}{1}}\n"
+              "\\@writefile{toc}{\\contentsline{section}{\\numberline{3}Repeated}{2}}\n"
+              "\\@writefile{toc}{\\contentsline{section}{\\numberline{4}Conflict}{2}}\n"
+              "\\newlabel{s}{{5}{2}{}{section.5}{}}\n"
+              "\\@writefile{toc}{\\contentsline{section}{No number}{2}{section*.1}}\n"
+              "\\newlabel{old}{{4}{2}{}{section*.1}{}}\n"
+              "\\newlabel{wrong}{{6}{2}{}{figure.6}{}}\n"
+              "\\newlabel{star}{{7}{2}{}{section.7}{}}\n"
+              "\\@writefile{toc}{\\contentsline{section}{\\numberline{8}Broken}{2}{section.8}\n"
+              "\\@writefile{toc}{\\contentsline{subsection}{\\numberline{5.2}Same}{4}}\n"))
+    (with-current-buffer (prettytex-test--open "main.tex")
+      (prettytex-latex-appearance-mode 1)
+      (should (equal (prettytex-test-markup "section")
+                     '("Same" "Repeated" "Conflict" "No number" "Wrong" "Broken" "Star")))
+      (should (equal (prettytex-test-markup "subsection") '("5.2 Same"))))))
+
 (ert-deftest prettytex-structure-numbered-heading ()
   (prettytex-test-project
     (prettytex-test--write "main.tex"
