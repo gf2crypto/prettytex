@@ -243,10 +243,10 @@
       (overlay-put ov 'prettytex-structure name)
       ov)))
 
-(defun prettytex--structure-part (owner beg end display &optional face include-start)
-  "Attach a display span to OWNER.  INCLUDE-START keeps text inserted at BEG."
+(defun prettytex--structure-part (owner beg end display &optional face)
+  "Attach a display span to OWNER."
   (when (< beg end)
-    (let ((ov (make-overlay beg end nil (not include-start) nil)))
+    (let ((ov (make-overlay beg end nil t nil)))
       (overlay-put ov 'prettytex-appearance t)
       (overlay-put ov 'prettytex-value display)
       (overlay-put ov 'display display)
@@ -648,9 +648,7 @@ The anchor may name a shared counter rather than the environment."
                              (and (not present) (not (eq argument 'required))))
                          (not (and listp (looking-at-p "[ \t]*\\["))))
                 (if (= beg open)
-                    (let ((owner (prettytex--structure-heading beg inside close name rule bounds listp)))
-                      (when (and frame (not listp))
-                        (prettytex-beamer--block owner close name rule)))
+                    (prettytex--structure-heading beg inside close name rule bounds listp)
                   (let ((value (prettytex--environment-end rule inside close)))
                     (unless (eq value 'source)
                       (when-let* ((owner (prettytex--structure-replace

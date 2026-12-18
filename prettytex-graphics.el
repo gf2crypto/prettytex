@@ -14,7 +14,7 @@
 (declare-function prettytex--structure-group "prettytex-latex-appearance" (&optional bracket))
 (declare-function prettytex--structure-owner "prettytex-latex-appearance" (beg end name))
 (declare-function prettytex--structure-part "prettytex-latex-appearance"
-                  (owner beg end display &optional face include-start))
+                  (owner beg end display &optional face))
 (declare-function prettytex--structure-drop "prettytex-latex-appearance" (owner))
 
 (defvar-local prettytex--graphics nil "Owners of literal includegraphics commands.")

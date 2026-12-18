@@ -15,7 +15,6 @@
   :group 'prettytex)
 
 (defvar prettytex-typography-mode)
-(defvar prettytex-beamer--bodies)
 (defvar-local prettytex--size-override nil
   "Body size in points, nil for the configured size or ‘emacs’ for no remap.")
 (defvar-local prettytex--size-cookie nil)
@@ -256,14 +255,6 @@ Leave unspecified families alone."
                           org-special-keyword org-drawer org-property-value))
             (prettytex--remap face (list :foreground muted))))
         (prettytex--remap 'hl-line (list :background tint :foreground ink))
-        ;; A fixed page can have the opposite polarity from the frame theme.
-        (when (derived-mode-p 'LaTeX-mode)
-          ;; Setup can select the page before it enables LaTeX markup.
-          (require 'prettytex-beamer)
-          (dolist (face prettytex-beamer--bodies)
-            (unless (or (get face 'customized-face) (get face 'saved-face))
-              (let ((colors (get face 'prettytex-page-tints)))
-                (prettytex--remap face (list :background (if dark (cdr colors) (car colors))))))))
         (dolist (face '(shadow font-lock-comment-face font-lock-comment-delimiter-face))
           (prettytex--remap face (list :foreground muted)))
         (dolist (face (append

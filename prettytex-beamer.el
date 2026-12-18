@@ -2,8 +2,8 @@
 
 ;;; Commentary:
 ;; Use the adapter's matched environments, never a second TeX scanner.
-;; A heading owns its band and body tint.  The body is not a command:
-;; point can enter it without revealing the heading or replacing any math.
+;; Style only the heading text.  The active theme supplies the accents,
+;; and the editor keeps control of the body font, wrapping and margins.
 
 ;;; Code:
 (require 'prettytex-latex)
@@ -16,7 +16,7 @@
 (declare-function prettytex--structure-replace "prettytex-latex-appearance"
                   (beg end name display &optional face))
 (declare-function prettytex--structure-part "prettytex-latex-appearance"
-                  (owner beg end display &optional face include-start))
+                  (owner beg end display &optional face))
 (declare-function prettytex--structure-move "prettytex-latex-appearance" ())
 (declare-function prettytex--structure-fontify "prettytex-latex-appearance" (from to))
 (defvar prettytex-latex-appearance-mode)
@@ -27,47 +27,29 @@
   :group 'prettytex)
 
 (defface prettytex-beamer-title
-  '((((class color)) :background "#41458b" :foreground "white"
-     :height 1.25 :weight bold :extend t)
-    (t :weight bold :underline t))
+  '((t :inherit font-lock-type-face :height 1.15 :weight bold))
   "Frame title.")
 (defface prettytex-beamer-subtitle
-  '((t :inherit prettytex-beamer-title :height 1.05 :weight normal))
+  '((t :inherit shadow :slant italic))
   "Frame subtitle.")
 (defface prettytex-beamer-end
-  '((t :inherit shadow :strike-through t :extend t))
+  '((t :inherit shadow :strike-through t))
   "Rule separating frames.")
 (defface prettytex-beamer-column
-  '((t :inherit font-lock-type-face :weight bold))
+  '((t :inherit shadow))
   "Column boundary and width.")
-
-(defmacro prettytex-beamer--palette (role accent light dark)
-  "Define customizable heading, border and body faces for ROLE."
-  (let ((face (lambda (suffix) (intern (format "prettytex-beamer-%s-%s" role suffix)))))
-    `(progn
-       (defface ,(funcall face "title")
-         '((((class color)) :background ,accent :foreground "white" :weight bold :extend t)
-           (t :weight bold))
-         ,(format "Heading of a Beamer %s." role) :group 'prettytex-beamer)
-       (defface ,(funcall face "line")
-         '((((class color)) :foreground ,accent) (t :weight bold))
-         ,(format "Left rule of a Beamer %s." role) :group 'prettytex-beamer)
-       (defface ,(funcall face "body")
-         '((((class color) (background dark)) :background ,dark :extend t)
-           (((class color)) :background ,light :extend t)
-           (t nil))
-         ,(format "Body of a Beamer %s." role) :group 'prettytex-beamer)
-       (put ',(funcall face "body") 'prettytex-page-tints (cons ,light ,dark)))))
-
-(prettytex-beamer--palette block "#2462aa" "#eaf2fe" "#202e47")
-(prettytex-beamer--palette example "#167053" "#e5f6ef" "#193932")
-(prettytex-beamer--palette alert "#b43e46" "#ffedeb" "#45282f")
-
-(defconst prettytex-beamer--bodies
-  '(prettytex-beamer-block-body prettytex-beamer-example-body prettytex-beamer-alert-body))
+(defface prettytex-beamer-block-title
+  '((t :weight semi-bold))
+  "Ordinary block heading.")
+(defface prettytex-beamer-example-title
+  '((t :inherit success :weight semi-bold))
+  "Example block heading.")
+(defface prettytex-beamer-alert-title
+  '((t :inherit warning :weight semi-bold))
+  "Alert block heading.")
 
 (defconst prettytex-beamer--commands
-  '("frametitle" "framesubtitle" "column" "pause" "alert" "uncover" "visible"))
+  '("frametitle" "framesubtitle" "column" "pause" "alert" "uncover" "visible" "only"))
 
 (defconst prettytex-beamer--step
   (rx (* blank) "<" (+ (not (any "<>\n%{}"))) ">"))
@@ -132,7 +114,7 @@
         (cons start stop)))))
 
 (defun prettytex-beamer--ancestors (from)
-  "Restore headers above a JIT slice starting inside a colored block."
+  "Restore a multiline heading when JIT starts below its opening marker."
   (when-let* ((frame (prettytex-beamer--frame from)))
     (cl-loop for i from (prettytex--checkpoint prettytex-latex--pairs (nth 1 frame))
              below (length prettytex-latex--pairs)
@@ -151,46 +133,13 @@
     (define-key map [tab] #'prettytex-toggle-frame)
     map))
 
-(defun prettytex-beamer--band (owner face &optional block)
-  "Extend FACE to the right margin and return the end of the band."
+(defun prettytex-beamer--heading (owner face)
+  "Give OWNER its heading FACE and a local folding key."
   (when owner
-    (let* ((beg (overlay-start owner)) (end (overlay-end owner))
-           (stop (save-excursion
-                   (goto-char end)
-                   (if (looking-at (rx (* blank) (? "\\label{" (+ (not (any "{}\n"))) "}")
-                                       (* blank) eol))
-                       (min (point-max) (1+ (line-end-position)))
-                     end)))
-           (band (prettytex--structure-part owner beg stop nil face)))
-      (when block
-        (overlay-put band 'line-prefix "  ")
-        (overlay-put band 'wrap-prefix "  "))
-      (when (memq face '(prettytex-beamer-title prettytex-beamer-subtitle))
-        (overlay-put owner 'keymap prettytex-beamer--map)
-        (overlay-put owner 'prettytex-frame-heading t)
-        (overlay-put owner 'help-echo "TAB: toggle frame"))
-      stop)))
-
-(defun prettytex-beamer--block (owner close name rule)
-  "Decorate the existing heading OWNER without replacing its argument."
-  (when owner
-    (pcase-let* ((`(,title ,body ,line)
-                  (cond
-                   ((or (equal name "exampleblock")
-                        (memq (plist-get rule :face) '(prettytex-example-face prettytex-proof-face)))
-                    '(prettytex-beamer-example-title prettytex-beamer-example-body prettytex-beamer-example-line))
-                   ((or (equal name "alertblock")
-                        (memq (plist-get rule :face) '(prettytex-theorem-face prettytex-lemma-face)))
-                    '(prettytex-beamer-alert-title prettytex-beamer-alert-body prettytex-beamer-alert-line))
-                   (t '(prettytex-beamer-block-title prettytex-beamer-block-body prettytex-beamer-block-line))))
-                 (prefix (concat " " (propertize "▎" 'face line) " ")))
-      (dolist (part (overlay-get owner 'prettytex-parts))
-        (overlay-put part 'face title))
-      (when-let* ((start (prettytex-beamer--band owner title t))
-                  (ov (prettytex--structure-part owner start close nil body t)))
-        (overlay-put ov 'priority '(nil . -1))
-        (overlay-put ov 'line-prefix prefix)
-        (overlay-put ov 'wrap-prefix prefix)))))
+    (overlay-put owner 'face face)
+    (overlay-put owner 'keymap prettytex-beamer--map)
+    (overlay-put owner 'prettytex-frame-heading t)
+    (overlay-put owner 'help-echo "TAB: toggle frame")))
 
 (defun prettytex-beamer--options (count)
   "Read one literal step specification and up to COUNT bracket arguments."
@@ -205,31 +154,46 @@
   (prettytex--structure-argument beg (1+ (cdr bounds)) name
                                 (car bounds) (cdr bounds) (or prefix "") "" face))
 
+(defun prettytex-beamer--only (beg)
+  "Show the contents of an only command, separating adjacent variants."
+  ;; A step can precede or follow the argument.
+  (let ((step (eq (char-before) ?>)))
+    (when-let* ((bounds (prettytex--structure-group)))
+      (when (and (not step) (eq (char-after) ?<))
+        (unless (prettytex-beamer--skip-step) (throw 'incomplete nil)))
+      (let* ((previous (and (> beg (point-min))
+                            (get-char-property (1- beg) 'prettytex-structure)))
+             (prefix (if (equal previous "only") (propertize " · " 'face 'shadow) "")))
+        (prettytex--structure-argument beg (point) "only"
+                                      (car bounds) (cdr bounds) prefix "" nil)))))
+
 (defun prettytex-beamer--command (beg name frame)
-  "Render an inline command inside FRAME, leaving alternatives explicit."
+  "Render an inline command inside FRAME without selecting a slide."
   (save-restriction
     (narrow-to-region (point-min) (nth 3 frame))
     (catch 'incomplete
       (prettytex-beamer--options (if (member name '("column" "frametitle" "pause")) 1 0))
-      (if (equal name "pause")
-          (progn
-            (skip-chars-backward " \t" beg)
-            (prettytex--structure-replace beg (point) name ""))
-        (when-let* ((bounds (prettytex--structure-group)))
-          (pcase name
-            ((or "frametitle" "framesubtitle")
-             (prettytex-beamer--band
-              (prettytex-beamer--argument beg name bounds nil)
-              (if (equal name "frametitle") 'prettytex-beamer-title 'prettytex-beamer-subtitle)))
-            ("column" (prettytex-beamer--argument beg name bounds 'prettytex-beamer-column "▏ "))
-            (_ (prettytex-beamer--argument beg name bounds
-                                           (when (equal name "alert") 'prettytex-alert-face)))))))))
+      (pcase name
+        ("pause"
+         (skip-chars-backward " \t" beg)
+         (prettytex--structure-replace beg (point) name ""))
+        ("only" (prettytex-beamer--only beg))
+        (_
+         (when-let* ((bounds (prettytex--structure-group)))
+           (pcase name
+             ((or "frametitle" "framesubtitle")
+              (prettytex-beamer--heading
+               (prettytex-beamer--argument beg name bounds nil)
+               (if (equal name "frametitle") 'prettytex-beamer-title 'prettytex-beamer-subtitle)))
+             ("column" (prettytex-beamer--argument beg name bounds 'prettytex-beamer-column "▏ "))
+             (_ (prettytex-beamer--argument beg name bounds
+                                            (when (equal name "alert") 'prettytex-alert-face))))))))))
 
 (defun prettytex-beamer--frame-heading (beg stop bounds subtitle)
   "Style the title and optional second braced argument independently."
   (if (and (not bounds) (looking-at-p (rx "\\frametitle" (not (in "a-zA-Z@")))))
       (prettytex--structure-replace beg stop "frame" "")
-    (prettytex-beamer--band
+    (prettytex-beamer--heading
      (if bounds (prettytex-beamer--argument beg "frame" bounds nil)
        (prettytex--structure-replace beg stop "frame" " "))
      'prettytex-beamer-title)
@@ -237,7 +201,7 @@
       (let* ((open (1- (car subtitle)))
              (prefix (if (<= open (save-excursion (goto-char stop) (line-end-position)))
                          "  ·  " "")))
-        (prettytex-beamer--band
+        (prettytex-beamer--heading
          (prettytex-beamer--argument open "framesubtitle" subtitle nil prefix)
          'prettytex-beamer-subtitle)))))
 
@@ -280,8 +244,12 @@
        (frame (prettytex-beamer--frame-heading beg stop bounds subtitle))
        (columns (prettytex--structure-replace beg stop name ""))
        (column (prettytex-beamer--argument beg name bounds 'prettytex-beamer-column "▏ "))
-       (t (prettytex-beamer--block (prettytex-beamer--argument beg name bounds nil)
-                                   close name nil))))))
+       (t (prettytex-beamer--argument
+           beg name bounds
+           (pcase name
+             ("exampleblock" 'prettytex-beamer-example-title)
+             ("alertblock" 'prettytex-beamer-alert-title)
+             (_ 'prettytex-beamer-block-title))))))))
 
 (defun prettytex-beamer--unfold (ov)
   (delete-overlay ov)
