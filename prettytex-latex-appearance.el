@@ -10,6 +10,7 @@
 (require 'prettytex-fold)
 (require 'prettytex-references)
 (require 'prettytex-graphics)
+(require 'prettytex-beamer)
 (require 'jit-lock)
 
 (declare-function LaTeX-current-environment "latex" (&optional arg))
@@ -33,7 +34,7 @@
 (defcustom prettytex-latex-appearance-features (copy-sequence prettytex--latex-full-features)
   "Groups of visual rules enabled by the LaTeX appearance mode."
   :type '(set (const text) (const headings) (const metadata) (const preamble)
-              (const environments) (const lists)
+              (const environments) (const beamer) (const lists)
               (const references) (const annotations) (const graphics) (const comments) (const directives))
   :group 'prettytex)
 
@@ -222,7 +223,8 @@
 (defun prettytex--structure-clear ()
   (prettytex--graphics-clear)
   (save-restriction (widen) (prettytex--clear-equation-numbers))
-  (setq prettytex--revealed-command nil prettytex--reference-overlays nil
+  (setq prettytex-beamer--index nil prettytex-beamer--frames []
+        prettytex-beamer--edited nil prettytex--revealed-command nil prettytex--reference-overlays nil
         prettytex--proof-ends nil prettytex--proof-dirty nil)
   (save-restriction
     (widen)
@@ -241,9 +243,10 @@
       (overlay-put ov 'prettytex-structure name)
       ov)))
 
-(defun prettytex--structure-part (owner beg end display &optional face)
+(defun prettytex--structure-part (owner beg end display &optional face include-start)
+  "Attach a display span to OWNER.  INCLUDE-START keeps text inserted at BEG."
   (when (< beg end)
-    (let ((ov (make-overlay beg end nil t nil)))
+    (let ((ov (make-overlay beg end nil (not include-start) nil)))
       (overlay-put ov 'prettytex-appearance t)
       (overlay-put ov 'prettytex-value display)
       (overlay-put ov 'display display)
@@ -270,7 +273,8 @@ overlay's exclusive end.  Never cross a newline to find its owner."
               (save-excursion
                 (goto-char (overlay-start ov))
                 (looking-at-p (rx "\\" (or "begin" "end" "title" "author" "date" "label"
-                                             "includegraphics" "caption")
+                                             "includegraphics" "caption" "frametitle" "framesubtitle"
+                                             "pause" "column")
                                   (not (in "a-zA-Z@")))))))
        (overlays-at (point))))))
 
@@ -283,8 +287,10 @@ overlay's exclusive end.  Never cross a newline to find its owner."
         (setq inner ov)))
     (unless inner (setq inner (prettytex--structure-line-command)))
     ;; Entering an embedded formula should reveal only its math source.
-    (when (and inner prettytex--current
-               (<= (car prettytex--current) (point)) (< (point) (cdr prettytex--current)))
+    (when (or (and inner prettytex--current
+                   (<= (car prettytex--current) (point)) (< (point) (cdr prettytex--current)))
+              (and inner (when-let* ((fold (overlay-get inner 'prettytex-folded-into)))
+                           (overlay-buffer fold))))
       (setq inner nil))
     (unless (eq inner prettytex--revealed-command)
       (when prettytex--revealed-command
@@ -415,6 +421,8 @@ overlay's exclusive end.  Never cross a newline to find its owner."
     (let ((env (save-excursion (goto-char beg) (LaTeX-current-environment)))
           (end (point)))
       (when-let* ((marker (cdr (assoc env prettytex-latex-item-markers))))
+        (when (and (prettytex-beamer--frame beg) (prettytex-beamer--skip-step))
+          (setq end (point)))
         (skip-chars-forward " \t")
         (if (eq (char-after) ?\[)
             (when-let* ((label (prettytex--structure-group t)))
@@ -585,7 +593,8 @@ The anchor may name a shared counter rather than the environment."
              (if listp "" (concat title (when (and note (not (string-empty-p note)))
                                           (concat " (" note ")")) "."))
              face))))
-    (prettytex--attach-label owner label)))
+    (prettytex--attach-label owner label)
+    owner))
 
 (defun prettytex--attach-label (owner label)
   "Track a numbered heading or caption and its independently editable LABEL."
@@ -615,14 +624,20 @@ The anchor may name a shared counter rather than the environment."
            (entry (aref prettytex-latex--pairs index)))
       (when (= (car entry) beg)
         (pcase-let* ((`(,name ,open ,inside ,close ,end) (cdr entry))
+                     (frame (prettytex-beamer--frame beg))
                      (listp (assoc name prettytex-latex-item-markers))
                      (rule (if listp
                                (when (memq 'lists prettytex-latex-appearance-features)
                                  '(:title "" :argument nil))
                              (when (memq 'environments prettytex-latex-appearance-features)
                                (prettytex--environment-rule name open)))))
-          (when (and rule (<= (point-min) open inside close end (point-max)))
+          (cond
+           ((and frame (member name '("frame" "block" "alertblock" "exampleblock" "columns" "column")))
+            (prettytex-beamer--environment beg name open inside close end))
+           ((and rule (<= (point-min) open inside close end (point-max)))
             (goto-char inside)
+            (when (and frame (prettytex-beamer--skip-step listp))
+              (setq inside (point)))
             (let* ((argument (plist-get rule :argument))
                    (optional (eq argument 'optional))
                    (present (and argument
@@ -633,7 +648,9 @@ The anchor may name a shared counter rather than the environment."
                              (and (not present) (not (eq argument 'required))))
                          (not (and listp (looking-at-p "[ \t]*\\["))))
                 (if (= beg open)
-                    (prettytex--structure-heading beg inside close name rule bounds listp)
+                    (let ((owner (prettytex--structure-heading beg inside close name rule bounds listp)))
+                      (when (and frame (not listp))
+                        (prettytex-beamer--block owner close name rule)))
                   (let ((value (prettytex--environment-end rule inside close)))
                     (unless (eq value 'source)
                       (when-let* ((owner (prettytex--structure-replace
@@ -641,7 +658,7 @@ The anchor may name a shared counter rather than the environment."
                                           'prettytex-proof-end-face))
                                   ((plist-get rule :proof)))
                         (overlay-put owner 'prettytex-proof-start inside)
-                        (push owner prettytex--proof-ends)))))))))))))
+                        (push owner prettytex--proof-ends))))))))))))))
 
 (defun prettytex--structure-comment (beg)
   (let* ((special (looking-at-p "[ \t]*\\(?:!\\|Local Variables:\\|TeX-\\|End:\\)"))
@@ -666,8 +683,9 @@ The anchor may name a shared counter rather than the environment."
   (let* ((props (or (cdr (assoc name prettytex-text-command-rules))
                     (cdr (assoc name prettytex--text-commands))))
          (metadata (eq (plist-get props :kind) 'metadata))
-         (size (cdr (assoc name prettytex--sizes))))
-    (when (and (or props size (member name '("begin" "end" "%" "includegraphics")))
+         (size (cdr (assoc name prettytex--sizes)))
+         (frame (and (member name prettytex-beamer--commands) (prettytex-beamer--frame beg))))
+    (when (and (or props size frame (member name '("begin" "end" "%" "includegraphics")))
                (not (invisible-p beg))
                (not (TeX-escaped-p beg))
                (not (save-excursion (goto-char beg) (TeX-in-comment)))
@@ -681,6 +699,7 @@ The anchor may name a shared counter rather than the environment."
                (not (prettytex-latex--at beg)))
       (cond
        ((equal name "%") (prettytex--structure-comment beg))
+       (frame (prettytex-beamer--command beg name frame))
        ((member name '("begin" "end")) (prettytex--structure-environment beg))
        ((and (equal name "includegraphics") (not props))
         (save-restriction
@@ -737,6 +756,7 @@ The anchor may name a shared counter rather than the environment."
           (setq to (line-end-position))
           (goto-char from)
           (setq from (line-beginning-position))
+          (prettytex-beamer--ancestors from)
           (goto-char from)
           (while (re-search-forward (rx (or "%" (seq "\\" (group (+ (in "a-zA-Z@")))))) to t)
             (let ((beg (match-beginning 0)) (name (or (match-string-no-properties 1) "%")))
@@ -777,6 +797,7 @@ The anchor may name a shared counter rather than the environment."
         keys))))
 
 (defun prettytex--structure-before-change (beg end)
+  (prettytex-beamer--before-change beg end)
   ;; A citation or a number hidden during editing has no overlay left
   ;; to invalidate on undo.  Positions in the saved text are valid again
   ;; when Emacs returns to that exact version.
@@ -843,6 +864,8 @@ The anchor may name a shared counter rather than the environment."
       (save-excursion
         (let ((from (progn (goto-char beg) (line-beginning-position)))
               (to (progn (goto-char end) (line-end-position))))
+          (when-let* ((range (prettytex-beamer--change-region from to)))
+            (setq from (car range) to (cdr range)))
           (prettytex--structure-discard from to)
           (jit-lock-refontify from to)
           ;; Proof marks can be added or removed anywhere in the body.

@@ -44,6 +44,22 @@
 (defvar prettytex-org-appearance-mode)
 (defvar-local prettytex-org--labels-ru nil)
 (defvar-local prettytex-org--label-class nil)
+(defvar-local prettytex-org--slides nil)
+
+(defun prettytex-org--slides-p ()
+  "Recognize a slide deck even before the export template is available."
+  (or (equal (plist-get prettytex--build-presentation :class) "beamer")
+      (plist-get prettytex--build-presentation :beamer)
+      (equal (bound-and-true-p prettytex-org--export-class) "beamer")
+      (save-match-data
+        (save-excursion
+          (goto-char (point-min))
+          (let ((case-fold-search t))
+            (cl-loop while (re-search-forward
+                            (rx bol (* blank) "#+" (or "startup" "latex_class") ":"
+                                (* nonl) symbol-start "beamer" symbol-end) nil t)
+                     thereis (eq (org-element-type (org-element-at-point)) 'keyword)))))))
+
 (defvar-local prettytex-org--revealed nil)
 (defvar-local prettytex-org--saved-emphasis nil)
 
@@ -294,6 +310,8 @@
                (memq type '(paragraph headline special-block keyword section)))
           (let ((ov (prettytex-org--appearance-mark beg next nil '(:height 0.50))))
             (overlay-put ov 'line-spacing 0)))
+         ;; A separate display replacement would keep an opened drawer hidden.
+         ((and prettytex-org--slides drawer (eq (org-element-type drawer) 'property-drawer)))
          ((or (and drawer (memq (if (eq (org-element-type drawer) 'drawer)
                                     'drawers 'properties) features))
               (and (memq 'comments features) (memq type '(comment comment-block)))
@@ -420,9 +438,12 @@
   (save-restriction
     (widen)
     (let ((ru (and (prettytex-org--russian-labels-p) t))
-          (class (plist-get prettytex--build-presentation :class)))
-      (unless (and (eq ru prettytex-org--labels-ru) (equal class prettytex-org--label-class))
-        (setq prettytex-org--labels-ru ru prettytex-org--label-class class)
+          (class (plist-get prettytex--build-presentation :class))
+          (slides (prettytex-org--slides-p)))
+      (unless (and (eq ru prettytex-org--labels-ru) (equal class prettytex-org--label-class)
+                   (eq slides prettytex-org--slides))
+        (setq prettytex-org--labels-ru ru prettytex-org--label-class class
+              prettytex-org--slides slides)
         (remove-overlays (point-min) (point-max) 'prettytex-org-appearance t)
         (remove-overlays (point-min) (point-max) 'prettytex-pseudocode t)
         (jit-lock-refontify)))))

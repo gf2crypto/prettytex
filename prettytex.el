@@ -11,6 +11,7 @@
 (autoload 'prettytex-report-unsupported "prettytex-org-preamble" nil t)
 (autoload 'prettytex-scan-preamble "prettytex-org-preamble" nil t)
 (autoload 'prettytex-toggle-preamble "prettytex-fold" nil t)
+(autoload 'prettytex-toggle-frame "prettytex-beamer" nil t)
 (autoload 'prettytex-register-environment "prettytex-environments")
 (autoload 'prettytex-register-text-command "prettytex-environments")
 (autoload 'prettytex-latex-appearance-mode "prettytex-latex-appearance" nil t)
@@ -70,7 +71,7 @@ Set to nil to use the shared setup options in Org as well as AUCTeX."
   "All compatible Org features.  Hidden tags take precedence over muted tags.")
 
 (defconst prettytex--latex-full-features
-  '(text headings metadata preamble environments lists references annotations graphics comments directives)
+  '(text headings metadata preamble environments beamer lists references annotations graphics comments directives)
   "All built-in LaTeX markup features.")
 
 (defvar-local prettytex-current-preset 'default

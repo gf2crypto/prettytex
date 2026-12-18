@@ -10,5 +10,5 @@ emacs -Q --batch -L . -l tests/prettytex-org-test.el -f ert-run-tests-batch-and-
 emacs -Q --batch -L . -L tools -L tests "$@" -l migration-test -f ert-run-tests-batch-and-exit
 exec emacs -Q --batch -L . -L tools -L tests "$@" \
     -l org-compat-test -l appearance-test -l workflow-test -l typography-test \
-    -l hybrid-test -l singleton-test -l baseline-test -l auctex-compat-test -l structure-test -l scale-test \
+    -l hybrid-test -l singleton-test -l baseline-test -l auctex-compat-test -l structure-test -l beamer-test -l scale-test \
     -f ert-run-tests-batch-and-exit
