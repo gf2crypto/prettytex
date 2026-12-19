@@ -8,6 +8,7 @@
 
 ;;; Code:
 (require 'prettytex-tex)
+(require 'prettytex-search)
 (require 'prettytex-parser)
 (require 'filenotify)
 
@@ -17,6 +18,7 @@
 
 (cl-defstruct prettytex--graph
   files problems (visits 0) (bytes 0) (steps 0) target paths presentation
+  build scopes (lookups (make-hash-table :test #'equal)) (probes 0)
   (labels (make-hash-table :test #'equal)))
 
 (defun prettytex--version (file)
@@ -82,7 +84,7 @@
                 (member (file-name-extension path) '("org" "setup" "inc")))
         (ignore-errors (expand-file-name path dir))))))
 
-(defun prettytex--load-node (graph file ancestors &optional org-reader)
+(defun prettytex--load-node (graph file ancestors &optional org-reader text)
   "Return (FILE . EVENTS) for one edge, bounding work even on acyclic graphs."
   (cond
    ((or (not file) (file-remote-p file)) (prettytex--problem graph 'nonlocal file))
@@ -91,8 +93,10 @@
     (prettytex--problem graph 'limit file))
    (t
     (condition-case nil
-        (let ((version (prettytex--version file)))
-          (setf (alist-get file (prettytex--graph-files graph) nil nil #'equal) version)
+        (let ((version (if text (list :generated (string-bytes text))
+                         (prettytex--version file))))
+          (unless text
+            (setf (alist-get file (prettytex--graph-files graph) nil nil #'equal) version))
           (cond
            ((not version)
             ;; Bare classes and packages may belong to the system TeX tree.
@@ -101,8 +105,50 @@
            ((or (> (cadr version) (* 4 1024 1024))
                 (> (cl-incf (prettytex--graph-bytes graph) (cadr version)) (* 16 1024 1024)))
             (prettytex--problem graph 'limit file))
-           (t (cons file (prettytex--read-events file version org-reader)))))
+           (t (cons file (if text (prettytex-tex-events text t)
+                           (prettytex--read-events file version org-reader))))))
       (file-error (prettytex--problem graph 'unreadable file))))))
+
+(defun prettytex--graph-watch (graph path)
+  "Track a selector or search directory without dating reference numbers."
+  (let ((entry (cons path (prettytex--version path))))
+    (cl-pushnew entry (plist-get (prettytex--graph-presentation graph) :recorder)
+                :test #'equal)))
+
+(defun prettytex--prepare-search (graph build)
+  (setf (prettytex--graph-build graph) build)
+  (when (prettytex-build-problem build)
+    (prettytex--problem graph 'build (prettytex-build-problem build)))
+  (dolist (path (prettytex-build-watch build))
+    (prettytex--graph-watch graph path))
+  (dolist (path (prettytex-build-inputs build))
+    (push (cons path (prettytex--version path)) (prettytex--graph-files graph)))
+  (when (prettytex--search-prepare build (lambda (path) (prettytex--graph-watch graph path)))
+    (prettytex--problem graph 'limit "TEXINPUTS")))
+
+(defun prettytex--search-input (graph dir name ext)
+  "Find a literal input, retaining earlier misses for dependency invalidation."
+  (when-let* ((direct (prettytex--local-path dir name ext)))
+    (if (or (prettytex--search-explicit-p name) (member ".." (split-string name "/")))
+        direct
+      (let* ((build (prettytex--graph-build graph))
+             (key (file-relative-name direct dir))
+             (cache (prettytex--graph-lookups graph)))
+        (or (gethash key cache)
+            (puthash
+             key (or (cdr (assoc key (prettytex-build-overrides build)))
+                     (cl-loop for base in (prettytex-build-directories build)
+                              for file = (expand-file-name key base)
+                              do (when (> (cl-incf (prettytex--graph-probes graph)) 4096)
+                                   (prettytex--problem graph 'limit "TEXINPUTS")
+                                   (throw 'limit nil))
+                              if (prettytex--version file) return file
+                              else do (push (list file) (prettytex--graph-files graph)))
+                     (prettytex--search-recorded build key)
+                     (prettytex--search-kpsewhich build key)
+                     (when-let* ((first (car (prettytex-build-directories build))))
+                       (expand-file-name key first)))
+             cache))))))
 
 (defvar prettytex--template-records nil
   "Verified local input names for an explicitly selected LaTeX job.")
@@ -174,11 +220,12 @@ Only a default declared with providecommand can vary between recorded jobs."
   "Apply NODE to BINDINGS in order.  DIR stays fixed throughout the build.
 Capture every visit to GRAPH's target, including the path of inclusion.
 Each visit records only positions at which effective definitions change."
+  (unless (prettytex--graph-build graph)
+    (prettytex--prepare-search graph (prettytex--build-resolve nil dir)))
   (let* ((file (car node))
          (path (cons file ancestors))
          (capture (and file (equal file (prettytex--graph-target graph))))
-         (points (when capture (list (cons 1 bindings))))
-         scopes)
+         (points (when capture (list (cons 1 bindings)))))
     (catch 'limit
       (dolist (event (cdr node))
         (when (> (cl-incf (prettytex--graph-steps graph)) 50000)
@@ -187,7 +234,7 @@ Each visit records only positions at which effective definitions change."
         (let ((old bindings) (pos (car event)))
           (pcase (cdr event)
             (`(presentation ,key ,value)
-             (unless (or scopes (and (eq key :class)
+             (unless (or (prettytex--graph-scopes graph) (and (eq key :class)
                                      (plist-get (prettytex--graph-presentation graph) :class)))
                (when (eq key :class)
                  (setf (plist-get (prettytex--graph-presentation graph) :class-file) file))
@@ -204,16 +251,20 @@ Each visit records only positions at which effective definitions change."
                (let ((labels (prettytex--graph-labels graph)))
                  (puthash key (if (gethash key labels) 'ambiguous (cons file pos)) labels))))
             (`(file ,name ,ext)
-             (if-let* ((child (or (prettytex--local-path dir name ext)
+             (if-let* ((child (or (prettytex--search-input graph dir name ext)
                                   (and (equal ext "tex")
                                        (prettytex--template-path graph dir name bindings)))))
-                 (when-let* ((data (prettytex--load-node graph child path)))
+                 (when-let* ((data (if (consp child)
+                                       (prettytex--load-node graph (car child) path nil (cdr child))
+                                     (prettytex--load-node graph child path))))
                    (setq bindings (prettytex--walk-tex graph data dir bindings path)))
                (prettytex--problem graph 'dynamic name)))
             (`(dynamic ,name) (prettytex--problem graph 'dynamic name))
-            (`(enter ,env) (push (cons env bindings) scopes))
+            ;; An environment may span several \input files.
+            (`(enter ,env) (push (cons env bindings) (prettytex--graph-scopes graph)))
             (`(leave ,env)
-             (if (equal (caar scopes) env) (setq bindings (cdr (pop scopes)))
+             (if (equal (caar (prettytex--graph-scopes graph)) env)
+                 (setq bindings (cdr (pop (prettytex--graph-scopes graph))))
                (prettytex--problem graph 'unbalanced file))))
           (when (and capture (not (eq bindings old)))
             (push (cons pos bindings) points)))))
@@ -302,6 +353,14 @@ Return (RULES SOURCES PROFILE).  A profile may replace a TeX convention."
 (defun prettytex--watch (files callback)
   "Notify CALLBACK only if a dependency of this buffer has changed."
   (prettytex--unwatch)
+  ;; A new project's selector and output directories may not exist yet.
+  ;; Watch the closest existing ancestor until the leaf can be watched.
+  (unless noninteractive
+    (dolist (dir (delete-dups (mapcar (lambda (item) (file-name-directory (car item))) files)))
+      (unless (or (file-remote-p dir) (file-directory-p dir))
+        (while (and dir (not (file-directory-p dir)))
+          (setq dir (file-name-directory (directory-file-name dir))))
+        (when dir (cl-pushnew (cons dir (prettytex--version dir)) files :test #'equal)))))
   (setq prettytex--watched-files files prettytex--watch-callback callback)
   (add-hook 'window-buffer-change-functions #'prettytex--schedule-check nil t)
   (add-hook 'kill-buffer-hook #'prettytex--unwatch nil t)

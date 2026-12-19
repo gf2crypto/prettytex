@@ -108,7 +108,8 @@ With nil, leave the original reference until a current build is available."
   "Recognize a literal aux_dir assignment without evaluating Perl."
   (with-temp-buffer
     (let ((case-fold-search nil))
-      (when (and (prettytex--aux-insert (expand-file-name ".latexmkrc" root) 65536)
+      (when (and (or (prettytex--aux-insert (expand-file-name ".latexmkrc" root) 65536)
+                     (prettytex--aux-insert (expand-file-name "latexmkrc" root) 65536))
                  (re-search-forward
                   (rx bol (* blank) "$aux_dir" (* blank) "=" (* blank)
                       (group (any "'\"")) (group (+ (or alnum (any " _./-")))) (backref 1)
@@ -142,22 +143,24 @@ With nil, leave the original reference until a current build is available."
 
 (defun prettytex--aux-locate (master)
   "Return the main AUX for MASTER, including its expected path before a build."
-  (let* ((root (file-name-directory master))
-         (name (concat (file-name-base master) ".aux"))
+  (let* ((root (prettytex-build-directory prettytex-current-build))
+         (name (concat (prettytex-build-jobname prettytex-current-build) ".aux"))
          (adjacent (expand-file-name name root))
          (choice (cdr prettytex--aux-choice))
          (dir (unless choice (or (bound-and-true-p TeX-output-dir)
+                                 (prettytex-build-aux-dir prettytex-current-build)
                                  (plist-get prettytex--build-presentation :template-dir)
                                  (prettytex--aux-latexmk-dir root)))))
     (cond
      ((or dir choice)
       (let ((file (or choice (expand-file-name name (expand-file-name dir root)))))
-        (if (or (file-remote-p file) (not (file-in-directory-p file root)))
-            (progn (setq prettytex--aux-problem "AUX outside the master directory") nil)
+        (if (or (file-remote-p file) (not (file-in-directory-p file (prettytex--build-root master))))
+            (progn (setq prettytex--aux-problem "AUX outside the build root") nil)
           ;; Watch creation of a not-yet-existing output directory.
           (let ((parent (file-name-directory file)))
             (unless (file-directory-p parent)
-              (while (and (not (equal parent root)) (not (file-directory-p parent)))
+              (while (and (not (equal parent (prettytex--build-root master)))
+                          (not (file-directory-p parent)))
                 (setq parent (file-name-directory (directory-file-name parent))))
               (prettytex--aux-watch parent)))
           file)))
@@ -186,8 +189,9 @@ With a prefix argument or nil FILE, resume automatic lookup."
     (when file
       (setq file (expand-file-name file root))
       (unless (and (not (file-remote-p file)) (string-suffix-p ".aux" file)
-                   (file-in-directory-p file root) (file-regular-p file))
-        (user-error "Expected a local .aux file under %s" root)))
+                   (file-in-directory-p file (prettytex--build-root prettytex-current-master))
+                   (file-regular-p file))
+        (user-error "Expected a local .aux file under %s" (prettytex--build-root prettytex-current-master))))
     (setq prettytex--aux-choice (and file (cons prettytex-current-master file)))
     (prettytex--master-update-outputs)
     (message "%s" (prettytex--describe-presentation))))
@@ -198,34 +202,11 @@ With a prefix argument or nil FILE, resume automatic lookup."
               (parts (prettytex--template-parts (cdr problem))))
     (length= (prettytex--template-matches parts paths) 1)))
 
-(defun prettytex--aux-recorder-paths (master main)
-  "Return local input names only for a recorder matching MASTER and MAIN."
-  (let* ((root (file-name-directory master))
-         (fls (concat (file-name-sans-extension main) ".fls"))
-         (case-fold-search nil)
-         paths output)
-    (with-temp-buffer
-      (when (and (prettytex--aux-insert fls (* 1024 1024))
-                 (looking-at (rx "PWD " (group (+ nonl)) eol))
-                 (equal (file-name-as-directory (match-string 1)) root))
-        (while (re-search-forward
-                (rx bol (group (or "INPUT" "OUTPUT")) " " (? "./")
-                    (group (+ (or alnum (any " _./-"))) "."
-                           (or "tex" "sty" "cls" "tikz" "aux")) eol) nil t)
-          (let ((kind (match-string 1)) (name (match-string 2)))
-            (unless (or (file-name-absolute-p name) (member ".." (split-string name "/")))
-              (if (equal kind "OUTPUT")
-                  (when (equal (expand-file-name name root) main) (setq output t))
-                (unless (string-suffix-p ".aux" name) (push name paths))))))
-        (setq paths (delete-dups paths))
-        (when (and output (member (file-name-nondirectory master) paths)
-                   (<= (length paths) 256))
-          paths)))))
-
 (defun prettytex--aux-recorded-inputs (main problems inputs)
   "Check template choices against MAIN and date numbers using recorded inputs."
-  (let* ((root (file-name-directory prettytex-current-master))
-         (paths (prettytex--aux-recorder-paths prettytex-current-master main))
+  (let* ((root (prettytex-build-directory prettytex-current-build))
+         (paths (mapcar (lambda (path) (file-relative-name path root))
+                        (prettytex--read-recorder prettytex-current-build main #'prettytex--aux-watch)))
          (case-fold-search nil))
     (when (and paths
                (cl-every (lambda (name) (member name paths))
@@ -236,7 +217,7 @@ With a prefix argument or nil FILE, resume automatic lookup."
         (dolist (name paths)
           (let ((path (expand-file-name name root)))
             (unless (assoc path inputs)
-              (unless (and (file-in-directory-p path root) (prettytex--aux-watch path))
+              (unless (prettytex--aux-watch path)
                 (throw 'missing nil))
               (push (car prettytex--aux-watches) inputs))))
         inputs))))
@@ -353,6 +334,17 @@ Keep the printed number, never the page or the Hyperref destination."
                                       (prettytex--aux-recorded-inputs
                                        prettytex--aux-file problems inputs))))
             (setq prettytex--aux-problem (format "unresolved inputs for %s" prettytex--aux-file))))
+        ;; A user can point two masters at the same output directory.
+        ;; Do not display another master's labels just because the job
+        ;; names and even some label names coincide.
+        (when (and (not prettytex--aux-problem)
+                   (not (prettytex-build-recorded prettytex-current-build))
+                   (file-exists-p prettytex--aux-file)
+                   (let ((fls (concat (file-name-sans-extension prettytex--aux-file) ".fls")))
+                     (and (prettytex--aux-watch fls)
+                          (not (prettytex--read-recorder prettytex-current-build
+                                                         prettytex--aux-file #'ignore)))))
+          (setq prettytex--aux-problem (format "unverified recorder for %s" prettytex--aux-file)))
         (unless prettytex--aux-problem
           (setq prettytex--aux-watches
                 (nconc (prettytex--aux-load prettytex--aux-file inputs key)
@@ -362,7 +354,7 @@ Keep the printed number, never the page or the Hyperref destination."
 (defun prettytex--aux-load (main inputs key)
   "Read MAIN and related outputs for INPUTS.  Retain old data only for KEY."
   (let* ((base (file-name-sans-extension main))
-         (source-dir (file-name-directory prettytex-current-master))
+         (source-dir (prettytex-build-bib-directory prettytex-current-build))
          (root (file-name-directory main))
          (log (concat base ".log"))
          (queue (list main))

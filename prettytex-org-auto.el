@@ -141,7 +141,8 @@
 (defun prettytex-org--commit-job (job)
   "Publish complete rules and dependency metadata in one step."
   (let* ((graph (prettytex-org--job-graph job))
-         (files (prettytex--graph-files graph))
+         (files (append (plist-get (prettytex--graph-presentation graph) :recorder)
+                        (prettytex--graph-files graph)))
          (changed (not (equal prettytex-org--dependencies files)))
          (old prettytex--auto-rules)
          (environment (prettytex--materialize (prettytex-org--job-bindings job)

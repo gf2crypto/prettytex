@@ -20,8 +20,9 @@
 (defvar-local prettytex--master-choice nil)
 (defvar-local prettytex--aux-choice nil
   "Explicit (MASTER . AUX) choice for this buffer.")
-(declare-function prettytex--aux-recorder-paths "prettytex-references" (master main))
-(defvar prettytex--aux-watches)
+(defvar prettytex--discovered-aux nil
+  "One (MASTER . AUX) found by the reference reader after the first pass.")
+(defvar prettytex--aux-file)
 (defvar-local prettytex--last-master-input nil)
 (defvar-local prettytex--master-paths nil)
 (defvar-local prettytex--master-timer nil)
@@ -40,7 +41,8 @@
           (if (and (memq value '(nil shared)) (bound-and-true-p TeX-transient-master))
               TeX-transient-master
             value)
-          (bound-and-true-p TeX-output-dir))))
+          (bound-and-true-p TeX-output-dir) (getenv "TEXINPUTS")
+          prettytex-build-resolvers prettytex-kpsewhich-roots)))
 
 (defun prettytex--master-name (name)
   (when (and (stringp name) (not (string-empty-p name))
@@ -50,10 +52,15 @@
                         default-directory))))
 
 (defun prettytex--master-document-p (node)
-  (cl-some (lambda (ev)
-             (or (equal (cdr ev) '(enter "document"))
-                 (and (eq (cadr ev) 'file) (equal (nth 3 ev) "cls"))))
-           (cdr node)))
+  (or (cl-some (lambda (ev)
+                 (or (equal (cdr ev) '(enter "document"))
+                     (and (eq (cadr ev) 'file) (equal (nth 3 ev) "cls"))))
+               (cdr node))
+      ;; Some masters get their class and document environment from an input.
+      (and (stringp (car node))
+           (cl-find 'file (cdr node) :key #'cadr)
+           (ignore-errors
+             (run-hook-with-args-until-success 'prettytex-build-resolvers (car node))))))
 
 (defun prettytex--master-neighbors (target)
   "Search locally, without running a project backend or walking subtrees."
@@ -76,18 +83,34 @@
 
 (defun prettytex--master-visit (graph node)
   (let* ((master (car node))
+         (file (and (stringp master) master))
+         (build (condition-case err
+                    (prettytex--build-resolve file default-directory)
+                  (error
+                   (prettytex--problem graph 'build (error-message-string err))
+                   (let (prettytex-build-resolvers)
+                     (prettytex--build-resolve file default-directory)))))
+         (dir (prettytex-build-directory build))
          (job (and (equal master (car prettytex--aux-choice)) (cdr prettytex--aux-choice)))
-         (prettytex--aux-watches nil)
+         (output (or (bound-and-true-p TeX-output-dir)
+                     (prettytex-build-aux-dir build) dir))
+         (aux (and file
+                   (or job (and (equal file (car prettytex--discovered-aux))
+                                (cdr prettytex--discovered-aux))
+                       (expand-file-name (concat (prettytex-build-jobname build) ".aux")
+                                         (expand-file-name output dir)))))
+         (records (and aux (not (file-remote-p aux))
+                       (file-in-directory-p aux (prettytex-build-root build))
+                       (prettytex--read-recorder build aux
+                         (lambda (path) (prettytex--graph-watch graph path)))))
          (prettytex--template-records
-          (and job (ignore-errors (prettytex--aux-recorder-paths master job)))))
-    (prettytex--walk-tex graph node
-                         (if (stringp master) (file-name-directory master) default-directory)
-                         nil)
+          (and job (mapcar (lambda (path) (file-relative-name path dir)) records))))
+    (setf (prettytex-build-recorded build) records)
+    (prettytex--prepare-search graph build)
+    (prettytex--walk-tex graph node dir nil)
     ;; The recorder is an output.  Its timestamp must not date the AUX.
-    (when (and job (or (plist-get (prettytex--graph-presentation graph) :templates)
-                       (assq 'dynamic (prettytex--graph-problems graph))))
-      (setf (plist-get (prettytex--graph-presentation graph) :template-aux) job
-            (plist-get (prettytex--graph-presentation graph) :recorder) prettytex--aux-watches))))
+    (when job
+      (setf (plist-get (prettytex--graph-presentation graph) :template-aux) job))))
 
 (defun prettytex--master-discover (graph file)
   "Keep only verified paths to FILE, with a shared budget for all candidates."
@@ -111,6 +134,7 @@
             (throw 'limit nil))
           (when (prettytex--graph-paths trial)
             (push candidate candidates)
+            (setf (prettytex--graph-build graph) (prettytex--graph-build trial))
             ;; Used only when exactly one candidate survives discovery.
             (setf (prettytex--graph-labels graph) (prettytex--graph-labels trial))
             (setf (prettytex--graph-presentation graph) (prettytex--graph-presentation trial))
@@ -212,13 +236,21 @@
 
 (defun prettytex--master-watch ()
   "Watch inputs and any additional outputs used by the structure mode."
-  (prettytex--watch
-   (append (plist-get prettytex--build-presentation :recorder)
-           (when prettytex--build-files-function
-             (funcall prettytex--build-files-function prettytex--master-files))
-           (prettytex--master-dependencies))
-   (if prettytex--build-files-function (lambda () (prettytex--master-update-outputs t))
-     #'prettytex--master-rebuild)))
+  (let* ((outputs (when prettytex--build-files-function
+                    (funcall prettytex--build-files-function prettytex--master-files)))
+         (watched (plist-get prettytex--build-presentation :recorder))
+         (aux (and prettytex--build-files-function prettytex--aux-file))
+         (fls (and aux (concat (file-name-sans-extension aux) ".fls"))))
+    ;; Only after walking the source do we know if a unique subdirectory
+    ;; or a literal latexmk setting supplies a different output location.
+    (if (and fls (not prettytex--discovered-aux) (not (assoc fls watched))
+             (assq 'missing prettytex-build-diagnostics) (file-regular-p fls))
+        (let ((prettytex--discovered-aux (cons prettytex-current-master aux)))
+          (prettytex--master-rebuild))
+      (prettytex--watch
+       (append watched outputs (prettytex--master-dependencies))
+       (if prettytex--build-files-function (lambda () (prettytex--master-update-outputs t))
+         #'prettytex--master-rebuild)))))
 
 (defun prettytex--master-watched-files ()
   "Return watched file versions without directory timestamps.
@@ -260,6 +292,8 @@ When NOTIFIED by a watch, ignore directory changes that leave the same files."
         (let* ((input (prettytex--master-input))
                (graph (prettytex--master-resolve input)))
           (setq prettytex--last-master-input input
+                prettytex-current-build
+                (and prettytex-current-master (prettytex--graph-build graph))
                 prettytex--build-presentation
                 (when (and (prettytex--graph-paths graph) (not (cdr prettytex-master-candidates)))
                   (prettytex--graph-presentation graph))
@@ -387,7 +421,7 @@ Keep that request intact and check other files independently."
   (setq prettytex--master-timer nil prettytex--master-paths nil prettytex--master-files nil
         prettytex--master-labels nil prettytex--build-presentation nil
         prettytex--environment-function nil prettytex--environments nil
-        prettytex-current-master nil prettytex-master-candidates nil
+        prettytex-current-master nil prettytex-current-build nil prettytex-master-candidates nil
         prettytex-build-diagnostics nil))
 
 (defun prettytex--read-master ()
@@ -421,7 +455,6 @@ With a prefix, or with nil for FILE, return to automatic selection."
 (defvar prettytex-org-appearance-features)
 (defvar prettytex-block-start)
 (defvar prettytex--references)
-(defvar prettytex--aux-file)
 (defvar prettytex--aux-problem)
 (defvar prettytex--reference-previous)
 (defvar prettytex-show-previous-numbers)
@@ -464,6 +497,7 @@ With a prefix, or with nil for FILE, return to automatic selection."
                   (if (bound-and-true-p prettytex-latex-mode)
                       "No unique main file" (or buffer-file-name "current buffer"))))
         (paths prettytex--master-paths)
+        (context (prettytex--build-description prettytex-current-build))
         (presentation (prettytex--describe-presentation))
         (class (plist-get prettytex--build-presentation :class))
         (class-file (plist-get prettytex--build-presentation :class-file))
@@ -472,6 +506,7 @@ With a prefix, or with nil for FILE, return to automatic selection."
         (problems prettytex-build-diagnostics))
     (with-output-to-temp-buffer "*PrettyTeX build*"
       (princ (format "Main file: %s\nNotation: %s\n" main profile))
+      (when context (princ context))
       (when class
         (princ (format "Document class: %s%s\n" class
                        (if (stringp class-file) (concat " in " class-file) ""))))

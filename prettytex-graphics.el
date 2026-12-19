@@ -49,7 +49,7 @@
              prettytex-current-master (length= prettytex--master-paths 1)
              (equal prettytex--last-master-input (prettytex--master-input)))
     (catch 'unsupported
-      (let* ((root (file-name-directory prettytex-current-master))
+      (let* ((root (prettytex-build-directory prettytex-current-build))
              (points (cdar prettytex--master-paths))
              (bindings (cdr (aref points (prettytex--checkpoint points pos))))
              (paths (assoc '(graphics . "graphicspath") bindings))
@@ -68,6 +68,16 @@
            (cl-loop for ext in suffixes append
                     (cl-loop for dir in dirs
                              collect (prettytex--graphic-path dir (concat name ext))))))))))
+
+(defun prettytex--graphic-inputs (name pos)
+  "Search each graphicx candidate through the same paths as TeX inputs."
+  (let* ((build prettytex-current-build)
+         (dir (and build (prettytex-build-directory build)))
+         (dirs (and build (prettytex-build-directories build))))
+    (cl-loop for candidate in (prettytex--graphic-candidates name pos)
+             for relative = (substring candidate (length dir))
+             append (if (prettytex--search-explicit-p name) (list candidate)
+                      (mapcar (lambda (path) (expand-file-name relative path)) dirs)))))
 
 (defun prettytex--graphic-options (text)
   "Return a sizing rule for TEXT.  Never silently discard a transformation."
@@ -218,10 +228,14 @@ On kqueue one write can report both attribute-changed and changed."
 
 (defun prettytex--graphic-install (beg end rule files)
   "Install a reversible picture or track a missing file for later creation."
-  (let ((root (file-name-directory prettytex-current-master)) watched selected)
+  (let ((roots (cons (prettytex-build-directory prettytex-current-build)
+                     (prettytex-build-directories prettytex-current-build)))
+        watched selected)
     (while (and files (not selected))
       (let ((file (pop files)))
-        (unless (file-in-directory-p file root) (throw 'unsupported nil))
+        (unless (seq-some (lambda (root) (and (string-prefix-p root file)
+                                              (file-in-directory-p file root))) roots)
+          (throw 'unsupported nil))
         (push file watched)
         (when (file-exists-p file) (setq selected file))))
     (when-let* ((watched) (owner (prettytex--structure-owner beg end "includegraphics")))
@@ -257,7 +271,7 @@ On kqueue one write can report both attribute-changed and changed."
                         (rule (prettytex--graphic-options options))
                         (bounds (prettytex--structure-group))
                         (name (buffer-substring-no-properties (car bounds) (cdr bounds)))
-                        (files (prettytex--graphic-candidates name beg)))
+                        (files (prettytex--graphic-inputs name beg)))
               (prettytex--graphic-install beg (point) rule files)))
         (error nil)))))
 

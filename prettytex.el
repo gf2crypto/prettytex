@@ -5,6 +5,9 @@
 
 ;;; Code:
 (require 'prettytex-hybrid)
+(require 'prettytex-build)
+(autoload 'prettytex-paper-resolve "prettytex-paper")
+(add-hook 'prettytex-build-resolvers #'prettytex-paper-resolve 90)
 (autoload 'prettytex-org-mode "prettytex-org" nil t)
 (autoload 'prettytex-org-appearance-mode "prettytex-org-appearance" nil t)
 (autoload 'prettytex-org-toggle-appearance-feature "prettytex-org-appearance" nil t)

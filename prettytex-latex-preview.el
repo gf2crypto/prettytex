@@ -16,7 +16,11 @@
              (not (file-remote-p prettytex-current-master))
              (length= prettytex--master-paths 1)
              (equal prettytex--last-master-input (prettytex--master-input)))
-    prettytex-current-master))
+    (list prettytex-current-master
+          (prettytex-build-name prettytex-current-build)
+          (prettytex-build-directory prettytex-current-build)
+          (prettytex-build-aux-dir prettytex-current-build)
+          (prettytex-build-texinputs prettytex-current-build))))
 
 (defun prettytex-latex--read-header ()
   "Read only the selected preamble, without visiting a file or running hooks."
@@ -38,8 +42,9 @@
              (node (cons file (prettytex-tex-events header t)))
              (prettytex-preamble-profile nil)
              (prettytex--auto-rules nil)
-             (bindings (prettytex--walk-tex (make-prettytex--graph) node
-                                            (file-name-directory file) nil)))
+             (bindings (prettytex--walk-tex
+                        (make-prettytex--graph :build prettytex-current-build) node
+                        (prettytex-build-directory prettytex-current-build) nil)))
         (cons header bindings)))))
 
 (defun prettytex-latex--preview-prepare (raw)
@@ -51,7 +56,9 @@
                ;; The isolated preamble cannot reproduce local redefinitions
                ;; in the body or on the path from the master to this file.
                (equal (cdr header) (cdr (aref points (prettytex--checkpoint points (point))))))
-      (list (car header) raw (file-name-directory prettytex-current-master)
+      (list (car header) raw (mapconcat #'identity
+                                        (prettytex-build-directories prettytex-current-build)
+                                        path-separator)
             ;; Rasterize at higher resolution, then fit to the actual body font.
             (list (* 3.0 prettytex-scale)
                   (cons (round (/ (* 25.4 (display-pixel-width)) (max 1 (display-mm-width))))
@@ -158,7 +165,7 @@
          (begin (1+ (length header)))
          compiler converter dpi digit)
     (setenv "TEXINPUTS" (concat (expand-file-name "latex" (file-name-directory (locate-library "preview")))
-                                ":" (nth 2 data) ":"))
+                                path-separator (nth 2 data) path-separator))
     (write-region (concat header region "\n\\end{document}\n") nil master nil 'silent)
     (with-current-buffer (find-file-noselect master)
       (unless (derived-mode-p 'LaTeX-mode) (LaTeX-mode))
