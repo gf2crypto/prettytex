@@ -204,6 +204,30 @@
       (should (equal (prettytex-test-markup 'ref) '("↺7")))
       (should-not (buffer-modified-p)))))
 
+(ert-deftest prettytex-build-paper-shared-vendor ()
+  (prettytex-test-project
+    (prettytex-test--named-paper)
+    (prettytex-test--write "vendor/custom/tex/own.cls"
+      "\\LoadClass{article}\\RequirePackage{shareddefs}")
+    (prettytex-test--write "vendor/common/styles/shareddefs.sty" "\\def\\Symbol{V}")
+    (dolist (name '("Local_A" "another"))
+      (prettytex-test--write (concat "preambles/" name "/preamble.tex")
+        "\\documentclass{own}"))
+    (with-current-buffer (prettytex-test--open "sections/body.tex")
+      (should (equal (prettytex-test--strings (current-buffer)) '("SV")))
+      (prettytex-test--write "build/active-template" "another\n")
+      (prettytex--check-files (current-buffer))
+      (should (equal (prettytex-build-name prettytex-current-build) "paper / another"))
+      (should (equal (prettytex-test--strings (current-buffer)) '("SV")))
+      (prettytex-test--write "vendor/common/styles/shareddefs.sty" "\\def\\Symbol{W}")
+      (prettytex--check-files (current-buffer))
+      (should (equal (prettytex-test--strings (current-buffer)) '("SW")))
+      (prettytex-test--write "build/active-template" "first\n")
+      (prettytex--check-files (current-buffer))
+      (should-not (string-search "vendor/" (prettytex-build-texinputs prettytex-current-build)))
+      (should (equal (prettytex-test--strings (current-buffer)) '("SA")))
+      (should-not (buffer-modified-p)))))
+
 (ert-deftest prettytex-build-paper-named-master-boundaries ()
   (prettytex-test-project
     (prettytex-test--named-paper)

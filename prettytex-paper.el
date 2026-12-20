@@ -72,23 +72,22 @@ particular, changing notation need not rewrite the end of the document."
   (let* ((out (expand-file-name (concat "build/" name "/") root))
          (front (expand-file-name "preambles/front.tex" root))
          (back (expand-file-name "preambles/back.tex" root))
-         (classes (expand-file-name "vendor/cmcmsuthesis-latexstyles/cmcmsuthesis/" root))
-         (paths (list "." out root (concat (file-name-directory preamble) "/"))))
+         (vendor (expand-file-name "vendor/" root)))
     (if (not (and (file-in-directory-p out root)
+                  (not (file-symlink-p (directory-file-name vendor)))
                   (cl-every (lambda (path) (and (file-in-directory-p path root)
                                                 (file-regular-p path)))
                             (list preamble front back))))
         (setf (prettytex-build-problem build) "Incomplete or invalid author preamble")
-      ;; The generator just prefixes front.tex with one input.  Follow
-      ;; the sources directly so edits are visible before running LaTeX.
+      ;; Match latexmkrc, including the recursive tree before the first
+      ;; compilation.  Keep it out of journal and slide builds.
       (setf (prettytex-build-engine build) "xelatex"
             (prettytex-build-aux-dir build) out
             (prettytex-build-texinputs build)
             (mapconcat #'identity
-                       (append paths (when (and (file-directory-p classes)
-                                                (file-in-directory-p classes root))
-                                       (list classes))
-                               (list (or (getenv "TEXINPUTS") "") "")) path-separator)
+                       (list "." out root (concat (file-name-directory preamble) "/")
+                             (concat vendor "/") (or (getenv "TEXINPUTS") "") "")
+                       path-separator)
             (prettytex-build-overrides build)
             (list (cons "paper-front.tex"
                         (cons (expand-file-name "paper-front.tex" out)
