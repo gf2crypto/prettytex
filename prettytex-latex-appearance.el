@@ -99,10 +99,21 @@
   (dolist (part (overlay-get owner 'prettytex-parts)) (delete-overlay part))
   (delete-overlay owner))
 
-(defun prettytex--structure-discard (beg end)
-  "Retire whole commands even when a fold only covers one delimiter."
+(defun prettytex--unchanged-item-p (ov edit)
+  "Whether EDIT is in the body following the item marker OV."
+  (and (equal (overlay-get ov 'prettytex-structure) "item")
+       (< (overlay-end ov) edit)
+       (save-excursion
+         (goto-char (overlay-end ov))
+         ;; Inserting or exposing a bracket after spaces can add a label.
+         (not (looking-at-p "[ \t]*\\[")))))
+
+(defun prettytex--structure-discard (beg end &optional edit)
+  "Retire whole commands even when a fold only covers one delimiter.
+For a line edit at EDIT, retain an unchanged item marker before it."
   (dolist (ov (overlays-in beg end))
-    (when (and (overlay-buffer ov) (overlay-get ov 'prettytex-structure))
+    (when (and (overlay-buffer ov) (overlay-get ov 'prettytex-structure)
+               (not (and edit (prettytex--unchanged-item-p ov edit))))
       (jit-lock-refontify (overlay-start ov) (overlay-end ov))
       (prettytex--structure-drop ov))))
 
@@ -860,11 +871,12 @@ The anchor may name a shared counter rather than the environment."
   (when (memq prettytex-display '(pretty hybrid))
     (save-match-data
       (save-excursion
-        (let ((from (progn (goto-char beg) (line-beginning-position)))
-              (to (progn (goto-char end) (line-end-position))))
-          (when-let* ((range (prettytex-beamer--change-region from to)))
+        (let* ((from (progn (goto-char beg) (line-beginning-position)))
+               (to (progn (goto-char end) (line-end-position)))
+               (range (prettytex-beamer--change-region from to)))
+          (when range
             (setq from (car range) to (cdr range)))
-          (prettytex--structure-discard from to)
+          (prettytex--structure-discard from to (unless range beg))
           (jit-lock-refontify from to)
           ;; Proof marks can be added or removed anywhere in the body.
           (when (or prettytex--proof-dirty (prettytex--proof-edit-p beg end))

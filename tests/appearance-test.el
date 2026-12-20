@@ -137,6 +137,25 @@
           (should-not (get-char-property start 'line-prefix))
           (should (equal source (buffer-string))))))))
 
+(ert-deftest prettytex-org-list-typing-in-block ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "#+begin_theorem\n- One\n- Two\n#+end_theorem\n")
+    (goto-char 1)
+    (search-forward "One")
+    (setq-local prettytex-org-appearance-features '(blocks metadata prose))
+    (prettytex-org-appearance-mode 1)
+    (jit-lock-fontify-now)
+    (let ((title (get-char-property 1 'display)))
+      (should title)
+      (insert "x")
+      (should (equal title (get-char-property 1 'display)))
+      (should (get-char-property (point) 'line-prefix))
+      (should (equal "" (get-char-property (1- (point-max)) 'display)))
+      (delete-char -1)
+      (jit-lock-fontify-now)
+      (should (equal title (get-char-property 1 'display))))))
+
 (ert-deftest prettytex-block-explicit-language-wins ()
   (with-temp-buffer
     (org-mode)

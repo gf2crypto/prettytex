@@ -113,12 +113,15 @@
                 (goto-char beg)
                 (beginning-of-line)
                 (re-search-forward (rx (or "\\documentclass" "\\begin{document}" "#+")) limit t)))))
-    (when (and prettytex--fold-region
+    (when (and prettytex--fold-region (not prettytex--fold-open)
                (< beg (nth 1 prettytex--fold-region))
                (not (cl-some (lambda (range) (<= (car range) beg (1- (cdr range))))
                              (nth 3 prettytex--fold-region))))
-      (setq prettytex--fold-open t))
-    (prettytex--fold-clear)
+      ;; An edit inside hidden settings must reveal the source immediately.
+      (setq prettytex--fold-open t)
+      (prettytex--fold-clear))
+    ;; Overlays follow edits.  Keep the header, TAB binding and line prefix
+    ;; in place until the next JIT pass replaces them together.
     (setq prettytex--fold-region nil prettytex--fold-dirty t)))
 
 (defun prettytex--fold-search ()

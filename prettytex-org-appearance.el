@@ -350,7 +350,11 @@
                          (org-element-lineage (org-element-at-point) 'special-block t)))
              (to (or (and block (org-element-property :end block))
                      (min (point-max) (1+ (line-end-position))))))
-        (remove-overlays from to 'prettytex-org-appearance t)
+        ;; JIT replaces the surrounding lines together.  Until then keep
+        ;; their height and the block border, but never hide inserted text.
+        (dolist (ov (overlays-in beg end))
+          (when (overlay-get ov 'prettytex-org-label)
+            (delete-overlay ov)))
         (jit-lock-refontify from to)))))
 
 (defun prettytex-org--refresh-block-rules ()
