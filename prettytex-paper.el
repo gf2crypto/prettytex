@@ -33,7 +33,7 @@
                                       (* blank) (any "=:") (* blank) (group (* nonl))) line))
         (push (cons (match-string 1 line) (string-trim-right (match-string 2 line))) values))))))
 
-(defun prettytex-paper--parts (root preamble wrapper fragment packages tex-metadata)
+(defun prettytex-paper--parts (root preamble wrapper fragment nested)
   "Split the source template at the body marker without expanding metadata."
   (when-let* ((text (prettytex-paper--text preamble root))
               (source (if wrapper
@@ -43,14 +43,15 @@
                                       ((string-search tag outer)))
                             (string-replace tag text outer))
                         text))
-              (parts (split-string source "@@body@@" nil))
+              (body (regexp-quote "\\input{manuscript-body.tex}"))
+              (parts (split-string source body nil))
               ((length= parts 2))
-              (notation (concat (when tex-metadata "\\input{metadata.tex}\n")
-                                (when packages "\\input{preambles/packages.tex}\n")
-                                "\\input{notation.tex}")))
-    ;; Read notation as a dependency at its original insertion point.
-    (list (cons "paper-front.tex"
-                (cons preamble (string-replace "@@notation@@" notation (car parts))))
+              (head (if nested
+                        (string-replace "\\input{metadata.tex}"
+                                        "\\input{../../metadata.tex}\n\\input{metadata.tex}"
+                                        (car parts))
+                      (car parts))))
+    (list (cons "paper-front.tex" (cons preamble head))
           (cons "paper-back.tex" (cons preamble (cadr parts))))))
 
 (defun prettytex-paper--fresh-p (files aux inputs)
@@ -68,7 +69,7 @@ particular, changing notation need not rewrite the end of the document."
 (defconst prettytex-paper--identifier
   (rx bos (in "a-zA-Z0-9") (* (in "a-zA-Z0-9_-")) eos))
 
-(defun prettytex-paper--author (build root name preamble tex-metadata)
+(defun prettytex-paper--author (build root name preamble)
   "Describe an article using PREAMBLE and the shared author fragments."
   (let* ((out (expand-file-name (concat "build/" name "/") root))
          (front (expand-file-name "preambles/front.tex" root))
@@ -93,19 +94,17 @@ particular, changing notation need not rewrite the end of the document."
             (list (cons "paper-front.tex"
                         (cons (expand-file-name "paper-front.tex" out)
                               (concat "\\input{preambles/" name "/preamble.tex}\n"
-                                      (when tex-metadata "\\input{metadata.tex}\n")
                                       "\\input{preambles/front.tex}\n")))
                   (cons "paper-back.tex" back))))))
 
-(defun prettytex-paper--build (master root doc settings)
+(defun prettytex-paper--build (master root doc default)
   (let* ((dir (file-name-directory master))
          (active (expand-file-name "build/active-template" dir))
-         (metadata (expand-file-name "metadata.ini" dir))
+         (metadata (expand-file-name "metadata.tex" dir))
          (templates (expand-file-name "templates/" root))
          (name (if (file-exists-p active)
                    (string-trim (or (prettytex-paper--text active root) ""))
-                 (or (cdr (assoc "template" (prettytex-paper--settings metadata "document" root)))
-                     "draft")))
+                 default))
          (type (cond ((equal doc "paper") "article")
                      ((string-prefix-p "slides/" doc) "slides")
                      (t "abstract")))
@@ -113,21 +112,21 @@ particular, changing notation need not rewrite the end of the document."
          (local (and (equal type "article")
                      (string-match-p prettytex-paper--identifier name)
                      (expand-file-name (concat "preambles/" name "/preamble.tex") root)))
-         (tex-metadata (member (downcase (or (cdr (assoc "tex_metadata" settings)) ""))
-                               '("yes" "1" "on" "true")))
-         (extra (expand-file-name "metadata.tex" root))
+         (support (expand-file-name "common/paper-data.tex" templates))
          (build (make-prettytex-build
                  :root root :bib-directory root :name (concat doc " / " name) :watch (list active)
-                 :inputs (delete-dups (list metadata (expand-file-name "metadata.ini" root))))))
-    (when (or tex-metadata (file-regular-p extra))
-      (push extra (prettytex-build-inputs build)))
+                 :inputs (delete-dups (list metadata (expand-file-name "metadata.tex" root))))))
+    (when (file-regular-p support)
+      (push support (prettytex-build-inputs build)))
     (cond
      ((and local (file-regular-p local))
       (let ((other (expand-file-name (concat name "/preamble.tex") templates)))
         (push other (prettytex-build-watch build))
         (if (file-regular-p other)
             (setf (prettytex-build-problem build) "Duplicate local and journal template")
-          (prettytex-paper--author build root name local tex-metadata))))
+          (prettytex-paper--author build root name local)
+          (when (file-regular-p support)
+            (push (cons "paper-data.tex" support) (prettytex-build-overrides build))))))
      ((not (string-match-p (rx bos (in "a-z0-9") (* (in "a-z0-9-")) eos) name))
       (setf (prettytex-build-problem build) "Invalid template name"))
      (t
@@ -138,8 +137,6 @@ particular, changing notation need not rewrite the end of the document."
              (cfg (prettytex-paper--settings profile "build" root))
              (preamble (expand-file-name "preamble.tex" base))
              (notation (expand-file-name "notation.tex" root))
-             (packages (and (equal type "article")
-                            (expand-file-name "preambles/packages.tex" root)))
              (journal-bib (expand-file-name "journal-references.bib" out))
              (wrapper (when-let* ((file (cdr (assoc "wrapper" cfg)))
                                    ((string-match-p (rx bos (+ (in "a-zA-Z0-9_-")) ".tex" eos) file)))
@@ -150,9 +147,8 @@ particular, changing notation need not rewrite the end of the document."
                               (prettytex-build-inputs build)))
              assets)
         (when local (push local (prettytex-build-watch build)))
-        (if (and packages (file-regular-p packages))
-            (push packages sources)
-          (setq packages nil))
+        (when (file-regular-p support)
+          (push (cons "paper-data.tex" support) assets))
         (push journal-bib (prettytex-build-watch build))
         (when (and (file-in-directory-p journal-bib root) (file-regular-p journal-bib))
           (setf (prettytex-build-bib-directory build) out)
@@ -179,50 +175,52 @@ particular, changing notation need not rewrite the end of the document."
           (setf (prettytex-build-watch build)
                 (append (prettytex-build-watch build) (list aux) generated))
           (if-let* ((parts (prettytex-paper--parts root preamble wrapper
-                                                   (cdr (assoc "fragment" cfg)) packages tex-metadata)))
+                                                   (cdr (assoc "fragment" cfg))
+                                                   (not (equal doc "paper")))))
               (setf (prettytex-build-overrides build)
                     (append parts (cons (cons "notation.tex" notation) assets)))
             (setf (prettytex-build-problem build) "Incomplete template sources")))))))
     build))
 
-(defun prettytex-paper--stem (settings fallback)
-  "Return the local master basename, never a path from an INI file."
-  (let* ((case-fold-search nil)
-         (name (or (cdr (assoc "master" settings)) fallback))
-         (stem (string-remove-suffix ".tex" name)))
-    (and (string-match-p prettytex-paper--identifier stem)
-         (not (member (downcase stem) '("metadata" "notation" "paper-front"
-                                        "paper-back" "paper-english" "manuscript-body")))
-         stem)))
+(defun prettytex-paper--default (master root)
+  "Recognize the first TeX command and read the optional template comment.
+Return nil for unrelated sources.  Neither TeX nor file variables run here."
+  (when-let* ((source (prettytex-paper--text master root)))
+    (let ((case-fold-search nil)
+          (name "draft"))
+      (catch 'found
+        (dolist (line (split-string source "\n"))
+          (cond
+           ((string-match (rx bos (* blank) "%" (* blank) "!TeX" (+ blank)
+                              "template" (* blank) "=" (* blank)
+                              (group (+ (not blank))) (* blank) eos) line)
+            (setq name (match-string 1 line)))
+           ((string-match-p (rx bos (* blank) (or "%" eos)) line))
+           (t (throw 'found
+                     (and (string-match-p
+                           (rx bos (* blank) "\\input{paper-front}" (* blank) (or "%" eos))
+                           line)
+                          name)))))
+        nil))))
 
 ;;;###autoload
 (defun prettytex-paper-resolve (master)
   "Describe an article, abstract or slide deck from latex-paper-template.
-Document directories select the build tree.  Their own master settings
-select the TeX source and AUX basename independently."
+Use the actual master filename as the job name and its directory for DOC."
   (let* ((dir (file-name-directory master))
          (sub (file-name-nondirectory (directory-file-name dir)))
          (kind (file-name-nondirectory (directory-file-name (expand-file-name ".." dir))))
          (nested (and (member kind '("slides" "abstracts" "theses"))
                       (not (file-regular-p (expand-file-name "tools/paper.py" dir)))))
-         (root (if nested (expand-file-name "../../" dir) dir))
-         (metadata (expand-file-name "metadata.ini" root))
-         (local (expand-file-name "metadata.ini" dir)))
-    (when (and (file-regular-p (expand-file-name "tools/paper.py" root))
-               (file-regular-p metadata)
-               (file-regular-p local)
-               (file-regular-p master)
-               (file-in-directory-p master root)
-               (not (file-symlink-p master))
-               (or (not nested) (string-match-p prettytex-paper--identifier sub)))
-      (let* ((settings (prettytex-paper--settings metadata "document" root))
-             (stem (if nested
-                       (prettytex-paper--stem
-                        (prettytex-paper--settings local "document" root) sub)
-                     (prettytex-paper--stem settings "paper"))))
-        (when (and stem (equal (file-name-nondirectory master) (concat stem ".tex")))
-          (prettytex-paper--build master root (if nested (concat kind "/" sub) "paper")
-                                  settings))))))
+         (root (if nested (expand-file-name "../../" dir) dir)))
+    (when-let* (((file-regular-p (expand-file-name "tools/paper.py" root)))
+                ((file-regular-p (expand-file-name "metadata.tex" root)))
+                ((file-regular-p (expand-file-name "metadata.tex" dir)))
+                ((string-match-p prettytex-paper--identifier (file-name-base master)))
+                ((or (not nested) (string-match-p prettytex-paper--identifier sub)))
+                (default (prettytex-paper--default master root)))
+      (prettytex-paper--build master root (if nested (concat kind "/" sub) "paper")
+                              default))))
 
 (provide 'prettytex-paper)
 ;;; prettytex-paper.el ends here
