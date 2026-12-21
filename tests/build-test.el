@@ -265,6 +265,42 @@
           (should (equal (prettytex-test-markup 'ref) '("8")))
           (should (equal prettytex--aux-file (expand-file-name out prettytex-test--root))))))))
 
+(ert-deftest prettytex-build-configured-master-and-shared-tex ()
+  (prettytex-test-project
+    (prettytex-test--named-paper)
+    (prettytex-test--write "metadata.ini"
+      "[document]\nmaster = my-paper.tex\ntemplate = first\ntex_metadata = yes\n")
+    (prettytex-test--write "metadata.tex" "\\def\\SharedTitle{T}")
+    (prettytex-test--write "sections/body.tex" "Text $\\SharedTitle\\Symbol$")
+    (with-current-buffer (prettytex-test--open "sections/body.tex")
+      (should (equal prettytex-current-master (expand-file-name "../my-paper.tex")))
+      (should (equal (prettytex-test--strings (current-buffer)) '("TA")))
+      (with-current-buffer (prettytex-test--open "metadata.tex" 'raw)
+        (erase-buffer) (insert "\\def\\SharedTitle{U}"))
+      (prettytex--check-files (current-buffer))
+      (should (equal (prettytex-test--strings (current-buffer)) '("UA")))
+      (should-not (buffer-modified-p)))))
+
+(ert-deftest prettytex-build-nested-master-independent-of-directory ()
+  (prettytex-test-project
+    (prettytex-test--paper-files)
+    (prettytex-test--write "slides/demo/metadata.ini"
+      "[document]\nmaster = talk.tex\ntemplate = screen\n")
+    (prettytex-test--write "slides/demo/demo.tex" "Unrelated")
+    (prettytex-test--write "slides/demo/talk.tex"
+      "\\input{paper-front}\\label{x} Text $\\Shared\\Symbol$ See \\ref{x}.\\input{paper-back}")
+    (prettytex-test--write "builds/slides/demo/screen/talk.aux" "\\newlabel{x}{{9}{1}}\n")
+    (should-not (prettytex-paper-resolve (expand-file-name "slides/demo/demo.tex")))
+    (with-current-buffer (prettytex-test--open "slides/demo/talk.tex")
+      (prettytex-latex-appearance-mode 1)
+      (should (equal (prettytex-build-name prettytex-current-build) "slides/demo / screen"))
+      (should (equal (prettytex-test-markup 'ref) '("9")))
+      (should-not (buffer-modified-p)))
+    (dolist (bad '("../talk" "talk.tex.tex" "/talk" "talk/other" ""))
+      (prettytex-test--write "slides/demo/metadata.ini"
+        (concat "[document]\nmaster = " bad "\ntemplate = screen\n"))
+      (should-not (prettytex-paper-resolve (expand-file-name "slides/demo/talk.tex"))))))
+
 (ert-deftest prettytex-build-implicit-recorder ()
   (prettytex-test-project
     (prettytex-test--write "main.tex"
