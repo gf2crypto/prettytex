@@ -9,6 +9,7 @@
 (require 'prettytex)
 (require 'prettytex-master)
 (require 'prettytex-latex-preview)
+(autoload 'prettytex-paper-select-template "prettytex-paper" nil t)
 
 (declare-function TeX-escaped-p "tex" (&optional pos))
 (declare-function TeX-in-comment "tex" ())
@@ -526,6 +527,10 @@ Keep the original report on an unfamiliar format or a source mismatch."
   "Display math in AUCTeX using the current notation profile.
 Use `prettytex-set-display' to switch between Pretty, Hybrid and Source."
   :lighter " ∑"
+  :keymap (let ((map (make-sparse-keymap)))
+            ;; Reuse the user's selector key without binding a function key globally.
+            (define-key map [remap paper-select-template] #'prettytex-paper-select-template)
+            map)
   (cond
    ((not prettytex-latex-mode)
     (when (eq prettytex--adapter prettytex-latex--adapter) (prettytex-latex--disable)))

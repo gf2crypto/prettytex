@@ -22,205 +22,184 @@
             (insert-file-contents file nil 0 (* 1024 1024)))
           (buffer-string))))))
 
-(defun prettytex-paper--settings (file section root)
-  "Read only single-line values from SECTION of a local INI FILE."
-  (let ((case-fold-search nil) active values)
-    (dolist (line (split-string (or (prettytex-paper--text file root) "") "\n") values)
-      (cond
-       ((string-match (rx bos (* blank) "[" (group (+ (not (any "]")))) "]") line)
-        (setq active (equal section (match-string 1 line))))
-       ((and active (string-match (rx bos (* blank) (group (+ (in "a-z_")))
-                                      (* blank) (any "=:") (* blank) (group (* nonl))) line))
-        (push (cons (match-string 1 line) (string-trim-right (match-string 2 line))) values))))))
-
-(defun prettytex-paper--parts (root preamble wrapper fragment nested)
-  "Split the source template at the body marker without expanding metadata."
-  (when-let* ((text (prettytex-paper--text preamble root))
-              (source (if wrapper
-                          (when-let* ((outer (prettytex-paper--text wrapper root))
-                                      (fragment)
-                                      (tag (concat "\\input{" fragment "}"))
-                                      ((string-search tag outer)))
-                            (string-replace tag text outer))
-                        text))
-              (body (regexp-quote "\\input{manuscript-body.tex}"))
-              (parts (split-string source body nil))
-              ((length= parts 2))
-              (head (if nested
-                        (string-replace "\\input{metadata.tex}"
-                                        "\\input{../../metadata.tex}\n\\input{metadata.tex}"
-                                        (car parts))
-                      (car parts))))
-    (list (cons "paper-front.tex" (cons preamble head))
-          (cons "paper-back.tex" (cons preamble (cadr parts))))))
-
-(defun prettytex-paper--fresh-p (files aux inputs)
-  "Whether FILES are present and the job reflects saved INPUTS.
-The generator preserves timestamps of unchanged fragments.  In
-particular, changing notation need not rewrite the end of the document."
-  (let ((time (car (prettytex--version aux))))
-    (and time (not (bufferp time)) (cl-every #'file-regular-p files)
-         (cl-every
-          (lambda (input)
-            (let ((modified (car (prettytex--version input))))
-              (and modified (not (bufferp modified)) (not (time-less-p time modified)))))
-          inputs))))
-
 (defconst prettytex-paper--identifier
   (rx bos (in "a-zA-Z0-9") (* (in "a-zA-Z0-9_-")) eos))
 
-(defun prettytex-paper--author (build root name preamble)
-  "Describe an article using PREAMBLE and the shared author fragments."
-  (let* ((out (expand-file-name (concat "build/" name "/") root))
-         (front (expand-file-name "preambles/front.tex" root))
-         (back (expand-file-name "preambles/back.tex" root))
-         (vendor (expand-file-name "vendor/" root)))
-    (if (not (and (file-in-directory-p out root)
-                  (not (file-symlink-p (directory-file-name vendor)))
-                  (cl-every (lambda (path) (and (file-in-directory-p path root)
-                                                (file-regular-p path)))
-                            (list preamble front back))))
-        (setf (prettytex-build-problem build) "Incomplete or invalid author preamble")
-      ;; Match latexmkrc, including the recursive tree before the first
-      ;; compilation.  Keep it out of journal and slide builds.
-      (setf (prettytex-build-engine build) "xelatex"
-            (prettytex-build-aux-dir build) out
-            (prettytex-build-texinputs build)
-            (mapconcat #'identity
-                       (list "." out root (concat (file-name-directory preamble) "/")
-                             (concat vendor "/") (or (getenv "TEXINPUTS") "") "")
-                       path-separator)
-            (prettytex-build-overrides build)
-            (list (cons "paper-front.tex"
-                        (cons (expand-file-name "paper-front.tex" out)
-                              (concat "\\input{preambles/" name "/preamble.tex}\n"
-                                      "\\input{preambles/front.tex}\n")))
-                  (cons "paper-back.tex" back))))))
+(defun prettytex-paper--default (master root)
+  "Recognize the first TeX command without executing code from MASTER."
+  (let ((case-fold-search nil))
+    (when-let* ((source (prettytex-paper--text master root))
+                ((string-match
+                  (rx bos (* (* blank) (? "%" (* nonl)) "\n") (* blank)
+                      "\\def\\PaperTemplate{" (group (+ (not (any "}\n")))) "}")
+                  source)))
+      (match-string 1 source))))
+
+(defun prettytex-paper--header (file root kind)
+  "Return the engine of FILE for KIND or nil.  Read only TeX comments."
+  (let ((case-fold-search nil))
+    (when-let* ((source (prettytex-paper--text file root))
+                ((string-match
+                  (rx bol "%" (* blank) "!TeX" (+ blank) "template-type"
+                      (* blank) "=" (* blank) (literal kind) (* blank) eol)
+                  source))
+                ((string-match
+                  (rx bol "%" (* blank) "!TeX" (+ blank) "program"
+                      (* blank) "=" (* blank) (group (or "pdflatex" "xelatex")) (* blank) eol)
+                  source)))
+      (match-string 1 source))))
+
+(defun prettytex-paper--kind (doc)
+  (cond ((equal doc "paper") "article")
+        ((string-prefix-p "slides/" doc) "slides")
+        (t "abstract")))
+
+(defun prettytex-paper--profile (root name kind)
+  "Return (ENGINE BASE PARTS) for a unique compatible template."
+  (when (string-match-p prettytex-paper--identifier name)
+    (let* ((author (expand-file-name (concat "preambles/" name "/") root))
+           (journal (expand-file-name (concat "templates/" name "/") root))
+           (local (file-regular-p (expand-file-name "preamble.tex" author)))
+           (base (if local author journal))
+           (parts (if local (expand-file-name "preambles/" root) base)))
+      (when-let* (((or (not local) (and (equal kind "article")
+                                        (not (file-exists-p (expand-file-name "preamble.tex" journal))))))
+                  ((file-in-directory-p base root))
+                  ((cl-every (lambda (f) (let ((path (expand-file-name f parts)))
+                                           (and (file-regular-p path)
+                                                (file-in-directory-p path root))))
+                             '("front.tex" "title.tex" "back.tex")))
+                  (engine (prettytex-paper--header (expand-file-name "preamble.tex" base) root kind)))
+        (list engine base parts)))))
 
 (defun prettytex-paper--build (master root doc default)
+  "Resolve the same document-specific selector and TeX paths as latexmk."
   (let* ((dir (file-name-directory master))
          (active (expand-file-name "build/active-template" dir))
-         (metadata (expand-file-name "metadata.tex" dir))
-         (templates (expand-file-name "templates/" root))
          (name (if (file-exists-p active)
                    (string-trim (or (prettytex-paper--text active root) ""))
                  default))
-         (type (cond ((equal doc "paper") "article")
-                     ((string-prefix-p "slides/" doc) "slides")
-                     (t "abstract")))
-         (case-fold-search nil)
-         (local (and (equal type "article")
-                     (string-match-p prettytex-paper--identifier name)
-                     (expand-file-name (concat "preambles/" name "/preamble.tex") root)))
-         (support (expand-file-name "common/paper-data.tex" templates))
-         (build (make-prettytex-build
-                 :root root :bib-directory root :name (concat doc " / " name) :watch (list active)
-                 :inputs (delete-dups (list metadata (expand-file-name "metadata.tex" root))))))
-    (when (file-regular-p support)
-      (push support (prettytex-build-inputs build)))
-    (cond
-     ((and local (file-regular-p local))
-      (let ((other (expand-file-name (concat name "/preamble.tex") templates)))
-        (push other (prettytex-build-watch build))
-        (if (file-regular-p other)
-            (setf (prettytex-build-problem build) "Duplicate local and journal template")
-          (prettytex-paper--author build root name local)
-          (when (file-regular-p support)
-            (push (cons "paper-data.tex" support) (prettytex-build-overrides build))))))
-     ((not (string-match-p (rx bos (in "a-z0-9") (* (in "a-z0-9-")) eos) name))
-      (setf (prettytex-build-problem build) "Invalid template name"))
-     (t
-      (let* ((base (expand-file-name (concat name "/") templates))
-             (out (expand-file-name (concat "builds/" doc "/" name "/") root))
-             (aux (expand-file-name (concat (file-name-base master) ".aux") out))
-             (profile (expand-file-name "profile.ini" base))
-             (cfg (prettytex-paper--settings profile "build" root))
-             (preamble (expand-file-name "preamble.tex" base))
-             (notation (expand-file-name "notation.tex" root))
-             (journal-bib (expand-file-name "journal-references.bib" out))
-             (wrapper (when-let* ((file (cdr (assoc "wrapper" cfg)))
-                                   ((string-match-p (rx bos (+ (in "a-zA-Z0-9_-")) ".tex" eos) file)))
-                        (expand-file-name file base)))
-             (generated (mapcar (lambda (file) (expand-file-name file out))
-                                '("paper-front.tex" "paper-back.tex")))
-             (sources (append (delq nil (list profile preamble notation wrapper))
-                              (prettytex-build-inputs build)))
-             assets)
-        (when local (push local (prettytex-build-watch build)))
-        (when (file-regular-p support)
-          (push (cons "paper-data.tex" support) assets))
+         (profile (prettytex-paper--profile root name (prettytex-paper--kind doc)))
+         (build (make-prettytex-build :root root :bib-directory root
+                                      :name (concat doc " / " name) :watch (list active))))
+    (if (not profile)
+        (setf (prettytex-build-problem build) "Missing, duplicate or incompatible template")
+      (pcase-let* ((`(,engine ,base ,parts) profile)
+                   (local (not (equal base parts)))
+                   (out (expand-file-name
+                         (concat (if local "build/" (concat "builds/" doc "/")) name "/") root))
+                   (other (if local "templates/" "preambles/"))
+                   (common (expand-file-name "templates/common/" root))
+                   (vendor (expand-file-name "vendor/" root))
+                   (metadata (expand-file-name "paper-metadata.tex" common))
+                   (journal-bib (expand-file-name "journal-references.bib" out))
+                   (search (append (list "." root base)
+                                   (when (string-prefix-p "ctcrypt-" name)
+                                     (list (expand-file-name "ctcrypt/" common)))
+                                   (list common)
+                                   (when local (list (concat base "/") (concat vendor "/")))
+                                   (list (or (getenv "TEXINPUTS") "") ""))))
+        (push (expand-file-name (concat other name "/preamble.tex") root)
+              (prettytex-build-watch build))
         (push journal-bib (prettytex-build-watch build))
         (when (and (file-in-directory-p journal-bib root) (file-regular-p journal-bib))
           (setf (prettytex-build-bib-directory build) out)
-          (push (expand-file-name "references.bib" root) sources))
-        (dolist (file (split-string (or (cdr (assoc "files" cfg)) "")))
-          (when (string-match-p (rx bos (+ (in "a-zA-Z0-9_./-")) eos) file)
-            (let ((path (expand-file-name file base)))
-              (when (file-in-directory-p path templates)
-                (push path sources)
-                (push (cons (file-name-nondirectory path) path) assets)))))
-        (setf (prettytex-build-inputs build) sources
-              (prettytex-build-engine build) (cdr (assoc "engine" cfg))
-              (prettytex-build-aux-dir build) out
-              (prettytex-build-texinputs build)
-              (mapconcat #'identity (list "." out root (or (getenv "TEXINPUTS") "") "")
-                         path-separator))
-        (cond
-         ((not (and (file-in-directory-p out root) cfg
-                    (equal type (or (cdr (assoc "type" cfg)) "article"))))
-          (setf (prettytex-build-problem build) "Missing or incompatible template"))
-         ((not (prettytex-paper--fresh-p generated aux sources))
-          ;; Watch both outputs so that a first compilation replaces the
-          ;; provisional inputs, even if the master buffer stays open.
-          (setf (prettytex-build-watch build)
-                (append (prettytex-build-watch build) (list aux) generated))
-          (if-let* ((parts (prettytex-paper--parts root preamble wrapper
-                                                   (cdr (assoc "fragment" cfg))
-                                                   (not (equal doc "paper")))))
-              (setf (prettytex-build-overrides build)
-                    (append parts (cons (cons "notation.tex" notation) assets)))
-            (setf (prettytex-build-problem build) "Incomplete template sources")))))))
+          (push (expand-file-name "references.bib" root) (prettytex-build-inputs build)))
+        (if (not (and (file-in-directory-p out root)
+                      (or (not local) (not (file-symlink-p (directory-file-name vendor))))))
+            (setf (prettytex-build-problem build) "Invalid project directory")
+          (setf (prettytex-build-engine build) engine
+                (prettytex-build-aux-dir build) out
+                (prettytex-build-texinputs build) (mapconcat #'identity search path-separator)
+                (prettytex-build-overrides build)
+                (list (cons "paper-project.cls" (expand-file-name "preamble.tex" base))
+                      (cons "project-front.tex" (expand-file-name "front.tex" parts))
+                      (cons "project-title.tex" (expand-file-name "title.tex" parts))
+                      (cons "project-back.tex" (expand-file-name "back.tex" parts))
+                      (cons "paper-metadata.tex"
+                            (cons metadata (concat (unless (equal doc "paper")
+                                                     "\\input{../../metadata.tex}\n")
+                                                   "\\input{metadata.tex}\n"))))))))
     build))
-
-(defun prettytex-paper--default (master root)
-  "Recognize the first TeX command and read the optional template comment.
-Return nil for unrelated sources.  Neither TeX nor file variables run here."
-  (when-let* ((source (prettytex-paper--text master root)))
-    (let ((case-fold-search nil)
-          (name "draft"))
-      (catch 'found
-        (dolist (line (split-string source "\n"))
-          (cond
-           ((string-match (rx bos (* blank) "%" (* blank) "!TeX" (+ blank)
-                              "template" (* blank) "=" (* blank)
-                              (group (+ (not blank))) (* blank) eos) line)
-            (setq name (match-string 1 line)))
-           ((string-match-p (rx bos (* blank) (or "%" eos)) line))
-           (t (throw 'found
-                     (and (string-match-p
-                           (rx bos (* blank) "\\input{paper-front}" (* blank) (or "%" eos))
-                           line)
-                          name)))))
-        nil))))
 
 ;;;###autoload
 (defun prettytex-paper-resolve (master)
-  "Describe an article, abstract or slide deck from latex-paper-template.
-Use the actual master filename as the job name and its directory for DOC."
+  "Describe an article, abstract or slide deck, including uncompiled projects."
   (let* ((dir (file-name-directory master))
          (sub (file-name-nondirectory (directory-file-name dir)))
          (kind (file-name-nondirectory (directory-file-name (expand-file-name ".." dir))))
          (nested (and (member kind '("slides" "abstracts" "theses"))
-                      (not (file-regular-p (expand-file-name "tools/paper.py" dir)))))
+                      (not (file-regular-p (expand-file-name "templates/common/paper-project.cls" dir)))))
          (root (if nested (expand-file-name "../../" dir) dir)))
-    (when-let* (((file-regular-p (expand-file-name "tools/paper.py" root)))
+    (when-let* (((file-regular-p (expand-file-name "templates/common/paper-project.cls" root)))
                 ((file-regular-p (expand-file-name "metadata.tex" root)))
                 ((file-regular-p (expand-file-name "metadata.tex" dir)))
                 ((string-match-p prettytex-paper--identifier (file-name-base master)))
                 ((or (not nested) (string-match-p prettytex-paper--identifier sub)))
                 (default (prettytex-paper--default master root)))
-      (prettytex-paper--build master root (if nested (concat kind "/" sub) "paper")
-                              default))))
+      (prettytex-paper--build master root (if nested (concat kind "/" sub) "paper") default))))
+
+(defvar prettytex-current-master)
+(defvar TeX-master)
+(declare-function TeX-master-directory "tex")
+(declare-function prettytex-refresh-preamble "prettytex")
+
+(defun prettytex-paper--choices (root kind)
+  "List only templates for KIND, including local author preambles."
+  (let (names)
+    (dolist (area (if (equal kind "article") '("templates" "preambles") '("templates")))
+      (let ((dir (expand-file-name area root)))
+        (when (and (file-directory-p dir) (file-in-directory-p dir root))
+          (dolist (name (directory-files dir nil prettytex-paper--identifier))
+            (when (prettytex-paper--profile root name kind)
+              (push name names))))))
+    (sort names #'string<)))
+
+;;;###autoload
+(defun prettytex-paper-select-template (&optional reset)
+  "Choose a local template for this master.  With prefix RESET use its TeX choice.
+Never load project Lisp, run a build or change the manuscript buffer."
+  (interactive "P")
+  (let* ((dir (cond ((bound-and-true-p prettytex-current-master)
+                     (file-name-directory prettytex-current-master))
+                    ((and (bound-and-true-p TeX-master) (fboundp 'TeX-master-directory))
+                     (TeX-master-directory))
+                    (t default-directory)))
+         (root (and (not (file-remote-p dir))
+                    (locate-dominating-file dir "templates/common/paper-project.cls"))))
+    (if (not root)
+        (if (commandp 'paper-select-template)
+            (call-interactively 'paper-select-template)
+          (user-error "No paper project here"))
+      (let* ((rel (file-relative-name dir root))
+             (doc (if (string-match
+                       (rx bos (group (or "slides" "abstracts" "theses")
+                                      "/" (+ (in "a-zA-Z0-9_-"))) "/") rel)
+                      (match-string 1 rel) "paper"))
+             (kind (prettytex-paper--kind doc))
+             (folder (if (equal doc "paper") root (expand-file-name doc root)))
+             (build (expand-file-name "build" folder))
+             (active (expand-file-name "active-template" build)))
+        (unless (and (file-in-directory-p build root)
+                     (not (file-symlink-p build)) (not (file-symlink-p active)))
+          (user-error "Linked build directory or selector"))
+        (if reset
+            (when (file-exists-p active) (delete-file active))
+          (let* ((choices (or (prettytex-paper--choices root kind)
+                              (user-error "No compatible templates for %s" kind)))
+                 (name (completing-read (if (equal kind "slides") "Beamer theme: " "Template: ")
+                                        choices nil t)))
+            (unless (member name choices) (user-error "Choose a compatible template"))
+            (make-directory build t)
+            (let ((tmp (make-temp-file (expand-file-name "active-template-" build))))
+              (unwind-protect
+                  (let ((coding-system-for-write 'utf-8-unix))
+                    (write-region (concat name "\n") nil tmp nil 'silent)
+                    (rename-file tmp active t))
+                (when (file-exists-p tmp) (delete-file tmp))))))
+        (when (bound-and-true-p prettytex-latex-mode) (prettytex-refresh-preamble))
+        (message "Template for %s: %s. Run LaTeXMk to update the PDF"
+                 doc (if reset "from TeX" (string-trim (prettytex-paper--text active root))))))))
 
 (provide 'prettytex-paper)
 ;;; prettytex-paper.el ends here
