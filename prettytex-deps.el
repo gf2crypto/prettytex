@@ -216,6 +216,14 @@ Only a default declared with providecommand can vary between recorded jobs."
                       :test #'equal)
           path)))))
 
+(defun prettytex--walk-input (graph input path dir bindings)
+  "Apply a file or a trusted adapter's static INPUT to BINDINGS."
+  (if-let* ((data (if (consp input)
+                      (prettytex--load-node graph (car input) path nil (cdr input))
+                    (prettytex--load-node graph input path))))
+      (prettytex--walk-tex graph data dir bindings path)
+    bindings))
+
 (defun prettytex--walk-tex (graph node dir bindings &optional ancestors)
   "Apply NODE to BINDINGS in order.  DIR stays fixed throughout the build.
 Capture every visit to GRAPH's target, including the path of inclusion.
@@ -250,14 +258,16 @@ Each visit records only positions at which effective definitions change."
              (when (and (prettytex--graph-target graph) (stringp file))
                (let ((labels (prettytex--graph-labels graph)))
                  (puthash key (if (gethash key labels) 'ambiguous (cons file pos)) labels))))
+            (`(input-command ,command)
+             ;; Recognized commands are inert outside a matching project.
+             (when-let* ((build (prettytex--graph-build graph))
+                         (input (cdr (assoc command (prettytex-build-overrides build)))))
+               (setq bindings (prettytex--walk-input graph input path dir bindings))))
             (`(file ,name ,ext)
              (if-let* ((child (or (prettytex--search-input graph dir name ext)
                                   (and (equal ext "tex")
                                        (prettytex--template-path graph dir name bindings)))))
-                 (when-let* ((data (if (consp child)
-                                       (prettytex--load-node graph (car child) path nil (cdr child))
-                                     (prettytex--load-node graph child path))))
-                   (setq bindings (prettytex--walk-tex graph data dir bindings path)))
+                 (setq bindings (prettytex--walk-input graph child path dir bindings))
                (prettytex--problem graph 'dynamic name)))
             (`(dynamic ,name) (prettytex--problem graph 'dynamic name))
             ;; An environment may span several \input files.

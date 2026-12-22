@@ -339,6 +339,8 @@ When NOTIFIED by a watch, ignore directory changes that leave the same files."
 
 (defconst prettytex--master-directive
   (rx "\\" (or "input" "include" "usepackage" "RequirePackage" "documentclass"
+               (seq (regexp (regexp-opt prettytex--tex-input-commands))
+                    (or eol (not (in "a-zA-Z@"))))
                (seq (regexp (regexp-opt prettytex--section-commands))
                     (or eol (not (in "a-zA-Z@"))))
                "LoadClass" "graphicspath" "DeclareGraphicsExtensions"

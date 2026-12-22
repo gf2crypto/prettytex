@@ -105,9 +105,10 @@
   (prettytex-test--write "metadata.tex" "")
   (prettytex-test--write "notation.tex" "\\def\\Shared{S}")
   (prettytex-test--write "templates/common/paper-project.cls" "% selected by TeX")
+  (prettytex-test--write "templates/common/paper-data.tex" "% author commands")
   (prettytex-test--write "templates/common/paper-metadata.tex" "% shared and local")
   (prettytex-test--write "paper.tex"
-    "\\def\\PaperTemplate{first}\n\\documentclass{paper-project}\n\\input{project-front}\n\\begin{document}\n\\input{project-title}\n\\input{sections/body}\\input{project-back}\n\\end{document}")
+    "\\def\\PaperTemplate{first}\n\\documentclass{paper-project}\n\\PaperFront\n\\begin{document}\n\\PaperTitle\n\\input{sections/body}\\PaperBack\n\\end{document}")
   (prettytex-test--write "sections/body.tex" "Text $\\Shared\\Symbol$\\label{x} See \\ref{x}.")
   (dolist (item '(("first" "article" "A" "article") ("second" "article" "B" "article")
                   ("read" "abstract" "C" "report") ("screen" "slides" "D" "beamer")))
@@ -116,17 +117,36 @@
         (concat "% !TeX template-type = " (cadr item) "\n% !TeX program = pdflatex\n"
                 "\\LoadClass{" (nth 3 item) "}\n"))
       (prettytex-test--write (concat base "front.tex")
-        (concat "\\input{paper-metadata.tex}\n\\input{notation.tex}\n\\def\\Symbol{"
+        (concat "\\PaperSetup\n\\def\\Symbol{"
                 (caddr item) "}\n"))
       (prettytex-test--write (concat base "title.tex") "")
       (prettytex-test--write (concat base "back.tex") ""))))
+
+(ert-deftest prettytex-build-paper-command-boundaries ()
+  (prettytex-test-project
+    (prettytex-test--paper-files)
+    (prettytex-test--write "templates/first/title.tex" "\\def\\TitleLetter{T}")
+    (prettytex-test--write "templates/first/back.tex" "\\def\\BackLetter{B}")
+    (prettytex-test--write "paper.tex"
+      (concat "\\def\\PaperTemplate{first}\n\\documentclass{paper-project}\n"
+              "\\PaperFront\n\\begin{document}\n% \\PaperBack\n"
+              "\\PaperTitleRu\n$\\TitleLetter$\\PaperTitle\n"
+              "$\\Shared\\Symbol\\TitleLetter$\n\\PaperBack\n$\\BackLetter$\\end{document}"))
+    (with-current-buffer (prettytex-test--open "paper.tex")
+      (should (equal (prettytex-test--strings (current-buffer)) '("SAT" "B")))
+      (should-not (buffer-modified-p)))
+    (prettytex-test--write "other.tex"
+      "\\documentclass{article}\\begin{document}\\PaperFront $\\Symbol$\\end{document}")
+    (with-current-buffer (prettytex-test--open "other.tex")
+      (should-not (prettytex-test--strings (current-buffer)))
+      (should-not (assq 'dynamic prettytex-build-diagnostics)))))
 
 (ert-deftest prettytex-build-typed-menu ()
   (prettytex-test-project
     (prettytex-test--paper-files)
     (prettytex-test--write "slides/talk/metadata.tex" "")
     (prettytex-test--write "slides/talk/talk.tex"
-      "\\def\\PaperTemplate{screen}\n\\documentclass{paper-project}\n\\input{project-front}\n\\begin{document}\n\\input{project-title}\n\\input{sections/a}\\input{project-back}\n\\end{document}")
+      "\\def\\PaperTemplate{screen}\n\\documentclass{paper-project}\n\\PaperFront\n\\begin{document}\n\\PaperTitle\n\\input{sections/a}\\PaperBack\n\\end{document}")
     (prettytex-test--write "slides/talk/sections/a.tex" "Text $\\Shared\\Symbol$")
     (prettytex-test--write "templates/new/preamble.tex"
       "% !TeX template-type = slides\n% !TeX program = pdflatex\n\\LoadClass{beamer}\n")
@@ -162,7 +182,7 @@
           (prettytex-test--write (concat out "paper.aux")
             (concat "\\newlabel{x}{{" (caddr item) "}{1}}\n"))))
       (prettytex--check-files (current-buffer))
-      (should (assoc "project-front.tex" (prettytex-build-overrides prettytex-current-build)))
+      (should (assoc "\\PaperFront" (prettytex-build-overrides prettytex-current-build)))
       (should (equal (prettytex-test-markup 'ref) '("3")))
       (prettytex-test--write "build/active-template" "second\n")
       (prettytex--check-files (current-buffer))
@@ -184,7 +204,7 @@
   (prettytex-test--paper-files)
   (rename-file "paper.tex" "my-paper.tex")
   (prettytex-test--write "my-paper.tex"
-    "\\def\\PaperTemplate{Local_A}\n\\documentclass{paper-project}\n\\input{project-front}\n\\begin{document}\n\\input{project-title}\n\\input{sections/body}\n\\input{project-back}\n\\end{document}")
+    "\\def\\PaperTemplate{Local_A}\n\\documentclass{paper-project}\n\\PaperFront\n\\begin{document}\n\\PaperTitle\n\\input{sections/body}\n\\PaperBack\n\\end{document}")
   (prettytex-test--write "tools/paper-select-template.el" "(error \"Untrusted Lisp\")")
   (prettytex-test--write "preambles/Local_A/latexmkrc" "die 'do not execute';")
   (prettytex-test--write "preambles/Local_A/preamble.tex"
@@ -265,12 +285,12 @@
       (should (prettytex-build-problem (prettytex-paper-resolve master)))
       (prettytex-test--write "build/active-template" "../Local_A\n")
       (should (prettytex-build-problem (prettytex-paper-resolve master)))
-      (prettytex-test--write "slides/demo/demo.tex" "\\def\\PaperTemplate{screen}\n\\documentclass{paper-project}\n\\input{project-front}\n\\begin{document}\n\\input{project-title}\n\\input{project-back}\n\\end{document}")
+      (prettytex-test--write "slides/demo/demo.tex" "\\def\\PaperTemplate{screen}\n\\documentclass{paper-project}\n\\PaperFront\n\\begin{document}\n\\PaperTitle\n\\PaperBack\n\\end{document}")
       (prettytex-test--write "slides/demo/metadata.tex" "")
       (let ((deck (prettytex-paper-resolve (expand-file-name "slides/demo/demo.tex"))))
         (should (equal (prettytex-build-name deck) "slides/demo / screen"))
         (should-not (prettytex-build-problem deck)))
-      (prettytex-test--write "my-paper.tex" "% \\input{project-front}\n\\begin{document}\n\\input{project-title}\n\\input{sections/body}")
+      (prettytex-test--write "my-paper.tex" "% \\PaperFront\n\\begin{document}\n\\PaperTitle\n\\input{sections/body}")
       (should-not (prettytex-paper-resolve master)))))
 
 (ert-deftest prettytex-build-paper-nested-masters ()
@@ -282,8 +302,9 @@
              (out (concat "builds/" dir (cadr case) "/demo.aux")))
         (prettytex-test--write (concat dir "metadata.tex") "")
         (prettytex-test--write (concat dir "demo.tex")
-          (concat "\\def\\PaperTemplate{" (cadr case) "}\n\\documentclass{paper-project}\n"
-                  "\\input{project-front}\n\\begin{document}\n\\input{project-title}\n\\label{x} Text $\\Shared\\Symbol$ See \\ref{x}.\\input{project-back}\n\\end{document}"))
+          (concat "\\def\\PaperTemplate{" (cadr case) "}\n"
+                  "\\ifdefined\\PaperStart\\PaperStart\\else\\documentclass{paper-project}\\fi\n"
+                  "\\PaperFront\n\\begin{document}\n\\PaperTitle\n\\label{x} Text $\\Shared\\Symbol$ See \\ref{x}.\\PaperBack\n\\end{document}"))
         (prettytex-test--write out "\\newlabel{x}{{8}{2}}\n")
         (with-current-buffer (prettytex-test--open (concat dir "demo.tex"))
           (prettytex-latex-appearance-mode 1)
@@ -299,7 +320,7 @@
   (prettytex-test-project
     (prettytex-test--named-paper)
     (prettytex-test--write "my-paper.tex"
-      "\\def\\PaperTemplate{first}\n\\documentclass{paper-project}\n\\input{project-front}\n\\begin{document}\n\\input{project-title}\n\\input{sections/body}\n\\input{project-back}\n\\end{document}")
+      "\\def\\PaperTemplate{first}\n\\documentclass{paper-project}\n\\PaperFront\n\\begin{document}\n\\PaperTitle\n\\input{sections/body}\n\\PaperBack\n\\end{document}")
     (prettytex-test--write "metadata.tex" "\\def\\SharedTitle{T}")
     (prettytex-test--write "sections/body.tex" "Text $\\SharedTitle\\Symbol$")
     (with-current-buffer (prettytex-test--open "sections/body.tex")
@@ -317,7 +338,7 @@
     (prettytex-test--write "slides/demo/metadata.tex" "")
     (prettytex-test--write "slides/demo/demo.tex" "Unrelated")
     (prettytex-test--write "slides/demo/talk.tex"
-      "\\def\\PaperTemplate{screen}\n\\documentclass{paper-project}\n\\input{project-front}\n\\begin{document}\n\\input{project-title}\n\\label{x} Text $\\Shared\\Symbol$ See \\ref{x}.\\input{project-back}\n\\end{document}")
+      "\\def\\PaperTemplate{screen}\n\\documentclass{paper-project}\n\\PaperFront\n\\begin{document}\n\\PaperTitle\n\\label{x} Text $\\Shared\\Symbol$ See \\ref{x}.\\PaperBack\n\\end{document}")
     (prettytex-test--write "builds/slides/demo/screen/talk.aux" "\\newlabel{x}{{9}{1}}\n")
     (should-not (prettytex-paper-resolve (expand-file-name "slides/demo/demo.tex")))
     (with-current-buffer (prettytex-test--open "slides/demo/talk.tex")
@@ -326,7 +347,7 @@
       (should (equal (prettytex-test-markup 'ref) '("9")))
       (should-not (buffer-modified-p)))
     (prettytex-test--write "slides/demo/talk.tex"
-      "\\def\\PaperTemplate{../invalid}\n\\documentclass{paper-project}\n\\input{project-front}\n\\begin{document}\n\\input{project-title}\n\\input{project-back}\n\\end{document}")
+      "\\def\\PaperTemplate{../invalid}\n\\documentclass{paper-project}\n\\PaperFront\n\\begin{document}\n\\PaperTitle\n\\PaperBack\n\\end{document}")
     (should (prettytex-build-problem
              (prettytex-paper-resolve (expand-file-name "slides/demo/talk.tex"))))))
 
@@ -432,7 +453,7 @@
     (prettytex-test--paper-files)
     (prettytex-test--write "slides/talk/metadata.tex" "")
     (prettytex-test--write "slides/talk/talk.tex"
-      "\\def\\PaperTemplate{screen}\n\\documentclass{paper-project}\n\\input{project-front}\n\\begin{document}\n\\input{project-title}\nText~\\cite{one}.\\input{project-back}\n\\end{document}")
+      "\\def\\PaperTemplate{screen}\n\\documentclass{paper-project}\n\\PaperFront\n\\begin{document}\n\\PaperTitle\nText~\\cite{one}.\\PaperBack\n\\end{document}")
     (prettytex-test--write "references.bib" "@book{one, title={Sample}}\n")
     (prettytex-test--write "builds/slides/talk/screen/talk.bbl" "\\bibitem{one} Sample.\n")
     (prettytex-test--write "builds/slides/talk/screen/talk.aux"

@@ -16,7 +16,8 @@ to DIRECTORY.  The latter locates the database for citation freshness.
 TEXINPUTS is a search path string, defaulting to the buffer environment.
 WATCH lists paths selecting this build.  INPUTS lists source paths that
 also affect the freshness of its numbers.  OVERRIDES maps literal input
-names (including extensions) to local files or (SOURCE . TEXT) pairs
+names (including extensions) or recognized control words (with their
+backslash) to local files or (SOURCE . TEXT) pairs
 for generated fragments.  Return a fresh object from each resolver."
   master name directory root aux-dir bib-directory jobname engine texinputs
   watch inputs overrides problem

@@ -92,13 +92,13 @@
                    (common (expand-file-name "templates/common/" root))
                    (vendor (expand-file-name "vendor/" root))
                    (metadata (expand-file-name "paper-metadata.tex" common))
+                   (class (expand-file-name "paper-project.cls" common))
+                   (front (expand-file-name "front.tex" parts))
                    (journal-bib (expand-file-name "journal-references.bib" out))
-                   (search (append (list "." root base)
-                                   (when (string-prefix-p "ctcrypt-" name)
-                                     (list (expand-file-name "ctcrypt/" common)))
-                                   (list common)
+                   (search (append (list "." root base common)
                                    (when local (list (concat base "/") (concat vendor "/")))
                                    (list (or (getenv "TEXINPUTS") "") ""))))
+        (setf (prettytex-build-inputs build) (list class metadata))
         (push (expand-file-name (concat other name "/preamble.tex") root)
               (prettytex-build-watch build))
         (push journal-bib (prettytex-build-watch build))
@@ -113,13 +113,21 @@
                 (prettytex-build-texinputs build) (mapconcat #'identity search path-separator)
                 (prettytex-build-overrides build)
                 (list (cons "paper-project.cls" (expand-file-name "preamble.tex" base))
-                      (cons "project-front.tex" (expand-file-name "front.tex" parts))
-                      (cons "project-title.tex" (expand-file-name "title.tex" parts))
-                      (cons "project-back.tex" (expand-file-name "back.tex" parts))
-                      (cons "paper-metadata.tex"
-                            (cons metadata (concat (unless (equal doc "paper")
+                      (cons "\\PaperFront"
+                            ;; Companion drivers hide the class in a conditional.
+                            ;; Both branches select the same wrapper.
+                            (if (and (not (equal doc "paper"))
+                                     (string-search "\\ifdefined\\PaperStart"
+                                                    (prettytex-paper--text master root)))
+                                (cons class "\\documentclass{paper-project}\n\\input{front.tex}")
+                              front))
+                      (cons "\\PaperTitle" (expand-file-name "title.tex" parts))
+                      (cons "\\PaperBack" (expand-file-name "back.tex" parts))
+                      (cons "\\PaperSetup"
+                            (cons metadata (concat "\\input{paper-data.tex}\n"
+                                                   (unless (equal doc "paper")
                                                      "\\input{../../metadata.tex}\n")
-                                                   "\\input{metadata.tex}\n"))))))))
+                                                   "\\input{metadata.tex}\n\\input{notation.tex}\n"))))))))
     build))
 
 ;;;###autoload

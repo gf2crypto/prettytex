@@ -224,6 +224,11 @@
     (when (and name (string-match-p (rx string-start (+ (or alpha "*" digit "@" "-")) string-end) name))
       (cons name (or props '(:unsupported t))))))
 
+(defconst prettytex--tex-input-commands
+  '("PaperFront" "PaperTitle" "PaperBack" "PaperSetup")
+  "Literal control words a build adapter may map to inputs.
+These names alone never cause a file lookup or TeX evaluation.")
+
 (defconst prettytex--tex-input-forms
   '("input" "include" "usepackage" "RequirePackage"
     "documentclass" "LoadClass" "LoadClassWithOptions"))
@@ -246,6 +251,7 @@
                                      "graphicspath" "DeclareGraphicsExtensions"
                                      "title" "setmainlanguage" "setdefaultlanguage")
                                    prettytex--section-commands
+                                   prettytex--tex-input-commands
                                    prettytex--tex-input-forms prettytex--tex-environment-forms
                                    prettytex--tex-macro-forms))))))))
   "Find possible declarations without allocating the names of math commands.")
@@ -330,6 +336,8 @@ Never interpret code in SOURCE."
                          (string-match-p (rx string-start (+ (in "a-zA-Z")) string-end) key)
                          (string-match-p (rx string-start alpha (* (or alnum "-")) string-end) label))
                 (push (list pos 'rule key (list 'function-name label) nil) events))))
+           ((and located (member kind prettytex--tex-input-commands))
+            (push (list pos 'input-command (concat "\\" kind)) events))
            ((member kind prettytex--tex-input-forms)
             (if-let* ((options (or (prettytex--tex-group t) ""))
                       (files (or (prettytex--tex-group)
