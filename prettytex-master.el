@@ -23,6 +23,8 @@
 (defvar prettytex--discovered-aux nil
   "One (MASTER . AUX) found by the reference reader after the first pass.")
 (defvar prettytex--aux-file)
+(defvar prettytex--references)
+(defvar prettytex--reference-previous)
 (defvar-local prettytex--last-master-input nil)
 (defvar-local prettytex--master-paths nil)
 (defvar-local prettytex--master-timer nil)
@@ -249,8 +251,7 @@
           (prettytex--master-rebuild))
       (prettytex--watch
        (append watched outputs (prettytex--master-dependencies))
-       (if prettytex--build-files-function (lambda () (prettytex--master-update-outputs t))
-         #'prettytex--master-rebuild)))))
+       (lambda () (prettytex--master-update-outputs t))))))
 
 (defun prettytex--master-watched-files ()
   "Return watched file versions without directory timestamps.
@@ -274,22 +275,69 @@ When NOTIFIED by a watch, ignore directory changes that leave the same files."
            (if (and notified (buffer-modified-p))
                (prettytex--master-dependencies)
              prettytex--master-files)))
-      (prettytex--master-rebuild)
+      (prettytex--master-rebuild notified)
     (let ((old (and notified (prettytex--master-watched-files))))
       (prettytex--master-watch)
       (unless (and notified (equal old (prettytex--master-watched-files)))
         (run-hooks 'prettytex--before-refresh-hook)
         (save-restriction (widen) (jit-lock-refontify))))))
 
-(defun prettytex--master-rebuild ()
-  "Replace the snapshot for this buffer.  No file variables are evaluated."
+(defun prettytex--master-notation-key ()
+  "Return the build and the ordered notation checkpoints of this buffer.
+The version of a sibling file can change without affecting any of these."
+  (list prettytex--last-master-input prettytex-current-build
+        prettytex--build-presentation prettytex--master-paths))
+
+(defun prettytex--master-same-records-p (old new &optional labels)
+  "Compare OLD and NEW reference tables for display in this buffer.
+For LABELS in other files, navigation looks up the current position by
+key.  Moving such a label within its file does not change the link."
+  (or (eq old new)
+      (and old new (= (hash-table-count old) (hash-table-count new))
+           (catch 'changed
+             (maphash
+              (lambda (key value)
+                (let ((other (gethash key new :absent)))
+                  (unless (or (equal value other)
+                              (and labels (consp value) (consp other)
+                                   (not (equal (car value) buffer-file-name))
+                                   (equal (car value) (car other))))
+                    (throw 'changed nil))))
+              old)
+             t))))
+
+(defun prettytex--master-refresh-annotations (old-refs old-labels previous)
+  "Update references and previews without removing unchanged text math."
+  (let ((changed
+         (and prettytex--build-files-function
+              (or (not (eq previous prettytex--reference-previous))
+                  (not (prettytex--master-same-records-p old-refs prettytex--references))
+                  (and prettytex--references
+                       (not (prettytex--master-same-records-p
+                             old-labels prettytex--master-labels t)))))))
+    ;; External previews may depend on TeX the static reader cannot interpret.
+    (when (eq prettytex-display 'hybrid)
+      (when-let* ((clear (prettytex-adapter-clear prettytex--adapter)))
+        (funcall clear)))
+    (when changed (run-hooks 'prettytex--before-refresh-hook))
+    (when (or changed (eq prettytex-display 'hybrid))
+      (jit-lock-refontify))))
+
+(defun prettytex--master-rebuild (&optional notified)
+  "Replace this buffer's snapshot without evaluating file variables.
+When NOTIFIED about other files, keep unchanged math on screen."
   (when prettytex--master-timer (cancel-timer prettytex--master-timer))
   (setq prettytex--master-timer nil)
   (save-excursion
     (save-match-data
       (save-restriction
         (widen)
-        (let* ((input (prettytex--master-input))
+        (let* ((old-key (and notified prettytex--master-paths
+                             (prettytex--master-notation-key)))
+               (old-labels prettytex--master-labels)
+               (old-refs (bound-and-true-p prettytex--references))
+               (previous (bound-and-true-p prettytex--reference-previous))
+               (input (prettytex--master-input))
                (graph (prettytex--master-resolve input)))
           (setq prettytex--last-master-input input
                 prettytex-current-build
@@ -300,7 +348,6 @@ When NOTIFIED by a watch, ignore directory changes that leave the same files."
                 prettytex--master-files (prettytex--graph-files graph)
                 prettytex--master-labels (and prettytex-current-master
                                               (prettytex--graph-labels graph))
-                prettytex--environments (make-hash-table :test #'equal)
                 prettytex--master-paths (prettytex--graph-paths graph)
                 prettytex-build-diagnostics (prettytex--graph-problems graph))
           ;; Ordinary edits move later checkpoints without rescanning the file.
@@ -319,8 +366,14 @@ When NOTIFIED by a watch, ignore directory changes that leave the same files."
                        (string-join prettytex-master-candidates ", ")))
              ((and (or (stringp (nth 2 input)) (cadr input)) prettytex-build-diagnostics)
               (message "PrettyTeX: %S" (car prettytex-build-diagnostics)))))
-          (prettytex--master-watch)
-          (prettytex--reset-notation))))))
+          ;; A cache key contains an index into this exact environment
+          ;; table.  Always retain or replace the two together.
+          (let ((keep (and old-key (equal old-key (prettytex--master-notation-key)))))
+            (unless keep (setq prettytex--environments (make-hash-table :test #'equal)))
+            (prettytex--master-watch)
+            (if keep
+                (prettytex--master-refresh-annotations old-refs old-labels previous)
+              (prettytex--reset-notation))))))))
 
 (defun prettytex--master-queue ()
   (when prettytex--master-timer (cancel-timer prettytex--master-timer))

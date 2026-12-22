@@ -772,6 +772,86 @@
         (should-not (prettytex-test-markup 'cite))
         (should (equal (prettytex-test-markup 'ref) '("4")))))))
 
+(ert-deftest prettytex-math-in-neighboring-section ()
+  (dolist (structure '(nil t))
+    (prettytex-test-project
+      (prettytex-test--write "main.tex"
+        "\\documentclass{article}\n\\begin{document}\n\\input{left}\n\\input{right}\n\\end{document}\n")
+      (prettytex-test--write "left.tex" "\\newcommand{\\foo}{Q}\nText $a+b$.\n\\label{first}\n")
+      (prettytex-test--write "right.tex" "See \\ref{first}. $\\foo$ and $b$.\n")
+      (prettytex-test--write "main.aux" "\\newlabel{first}{{7}{1}}\n")
+      (let ((left (prettytex-test--open "left.tex"))
+            (right (prettytex-test--open "right.tex"))
+            (make-backup-files nil))
+        (with-current-buffer right
+          (when structure (prettytex-latex-appearance-mode 1))
+          (should (equal (prettytex-test--strings right) '("Q" "b")))
+          (when structure (should (equal (prettytex-test-markup 'ref) '("7"))))
+          (let ((formulas (cl-remove-if-not (lambda (ov) (overlay-get ov 'prettytex-math))
+                                             (overlays-in (point-min) (point-max))))
+                (env prettytex--environments))
+            (should (length= formulas 2))
+            (with-current-buffer left (goto-char 1) (search-forward "Text"))
+            (dolist (edit '(insert delete math save))
+              (with-current-buffer left
+                (pcase edit
+                  ('insert (insert " here"))
+                  ('delete (delete-char -1))
+                  ('math (search-forward "$a") (insert "+c"))
+                  ('save (save-buffer))))
+              (should prettytex--watch-timer)
+              (prettytex--check-files right)
+              (should-not (prettytex--versions-changed-p prettytex--watched-files))
+              (should (cl-every (lambda (ov) (eq (overlay-buffer ov) right)) formulas))
+              (should (eq env prettytex--environments))
+              (when structure
+                (should (equal (prettytex-test-markup 'ref) '("↺7")))
+                (should (equal (cdr (gethash "first" prettytex--master-labels))
+                               (with-current-buffer left
+                                 (save-excursion
+                                   (goto-char 1)
+                                   (search-forward "\\label")
+                                   (match-beginning 0))))))
+              (should (equal (prettytex-test--strings right) '("Q" "b"))))
+            (when structure
+              (with-current-buffer left (goto-char (point-max)) (insert "\\label{first}\n"))
+              (prettytex--check-files right)
+              (should-not (prettytex-test-markup 'ref))))
+          ;; An unsaved definition in the first section still takes effect.
+          (with-current-buffer left
+            (goto-char 1) (search-forward "{Q}") (replace-match "{R}" t t))
+          (prettytex--check-files right)
+          (should (equal (prettytex-test--strings right) '("R" "b"))))))))
+
+(ert-deftest prettytex-math-in-neighboring-window ()
+  "A formula at rest in an inactive window must not revert to source."
+  (save-window-excursion
+    (prettytex-test-project
+      (prettytex-test--write "main.tex"
+        "\\documentclass{article}\n\\begin{document}\n\\input{left}\\input{right}\n\\end{document}")
+      (prettytex-test--write "left.tex" "Text $a$.\n")
+      (prettytex-test--write "right.tex" "Also $b$.\n")
+      (let ((left (prettytex-test--open "left.tex"))
+            (right (prettytex-test--open "right.tex"))
+            (prettytex-idle-delay 1))
+        (delete-other-windows)
+        (switch-to-buffer left)
+        (with-selected-window (split-window-right)
+          (switch-to-buffer right)
+          (goto-char 1)
+          (jit-lock-fontify-now)
+          (search-forward "$b")
+          (prettytex--move)
+          (prettytex--cancel-idle)
+          (prettytex--show-at-rest right))
+        (let ((idle (buffer-local-value 'prettytex--idle-overlay right)))
+          (should (overlayp idle))
+          (insert "More ")
+          (prettytex--check-files right)
+          (should (eq right (overlay-buffer idle)))
+          (should (eq idle (buffer-local-value 'prettytex--idle-overlay right)))
+          (should (equal (overlay-get idle 'display) "b")))))))
+
 (ert-deftest prettytex-structure-output-refresh-keeps-math ()
   (prettytex-test-project
     (prettytex-test--write "macros.tex" "\\newcommand{\\field}{A}\n")

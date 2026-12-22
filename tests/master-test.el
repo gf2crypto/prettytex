@@ -252,7 +252,7 @@
            (rebuild (symbol-function 'prettytex--master-rebuild))
            (reader (symbol-function 'insert-file-contents)))
       (cl-letf (((symbol-function 'prettytex--master-rebuild)
-                 (lambda () (push (current-buffer) refreshes) (funcall rebuild)))
+                 (lambda (&rest args) (push (current-buffer) refreshes) (apply rebuild args)))
                 ((symbol-function 'insert-file-contents)
                  (lambda (path &rest args)
                    (when (string-suffix-p "notation.sty" path) (cl-incf reads))

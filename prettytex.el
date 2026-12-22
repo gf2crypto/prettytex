@@ -37,7 +37,7 @@
 (autoload 'prettytex-select-master "prettytex-master" nil t)
 (autoload 'prettytex-select-aux-file "prettytex-references" nil t)
 (autoload 'prettytex-describe-build "prettytex-master" nil t)
-(declare-function prettytex--master-rebuild "prettytex-master" ())
+(declare-function prettytex--master-rebuild "prettytex-master" (&optional notified))
 (declare-function prettytex-org--refresh-preamble "prettytex-org-auto" ())
 
 ;; The typography preset can be applied before the LaTeX markup is loaded.
