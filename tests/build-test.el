@@ -122,6 +122,78 @@
       (prettytex-test--write (concat base "title.tex") "")
       (prettytex-test--write (concat base "back.tex") ""))))
 
+(ert-deftest prettytex-build-inherit-environment-language ()
+  "A template wrapper keeps its own name but inherits class label defaults."
+  (prettytex-test-project
+    (prettytex-test--paper-files)
+    (prettytex-test--write "templates/first/preamble.tex"
+      (concat "% !TeX template-type = article\n% !TeX program = pdflatex\n"
+              "\\LoadClass[12pt]{sample}\n"))
+    (prettytex-test--write "templates/first/sample.cls" "\\LoadClassWithOptions{article}\n")
+    (prettytex-test--write "sections/body.tex"
+      "\\begin{proposition}Text.\\end{proposition}\n\\begin{proof}Proof.\\end{proof}\n")
+    (let ((prettytex-class-labels '(("sample" :language ru :titles (("proposition" . "Утверждение")))))
+          (prettytex-block-language 'auto))
+      (with-current-buffer (prettytex-test--open "sections/body.tex")
+        (goto-char (point-max))
+        (prettytex-latex-appearance-mode 1)
+        (should (equal (plist-get prettytex--build-presentation :class) "paper-project"))
+        (should (equal (plist-get prettytex--build-presentation :base-classes) '("sample" "article")))
+        (should-not prettytex--references)
+        (should (eq (prettytex--build-language) 'ru))
+        (should (equal (car (prettytex-test-markup "proposition")) "Утверждение."))
+        (should (equal (car (prettytex-test-markup "proof")) "Доказательство."))
+        (let ((prettytex-block-language 'en))
+          (should (equal (plist-get (prettytex--environment-rule "theorem" 1) :title) "Theorem")))
+        (prettytex-test--write "templates/first/front.tex"
+          "\\usepackage[main=english,russian]{babel}\n\\PaperSetup\n")
+        (prettytex--check-files (current-buffer))
+        (should (eq (prettytex--build-language) 'en))
+        (should (equal (car (prettytex-test-markup "proposition")) "Proposition."))
+        (prettytex-test--write "build/active-template" "second\n")
+        (prettytex--check-files (current-buffer))
+        (should-not (prettytex--build-language))
+        (should (equal (car (prettytex-test-markup "proof")) "Proof."))))))
+
+(ert-deftest prettytex-build-recorded-parent-class ()
+  "Read a literal base class behind an option expansion, never run it."
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      "\\documentclass{outer}\\begin{document}\\input{part}\\end{document}")
+    (prettytex-test--write "stray.cls" "")
+    (prettytex-test--write "outer.cls"
+      "\\expandafter\\LoadClass\\expandafter[\\options]{%\n   inner}\n")
+    (prettytex-test--write "inner.cls"
+      "\\LoadClass[\\mysize]{\\opt@parent}\n\\newcommand{\\Symbol}{Z}\n")
+    (prettytex-test--write "part.tex" "Text $\\Symbol$.\\label{x} See \\ref{x}.")
+    (prettytex-test--write "main.aux" "\\newlabel{x}{{4}{1}}\n")
+    (let ((prettytex-class-labels '(("inner" :language ru)))
+          (prettytex-block-language 'auto)
+          (header (concat "PWD " (directory-file-name default-directory)
+                          "\nINPUT main.tex\nINPUT outer.cls\nINPUT inner.cls\nINPUT inner.cls\n"))
+          (parent "INPUT /texmf/base.cls\nINPUT /texmf/base.cls\n"))
+      (with-current-buffer (prettytex-test--open "part.tex")
+        (prettytex-latex-appearance-mode 1)
+        (should (eq (prettytex--build-language) 'ru))
+        (should (equal (prettytex-test--strings (current-buffer)) '("Z")))
+        (should-not (prettytex-test-markup 'ref))
+        (dolist (records (list (concat header parent "OUTPUT other.aux\n")
+                               (concat header "OUTPUT main.aux\n")
+                               (concat (replace-regexp-in-string "outer.cls" "stray.cls" header)
+                                       parent "OUTPUT main.aux\n")
+                               (concat header "INPUT /texmf/unrelated.cls\n" parent "OUTPUT main.aux\n")
+                               (concat header "INPUT unrelated.cls\n" parent "OUTPUT main.aux\n")))
+          (prettytex-test--write "main.fls" records)
+          (prettytex--check-files (current-buffer))
+          (should-not (prettytex-test-markup 'ref)))
+        (prettytex-test--write "main.fls" (concat header parent "OUTPUT main.aux\n"))
+        (prettytex--check-files (current-buffer))
+        (should (equal (prettytex-test-markup 'ref) '("4")))
+        (should-not (assoc "/texmf/base.cls" prettytex--master-files))
+        (prettytex-test--write "inner.cls" "\\LoadClass{\\opt@parent}\n\\input{\\unknown}\n")
+        (prettytex--check-files (current-buffer))
+        (should-not (prettytex-test-markup 'ref))))))
+
 (ert-deftest prettytex-build-paper-command-boundaries ()
   (prettytex-test-project
     (prettytex-test--paper-files)

@@ -73,14 +73,36 @@ WORKING-DIRECTORY alone describes a TeX header without a .tex master."
   (or (and prettytex-current-build (prettytex-build-root prettytex-current-build))
       (file-name-directory master)))
 
-(defun prettytex--read-recorder (build aux watch)
-  "Read BUILD's local recorder for AUX if available.  Register it with WATCH."
+(defun prettytex--read-recorder (build aux watch &optional parent-source)
+  "Read BUILD's local recorder for AUX if available.  Register it with WATCH.
+If PARENT-SOURCE is given, verify its external base class as well."
   (condition-case nil
-      (prettytex--recorder-inputs build aux watch)
+      (prettytex--recorder-inputs build aux watch parent-source)
     ;; A concurrent latexmk can replace the recorder during this read.
     (file-error nil)))
 
-(defun prettytex--recorder-inputs (build aux watch)
+(defun prettytex--recorded-parent-p (source dir root)
+  "Check for one external class immediately after SOURCE in this recorder.
+Ignore consecutive duplicate INPUT lines.  Never visit the external file."
+  (save-excursion
+    (goto-char (point-min))
+    (let (last external)
+      (catch 'invalid
+        (while (re-search-forward (rx bol "INPUT " (group (+ nonl) ".cls") eol) nil t)
+          (let ((name (match-string 1)))
+            (unless (string-match-p (rx bos (+ (or alnum (any " _./-"))) eos) name)
+              (throw 'invalid nil))
+            (let ((path (expand-file-name name dir)))
+              (unless (equal last path)
+                (when external (throw 'invalid nil))
+                (unless (string-prefix-p root path)
+                  (unless (and (file-name-absolute-p name) (equal last source))
+                    (throw 'invalid nil))
+                  (setq external t))
+                (setq last path)))))
+        external))))
+
+(defun prettytex--recorder-inputs (build aux watch &optional parent-source)
   "Return local absolute inputs only for a recorder matching BUILD and AUX.
 Check the working directory, main input and exact AUX output.  A recorder
 is data, never an instruction to follow an arbitrary path."
@@ -114,6 +136,8 @@ is data, never an instruction to follow an arbitrary path."
           (setq paths (delete-dups paths))
           (when (and output (member (prettytex-build-master build) paths)
                      (<= (length paths) 256)
+                     (or (not parent-source)
+                         (prettytex--recorded-parent-p parent-source dir root))
                      (cl-every (lambda (path) (file-in-directory-p path root)) paths))
             paths))))))
 

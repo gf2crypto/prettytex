@@ -28,9 +28,8 @@
 
 (setq prettytex-org-preview-template-function #'prettytex-user--paper-template)
 
-;; The Org export class ruarticle uses cmcmsuarticle, whose Russian
-;; heading for proposition differs from the general translation.
-(dolist (name '("cmcmsuarticle" "ruarticle"))
+;; The article and thesis classes share the same Russian proposition title.
+(dolist (name '("cmcmsuarticle" "ruarticle" "cmcmsuthesis" "cmcmsuthesis-doctoral"))
   (setf (alist-get name prettytex-class-labels nil nil #'equal)
         '(:language ru :titles (("proposition" . "Утверждение")))))
 

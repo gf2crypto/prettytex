@@ -9,7 +9,10 @@
   "Literal class, language and title language in the selected build.")
 
 (defun prettytex--class-labels ()
-  (cdr (assoc (plist-get prettytex--build-presentation :class) prettytex-class-labels)))
+  "Prefer the declared class, then its literal bases in loading order."
+  (cl-loop for name in (cons (plist-get prettytex--build-presentation :class)
+                              (plist-get prettytex--build-presentation :base-classes))
+           thereis (cdr (assoc name prettytex-class-labels))))
 
 (defun prettytex--build-language ()
   "Use a literal language before a class default or the title script."
@@ -339,6 +342,11 @@ Never interpret code in SOURCE."
            ((and located (member kind prettytex--tex-input-commands))
             (push (list pos 'input-command (concat "\\" kind)) events))
            ((member kind prettytex--tex-input-forms)
+            ;; In \expandafter\LoadClass\expandafter[\opts]{base}, only
+            ;; the options expand.  Read the literal name, never the macro.
+            (when (and (equal kind "LoadClass")
+                       (looking-at (rx "\\expandafter" (* space) (group "["))))
+              (goto-char (match-beginning 1)))
             (if-let* ((options (or (prettytex--tex-group t) ""))
                       (files (or (prettytex--tex-group)
                                    (and (equal kind "input")
@@ -357,7 +365,10 @@ Never interpret code in SOURCE."
                   (when (and located (not body) (equal file "babel") (equal ext "sty"))
                     (when-let* ((lang (prettytex--tex-language options)))
                       (push (list pos 'presentation :language lang) events)))
-                  (push (list pos 'file file ext) events)))
+                  (if (and located (not body) (equal kind "LoadClass")
+                           (string-match-p (rx bos "\\" (+ (in "a-zA-Z@")) eos) file))
+                      (push (list pos 'dynamic-parent file) events)
+                    (push (list pos 'file file ext) events))))
               (when located (push (list pos 'dynamic kind) events))))
            ((member kind prettytex--tex-macro-forms)
             (skip-chars-forward "* \t\n\r")

@@ -1059,8 +1059,17 @@ PrettyTeX берёт номера из [[#numbered-references][выбранно�
 нет, пакет использует настройки класса, затем проверяет, есть ли кириллица
 в названии документа. В остальных случаях заголовки будут английскими.
 
-В [[file:prettytex-user.el][пользовательских правилах]] для =ruarticle= и =cmcmsuarticle= заданы
-русские названия. В этих классах =proposition= даёт «Утверждение».
+Если класс проекта подключает другой класс через =\LoadClass= или
+=\LoadClassWithOptions=, PrettyTeX сначала ищет настройки исходного класса,
+затем базовых классов в порядке загрузки. Например, для =paper-project=
+с преамбулой =\LoadClass{cmcmsuarticle}= подписи берутся из настроек
+=cmcmsuarticle=. Они доступны и до первой компиляции.
+Команда =M-x prettytex-describe-build= показывает классы, язык окружений
+и отдельно источник номеров.
+
+В [[file:prettytex-user.el][пользовательских правилах]] для =ruarticle=, =cmcmsuarticle=, =cmcmsuthesis=
+и =cmcmsuthesis-doctoral= заданы русские названия. В этих классах
+=proposition= даёт «Утверждение».
 Чтобы выбрать язык вручную, задайте =prettytex-block-language= значение
 =ru= или =en=. При русском языке =\translate{Exercise}= в объявлении
 даст «Упражнение», а явно заданное =\newtheorem{exercise}{Exercise}=

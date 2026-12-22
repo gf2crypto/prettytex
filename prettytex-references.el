@@ -205,14 +205,25 @@ With a prefix argument or nil FILE, resume automatic lookup."
 (defun prettytex--aux-recorded-inputs (main problems inputs)
   "Check template choices against MAIN and date numbers using recorded inputs."
   (let* ((root (prettytex-build-directory prettytex-current-build))
-         (paths (mapcar (lambda (path) (file-relative-name path root))
-                        (prettytex--read-recorder prettytex-current-build main #'prettytex--aux-watch)))
+         (parents (cl-remove-if-not (lambda (p) (eq (car p) 'dynamic-parent)) problems))
+         (owner (cadar parents))
+         (recorded (prettytex--read-recorder prettytex-current-build main
+                                             #'prettytex--aux-watch owner))
+         (paths (mapcar (lambda (path) (file-relative-name path root)) recorded))
          (case-fold-search nil))
-    (when (and paths
+    (when (and paths (not (cdr parents))
+               ;; A different local wrapper may load the same final base.
+               (or (not owner)
+                   (not (cl-set-exclusive-or
+                         (cl-loop for (file . version) in inputs
+                                  when (and version (string-suffix-p ".cls" file))
+                                  collect file)
+                         (cl-remove-if-not (lambda (p) (string-suffix-p ".cls" p)) recorded)
+                         :test #'equal)))
                (cl-every (lambda (name) (member name paths))
                          (plist-get prettytex--build-presentation :templates))
                (cl-every (lambda (problem) (prettytex--aux-recorded-p problem paths))
-                         problems))
+                         (remq (car parents) problems)))
       (catch 'missing
         (dolist (name paths)
           (let ((path (expand-file-name name root)))
@@ -329,7 +340,7 @@ Keep the printed number, never the page or the Hyperref destination."
         (setq prettytex--last-good-references nil))
       (when prettytex--aux-file
         (when (or problems (plist-get prettytex--build-presentation :templates))
-          (unless (and (cl-every (lambda (p) (eq (car p) 'dynamic)) problems)
+          (unless (and (cl-every (lambda (p) (memq (car p) '(dynamic dynamic-parent))) problems)
                        (setq inputs (ignore-errors
                                       (prettytex--aux-recorded-inputs
                                        prettytex--aux-file problems inputs))))

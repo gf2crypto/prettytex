@@ -565,6 +565,13 @@ With a prefix, or with nil for FILE, return to automatic selection."
       (when class
         (princ (format "Document class: %s%s\n" class
                        (if (stringp class-file) (concat " in " class-file) ""))))
+      (when-let* ((bases (plist-get prettytex--build-presentation :base-classes)))
+        (princ (format "Base classes: %s\n" (string-join bases " → "))))
+      (when (bound-and-true-p prettytex-latex-mode)
+        (princ (format "Environment language: %s (%s)\n"
+                       (if (prettytex--russian-labels-p) "ru" "en")
+                       (if (memq (bound-and-true-p prettytex-block-language) '(ru en))
+                           "manual" "auto"))))
       (princ presentation)
       (dolist (visit paths)
         (princ (format "\n%s\n" (mapconcat (lambda (path) (format "%s" path))
