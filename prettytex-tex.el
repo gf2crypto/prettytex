@@ -223,7 +223,14 @@
                             ((and (pred stringp) (rx string-start "O{" (group (* (not (any "{}"))))
                                                     "}" string-end))
                              (list :argument 'optional :default (match-string 1 (string-trim sig)))))))
-               (prettytex--environment-body spec (prettytex--tex-group) (prettytex--tex-group)))))))
+               (let ((open (prettytex--tex-group)) (close (prettytex--tex-group)))
+                 (or (prettytex--environment-body spec open close)
+                     ;; Keep the signature for template-specific readers.
+                     ;; Unknown environments remain opaque by default.
+                     (and modern sig open close (< (length sig) 128)
+                          (list :unsupported t :signature
+                                (replace-regexp-in-string
+                                 (rx "}" (+ space) "O{") "}O{" (string-trim sig)))))))))))
     (when (and name (string-match-p (rx string-start (+ (or alpha "*" digit "@" "-")) string-end) name))
       (cons name (or props '(:unsupported t))))))
 
@@ -249,7 +256,7 @@ These names alone never cause a file lookup or TeX evaluation.")
                          ;; begin must not consume the start of begingroup.
                          (regexp
                           (regexp-opt
-                           (append '("fi" "begin" "end" "begingroup" "endgroup"
+                           (append '("fi" "begin" "end" "begingroup" "endgroup" "IfFileExists"
                                      "bgroup" "egroup" "SetKwFunction" "label" "nllabel"
                                      "graphicspath" "DeclareGraphicsExtensions"
                                      "title" "setmainlanguage" "setdefaultlanguage")
@@ -341,6 +348,14 @@ Never interpret code in SOURCE."
                 (push (list pos 'rule key (list 'function-name label) nil) events))))
            ((and located (member kind prettytex--tex-input-commands))
             (push (list pos 'input-command (concat "\\" kind)) events))
+           ;; Only the literal, self-guarded input with an empty else
+           ;; branch has the semantics of an optional dependency.
+           ((and located (equal kind "IfFileExists")
+                 (looking-at (rx (* space) "{" (group (+ (in "a-zA-Z0-9_./-")) ".tex") "}"
+                                 (* space) "{" (* space) "\\input" (* space) "{"
+                                 (backref 1) "}" (* space) "}" (* space) "{" (* space) "}")))
+            (push (list pos 'optional-input (match-string-no-properties 1)) events)
+            (goto-char (match-end 0)))
            ((member kind prettytex--tex-input-forms)
             ;; In \expandafter\LoadClass\expandafter[\opts]{base}, only
             ;; the options expand.  Read the literal name, never the macro.

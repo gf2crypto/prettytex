@@ -104,16 +104,19 @@ A :kind may also select an existing handler such as heading or ref."
                             (equal key (downcase (nth 2 item)))))
                       prettytex-block-labels)))))
 
-(defun prettytex--resolve-environment (name bindings &optional seen)
-  "Resolve NAME in BINDINGS.  An opaque declaration blocks the fallback."
+(defun prettytex--resolve-environment (name bindings &optional seen preset)
+  "Resolve NAME in BINDINGS, guarding against cycles through SEEN.
+PRESET describes a known template declaration.  Manual rules override it.
+An unknown opaque declaration blocks the fallback."
   (unless (or (member name seen) (> (length seen) 12))
-    (let* ((declared (cadr (assoc (cons 'environment name) bindings)))
+    (let* ((declared (or preset (cadr (assoc (cons 'environment name) bindings))))
            (manual (cdr (assoc name prettytex-environment-rules)))
            ;; A presentation override does not start a new TeX counter.
-           (props (if (and manual (plist-member declared :numbered))
-                      (append manual (list :numbered (plist-get declared :numbered)
-                                           :sibling (plist-get declared :sibling)))
-                    (or manual declared)))
+           (props (cond ((and manual preset) (append manual preset))
+                        ((and manual (plist-member declared :numbered))
+                         (append manual (list :numbered (plist-get declared :numbered)
+                                              :sibling (plist-get declared :sibling))))
+                        (t (or manual declared))))
            (wrap (plist-get props :wrap)))
       (cond
        ((plist-get props :unsupported) nil)

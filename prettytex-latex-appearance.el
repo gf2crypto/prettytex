@@ -11,6 +11,7 @@
 (require 'prettytex-references)
 (require 'prettytex-graphics)
 (require 'prettytex-beamer)
+(require 'prettytex-cu)
 (require 'jit-lock)
 
 (declare-function LaTeX-current-environment "latex" (&optional arg))
@@ -276,7 +277,7 @@ overlay's exclusive end.  Never cross a newline to find its owner."
   (save-excursion
     (skip-chars-backward " \t")
     (when (cond ((bolp) (skip-chars-forward " \t") (eq (char-after) ?\\))
-                ((and (eq (char-before) ?\}) (looking-at-p "[ \t]*$"))
+                ((and (memq (char-before) '(?\} ?\])) (looking-at-p "[ \t]*$"))
                  (backward-char) t))
       (cl-find-if
        (lambda (ov)
@@ -427,11 +428,17 @@ overlay's exclusive end.  Never cross a newline to find its owner."
         (overlay-put owner 'prettytex-reference t)
         (push owner prettytex--reference-overlays)))))
 
+(defun prettytex--list-marker (name pos)
+  "Use the configured enumerate marker for CU's numdot at POS."
+  (or (assoc name prettytex-latex-item-markers)
+      (and (equal name "numdot") (prettytex-cu-p pos)
+           (assoc "enumerate" prettytex-latex-item-markers))))
+
 (defun prettytex--structure-item (beg name)
   (when (memq 'lists prettytex-latex-appearance-features)
     (let ((env (save-excursion (goto-char beg) (LaTeX-current-environment)))
           (end (point)))
-      (when-let* ((marker (cdr (assoc env prettytex-latex-item-markers))))
+      (when-let* ((marker (cdr (prettytex--list-marker env beg))))
         (when (and (prettytex-beamer--frame beg) (prettytex-beamer--skip-step))
           (setq end (point)))
         (skip-chars-forward " \t")
@@ -548,7 +555,8 @@ SHORT supplies the TOC title, never the displayed argument in BOUNDS."
          (mapcar (lambda (visit)
                    (let* ((points (cdr visit))
                           (entry (aref points (prettytex--checkpoint points pos))))
-                     (prettytex--resolve-environment name (cdr entry))))
+                     (prettytex--resolve-environment
+                      name (cdr entry) nil (prettytex-cu--rule name (cdr entry)))))
                  prettytex--master-paths)))
     (cond ((null rules) (prettytex--resolve-environment name nil))
           ((cl-every (lambda (rule) (equal rule (car rules))) (cdr rules)) (car rules)))))
@@ -598,7 +606,8 @@ The anchor may name a shared counter rather than the environment."
          (owner
           (if bounds
               (prettytex--structure-argument beg (point) name (car bounds) (cdr bounds)
-                                            (concat title " (") ")." face)
+                                            (if (plist-get rule :title-argument) "" (concat title " ("))
+                                            (if (plist-get rule :title-argument) "" ").") face)
             (prettytex--structure-replace
              beg inside name
              (if listp "" (concat title (when (and note (not (string-empty-p note)))
@@ -636,7 +645,7 @@ The anchor may name a shared counter rather than the environment."
       (when (= (car entry) beg)
         (pcase-let* ((`(,name ,open ,inside ,close ,end) (cdr entry))
                      (frame (prettytex-beamer--frame beg))
-                     (listp (assoc name prettytex-latex-item-markers))
+                     (listp (prettytex--list-marker name open))
                      (rule (if listp
                                (when (memq 'lists prettytex-latex-appearance-features)
                                  '(:title "" :argument nil))
@@ -649,14 +658,17 @@ The anchor may name a shared counter rather than the environment."
             (goto-char inside)
             (when (and frame (prettytex-beamer--skip-step listp))
               (setq inside (point)))
+            (when (plist-get rule :cu-options)
+              (setq rule (prettytex-cu--options rule close)
+                    inside (point)))
             (let* ((argument (plist-get rule :argument))
                    (optional (eq argument 'optional))
                    (present (and argument
                                  (save-excursion (skip-chars-forward " \t\n" close)
                                                  (eq (char-after) (if optional ?\[ ?{)))))
                    (bounds (when present (prettytex--structure-group optional))))
-              (when (and (or (and bounds (<= (point) close))
-                             (and (not present) (not (eq argument 'required))))
+              (when (and rule (or (and bounds (<= (point) close))
+                                  (and (not present) (not (eq argument 'required))))
                          (not (and listp (looking-at-p "[ \t]*\\["))))
                 (if (= beg open)
                     (prettytex--structure-heading beg inside close name rule bounds listp)

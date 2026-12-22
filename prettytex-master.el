@@ -391,7 +391,7 @@ When NOTIFIED about other files, keep unchanged math on screen."
     (prettytex--master-rebuild)))
 
 (defconst prettytex--master-directive
-  (rx "\\" (or "input" "include" "usepackage" "RequirePackage" "documentclass"
+  (rx "\\" (or "input" "include" "IfFileExists" "usepackage" "RequirePackage" "documentclass"
                (seq (regexp (regexp-opt prettytex--tex-input-commands))
                     (or eol (not (in "a-zA-Z@"))))
                (seq (regexp (regexp-opt prettytex--section-commands))
@@ -554,6 +554,7 @@ With a prefix, or with nil for FILE, return to automatic selection."
         (paths prettytex--master-paths)
         (context (prettytex--build-description prettytex-current-build))
         (presentation (prettytex--describe-presentation))
+        (cu (and (fboundp 'prettytex-cu-p) (prettytex-cu-p (point-max))))
         (class (plist-get prettytex--build-presentation :class))
         (class-file (plist-get prettytex--build-presentation :class-file))
         (profile (or prettytex-preamble-profile
@@ -572,6 +573,7 @@ With a prefix, or with nil for FILE, return to automatic selection."
                        (if (prettytex--russian-labels-p) "ru" "en")
                        (if (memq (bound-and-true-p prettytex-block-language) '(ru en))
                            "manual" "auto"))))
+      (when cu (princ "Environment template: CU\n"))
       (princ presentation)
       (dolist (visit paths)
         (princ (format "\n%s\n" (mapconcat (lambda (path) (format "%s" path))

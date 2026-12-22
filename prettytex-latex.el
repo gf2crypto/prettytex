@@ -9,6 +9,7 @@
 (require 'prettytex)
 (require 'prettytex-master)
 (require 'prettytex-latex-preview)
+(autoload 'prettytex-cu-p "prettytex-cu")
 (autoload 'prettytex-paper-select-template "prettytex-paper" nil t)
 
 (declare-function TeX-escaped-p "tex" (&optional pos))

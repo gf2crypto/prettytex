@@ -268,6 +268,12 @@ Each visit records only positions at which effective definitions change."
                       (not (prettytex--graph-scopes graph)))
                  (prettytex--problem graph 'dynamic-parent (cons file pos))
                (prettytex--problem graph 'dynamic name)))
+            (`(optional-input ,name)
+             (when-let* ((child (prettytex--search-input graph dir name "tex")))
+               (if (or (consp child) (prettytex--version child) (file-exists-p child))
+                   (setq bindings (prettytex--walk-input graph child path dir bindings))
+                 ;; Its creation must still invalidate the current snapshot.
+                 (push (list child) (prettytex--graph-files graph)))))
             (`(file ,name ,ext)
              ;; The top-level class can delegate to a selected preamble.
              ;; Preserve :class and its source for build diagnostics.
