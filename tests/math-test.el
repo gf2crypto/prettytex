@@ -450,7 +450,7 @@
     (should (equal (prettytex-test-draw (car pair)) (cdr pair))))
   (should (equal (prettytex-test-draw "\\sum_{\\begin{subarray}{c}i\\\\j\\end{subarray}}x")
                  (prettytex-test-draw "\\sum_{\\substack{i\\\\j}}x")))
-  (dolist (pair '(("\\underbrace{x+y}_{k}" . "(x+y)⏟_{k}")
+  (dolist (pair '(("\\underbrace{x+y}_{k}" . "x+y\n╰┬╯\n k")
                   ("a\\stackrel{?}{=}b" . "a≟b")
                   ("\\sum_{\\substack{i=1\\\\j=2}}x" . "∑_{i=1; j=2}x")
                   ("\\begin{array}{c|c}a&b\\\\\\hline c&d\\end{array}" . "(a │ b; ┄ c │ d)")
@@ -460,6 +460,32 @@
   (dolist (bad '("\\substack{}" "\\substack{i\\\\}" "\\substack{a&b}"
                  "\\overbrace{x}^{\\bad}" "\\underbrace{\\bad}_a" "\\stackrel{\\bad}{=}"
                  "\\bigg x" "\\left.x\\right" "\\left(x\\right]"))
+    (should-not (prettytex-test-draw bad))))
+
+(ert-deftest prettytex-horizontal-brackets ()
+  (dolist (pair '(("\\underbrace_{n_{1}}{A\\times \\dotsc \\times A}" . "A×…×A\n╰─┬─╯\nn_{1}")
+                  ("\\underbrace{A\\times \\dotsc \\times A}_{n_{1}}" . "A×…×A\n╰─┬─╯\nn_{1}")
+                  ("\\overbrace ^{n_{1}} {A+B+C}" . "n_{1}\n╭─┴─╮\nA+B+C")
+                  ("\\underbrace{\\overbrace{a+b}^{k}+c}_n" . " k\n╭┴╮\na+b+c\n╰─┬─╯\n  n")
+                  ("\\underbrace{x+y}_{\\substack{i\\\\j}}" . "x+y\n╰┬╯\n i\n j")
+                  ("\\underbrace{x+y}^a_b" . " a\nx+y\n╰┬╯\n b")
+                  ("\\underbrace{x+y}_b^a" . " a\nx+y\n╰┬╯\n b")
+                  ("\\overbracket[.3pt][1ex]{a+b}^k" . " k\n┌─┐\na+b")
+                  ("\\underbracket{ABCD}" . "ABCD\n└──┘")
+                  ("\\underrightarrow{AB}" . "AB\n─→")
+                  ("\\underleftarrow{ABC}" . "ABC\n←──")
+                  ("\\underleftrightarrow{ABC}" . "ABC\n←─→")))
+    (let ((tree (prettytex--parse (car pair))))
+      (should (equal (prettytex--render tree) (cdr pair)))
+      (should (equal (prettytex--render tree nil t) (cdr pair)))))
+  (should (equal (prettytex-test-draw "a\\overunderset{!}{k}{=}b") " !\na=b\n k"))
+  (dolist (name '("underbracket" "overbracket" "underleftarrow" "underrightarrow"
+                  "underleftrightarrow" "overunderset"))
+    (should (prettytex--known-p name)))
+  (dolist (bad '("\\underbrace{x}_a_b" "\\overbracket{x}^a^b" "\\underbrace_{n}"
+                 "\\underbrace_{n}{x}_m" "\\overbrace^n{\\bad}" "\\underbrace^n{x}"
+                 "\\underbracket[\\bad]{x}" "\\overbracket[1pt][2pt][3pt]{x}"
+                 "\\underbrace{x}_{}" "\\underbrace{}" "\\overunderset{a}{b}"))
     (should-not (prettytex-test-draw bad))))
 
 (ert-deftest prettytex-nice-matrix-and-array ()

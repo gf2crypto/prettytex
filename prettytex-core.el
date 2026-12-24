@@ -155,7 +155,9 @@ to nil to keep the source visible until point leaves the formula."
             (push (propertize " " 'face 'default 'display (list 'space :width (list (car cell)))) parts)))
           (push (cdr cell) parts))))
     (overlay-put ov 'display (pop parts))
-    (overlay-put ov 'before-string (apply #'concat (nreverse parts)))))
+    (overlay-put ov 'before-string
+                 (apply #'concat (car (overlay-get ov 'prettytex-breaks))
+                        (nreverse parts)))))
 
 (defun prettytex--center (ov)
   "Align OV relative to each window."
@@ -204,6 +206,14 @@ to nil to keep the source visible until point leaves the formula."
               (progn (goto-char (prettytex-fragment-end fragment))
                      (looking-at-p "[ \t]*$"))))))
 
+(defun prettytex--inline-breaks (beg end)
+  "Visual breaks separating a stacked formula at BEG..END from nearby prose."
+  (save-excursion
+    (goto-char beg)
+    (skip-chars-backward " \t")
+    (cons (unless (bolp) "\n")
+          (progn (goto-char end) (unless (looking-at-p "[ \t]*$") "\n")))))
+
 (defun prettytex--offer (fragment)
   (when-let* (((eq prettytex-display 'hybrid))
               (offer (prettytex-adapter-offer prettytex--adapter)))
@@ -226,7 +236,8 @@ Unless LOCAL-ONLY, offer unsupported syntax to the preview adapter."
                        tree (display-graphic-p)
                        (and (eq (caar tree) 'grid-expression) (not standalone))))
                 ((not (string-empty-p text))))
-          (let ((ov (make-overlay beg end nil t nil)))
+          (let ((ov (make-overlay beg end nil t nil))
+                (vertical (and (eq (caar tree) 'grid-expression) (cadar tree))))
             (overlay-put ov 'prettytex-math t)
             (overlay-put ov 'prettytex-source-length (- end beg))
             (overlay-put ov 'prettytex-standalone standalone)
@@ -239,7 +250,17 @@ Unless LOCAL-ONLY, offer unsupported syntax to the preview adapter."
             ;; major mode.  The visible formula starts from the body face.
             (overlay-put ov 'face 'default)
             (overlay-put ov 'display text)
-            (when (and (display-graphic-p) standalone)
+            (when (eq vertical 'prefix-label)
+              (overlay-put ov 'help-echo
+                           "LaTeX expects the expression before the label, e.g. \\underbrace{x}_{n}"))
+            ;; An inline brace needs its own rows.  Do not attach preceding
+            ;; prose to the first row or following prose to the label.
+            (when (and vertical (not standalone))
+              (let ((breaks (prettytex--inline-breaks beg end)))
+                (overlay-put ov 'prettytex-breaks breaks)
+                (overlay-put ov 'before-string (car breaks))
+                (overlay-put ov 'after-string (cdr breaks))))
+            (when (and (display-graphic-p) (or standalone vertical))
               (when (memq (caar tree) '(rows grid-expression))
                 (overlay-put ov 'prettytex-lines (split-string text "\n")))
               (when (or prettytex-center-display (overlay-get ov 'prettytex-lines))
@@ -307,7 +328,10 @@ the display while waiting for that pass or rerendering unchanged math."
             (< start (point-min)) (> end (point-max))) ov)
        ((when-let* ((frag (prettytex--matching-fragment start end)))
           (or (not (overlay-get ov 'prettytex-math))
-              (eq (overlay-get ov 'prettytex-standalone) (prettytex--standalone-p frag))))
+              (and (eq (overlay-get ov 'prettytex-standalone) (prettytex--standalone-p frag))
+                   (or (not (overlay-get ov 'prettytex-breaks))
+                       (equal (overlay-get ov 'prettytex-breaks)
+                              (prettytex--inline-breaks start end))))))
         (overlay-put ov 'prettytex-recheck nil)
         ov)
        ;; An older queued pass can run while the user is typing a

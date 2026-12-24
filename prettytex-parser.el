@@ -88,6 +88,17 @@
 (defconst prettytex--brackets
   '(("(" . ")") ("[" . "]") ("{" . "}") ("⟨" . "⟩") ("|" . "|") ("‖" . "‖")
     ("⌊" . "⌋") ("⌈" . "⌉")))
+(defconst prettytex--horizontal-brackets
+  '("underbrace" "overbrace" "underbracket" "overbracket"))
+(defconst prettytex--under-arrows
+  '(("underrightarrow" . "⟶") ("underleftarrow" . "⟵")
+    ("underleftrightarrow" . "⟷")))
+
+(defun prettytex--vertical-annotation-p (name)
+  "Whether NAME requires its own rows even inside a paragraph."
+  (or (member name prettytex--horizontal-brackets)
+      (assoc name prettytex--under-arrows)))
+
 (defconst prettytex--accents
   '(("vec" . #x20D7) ("hat" . #x302) ("widehat" . #x302) ("bar" . #x304)
     ("tilde" . #x303) ("widetilde" . #x303) ("dot" . #x307) ("overline" . #x305)
@@ -133,6 +144,7 @@
       (member name prettytex--fonts)
       (assoc name prettytex--font-aliases)
       (assoc name prettytex--accents)
+      (prettytex--vertical-annotation-p name)
       (cl-some (lambda (sizes) (member name sizes)) prettytex--delimiter-sizes)
       (member name '("operatorname" "text" "sample" "binom" "tbinom" "dbinom" "sqrt"
                      "frac" "tfrac" "dfrac" "sfrac" "cfrac" "begin" "end" "\\" "hline" "cline" "multicolumn"
@@ -144,7 +156,7 @@
                      "color" "textcolor" "normalcolor" "displaystyle" "textstyle"
                      "scriptstyle" "scriptscriptstyle" "small" "footnotesize"
                      "scriptsize" "normalsize" "large" "Large"
-                     "underbrace" "overbrace" "substack" "overset" "underset"
+                     "substack" "overset" "underset" "overunderset"
                      "CodeBefore" "Body" "CodeAfter" "SubMatrix" "OverBrace"
                      "UnderBrace" "Block" "columncolor" "setcounter"))))
 
@@ -342,7 +354,8 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
 
 (defun prettytex--parse-sequence (body stack parameters &optional text)
   "Parse BODY as math atoms, or as a mixed text cell when TEXT is set."
-  (let ((i 0) (n (length body)) (display-depth 0) (scale 1.0) has-grid numbered-row-depth)
+  (let ((i 0) (n (length body)) (display-depth 0) (scale 1.0)
+        has-grid vertical numbered-row-depth)
     (save-match-data
       (cl-labels
           ((fail () (throw 'unsupported nil))
@@ -365,6 +378,16 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                (let ((node (atom-at depth)))
                  (when (eq (car node) 'delimiter) (fail))
                  (list node))))
+           (math-group (name nodes)
+             ;; Expose a single bracket from a macro to the surrounding
+             ;; layout, including any limits following the macro call.
+             (if (and (eq (caar nodes) 'annotation) (null (cdr nodes))
+                      (prettytex--vertical-annotation-p (cadar nodes)))
+                 (progn
+                   (unless stack (setq has-grid t))
+                   (unless vertical (setq vertical 'vertical))
+                   (car nodes))
+               (list 'group name nodes)))
            (expand (name rule depth)
              (when (or (member name stack) (>= (length stack) 12)) (fail))
              (if (eq (car rule) 'literal)
@@ -395,9 +418,8 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                      (let ((s (ignore-errors (apply (nth 2 rule) args))))
                        (unless (and (stringp s) (> (length s) 0)) (fail))
                        (list 'literal s))
-                   (list 'group name
-                         (or (prettytex--parse template (cons name stack) args)
-                             (fail)))))))
+                   (math-group name (or (prettytex--parse template (cons name stack) args)
+                                        (fail)))))))
            (literal-group (pattern)
              (space)
              (unless (and (eq (take) ?{) (eql i (string-match pattern body i)))
@@ -809,7 +831,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                  (cl-incf i (length "{subarray}{c}"))
                  (stack-lines depth "\\end{subarray}"))
                 ((equal name "begin") (table depth))
-                ((equal name "ensuremath") (list 'group name (argument (1+ depth))))
+                ((equal name "ensuremath") (math-group name (argument (1+ depth))))
                 ((member name '("qed" "qedhere")) '(symbol "□"))
                 ((equal name "hspace")
                  (when (eq (peek) ?*) (take))
@@ -873,22 +895,47 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                      (fail))
                    (list (caar arg) (cadar arg) (nth 2 (car arg))
                          (intern (substring name 4)))))
-                ((member name '("stackrel" "overset" "underset"))
-                 (let ((label (argument (1+ depth))) (base (argument (1+ depth))))
+                ((member name '("stackrel" "overset" "underset" "overunderset"))
+                 (let ((above (unless (equal name "underset") (argument (1+ depth))))
+                       (below (when (member name '("underset" "overunderset"))
+                                (argument (1+ depth))))
+                       (base (argument (1+ depth))))
                    (if (and (equal name "stackrel") (equal base '((literal "=")))
-                            (equal label '((alphabet "mathrm" ((variable "d")
+                            (equal above '((alphabet "mathrm" ((variable "d")
                                                                (variable "e")
                                                                (variable "f"))))))
                        '(symbol "≝")
                      (unless stack (setq has-grid t))
-                     (list 'annotation name base label))))
-                ((member name '("underbrace" "overbrace"))
-                 (let ((base (argument (1+ depth))))
-                   (space)
-                   (unless stack (setq has-grid t))
-                   (list 'annotation name base
-                         (when (eq (peek) (if (equal name "underbrace") ?_ ?^))
-                           (take) (argument (1+ depth))))))
+                     (list 'annotation name base above below))))
+                ((prettytex--vertical-annotation-p name)
+                 (space)
+                 (when (string-suffix-p "bracket" name)
+                   ;; Mathtools allows literal rule thickness and end height.
+                   ;; The text representation uses the font's stroke metrics.
+                   (dotimes (_ 2)
+                     (when (eq (peek) ?\[)
+                       (unless (eql i (string-match
+                                       (rx "[" (* blank) (or (+ digit) (seq (* digit) "." (+ digit)))
+                                           (* blank) (or "pt" "em" "ex" "mm" "cm" "in") (* blank) "]")
+                                       body i))
+                         (fail))
+                       (setq i (match-end 0))
+                       (space)))
+                   (when (eq (peek) ?\[) (fail)))
+                 (unless stack (setq has-grid t))
+                 (unless vertical (setq vertical 'vertical))
+                 ;; Also display a draft with the label before the braced
+                 ;; expression.  Warn on the overlay, never rewrite the TeX.
+                 (let* ((under (string-prefix-p "under" name))
+                        (label (when (and (member name prettytex--horizontal-brackets)
+                                          (eq (peek) (if under ?_ ?^)))
+                                 (take)
+                                 (setq vertical 'prefix-label)
+                                 (prog1 (argument (1+ depth))
+                                   (space)
+                                   (unless (eq (peek) ?{) (fail))))))
+                   (list 'annotation name (argument (1+ depth))
+                         (unless under label) (when under label))))
                 ((equal name "substack")
                  (space)
                  (unless (eq (take) ?{) (fail))
@@ -937,7 +984,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                    (if (and (not (member name '("overline" "underline" "bar")))
                             (prettytex--wide-accent-p base))
                        (progn (unless stack (setq has-grid t))
-                              (list 'annotation name base nil))
+                              (list 'annotation name base nil nil))
                      (list 'accent name base))))
                 ((cl-some (lambda (sizes) (member name sizes))
                           prettytex--delimiter-sizes)
@@ -1034,7 +1081,15 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                    (let ((kind (take)))
                      (when (or (null nodes) (memq kind scripts)) (fail))
                      (push kind scripts)
-                     (push (list 'script kind (argument (1+ depth))) nodes)))
+                     (let ((arg (argument (1+ depth))))
+                       ;; Braces take limits on either side, in either order.
+                       ;; Keep the same duplicate check as for ordinary scripts.
+                       (if (and (eq (caar nodes) 'annotation)
+                                (member (cadar nodes) prettytex--horizontal-brackets))
+                           (let ((slot (if (= kind ?^) 3 4)))
+                             (when (nth slot (car nodes)) (fail))
+                             (setf (nth slot (car nodes)) arg))
+                         (push (list 'script kind arg) nodes)))))
                   (t
                    (setq scripts nil)
                    (let ((next
@@ -1117,7 +1172,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
         (let ((tree (if text (tabular-content 0) (sequence-of 0 nil))))
           (unless (= i n) (fail))
           (when (and (cdr tree) (assq 'rows tree)) (fail))
-          (if has-grid (list (list 'grid-expression nil tree)) tree))))))
+          (if has-grid (list (list 'grid-expression vertical tree)) tree))))))
 
 (provide 'prettytex-parser)
 ;;; prettytex-parser.el ends here

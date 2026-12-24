@@ -210,6 +210,13 @@
         (should (equal (prettytex-test-strings) '("supp 𝒞")))
         (should (equal source (buffer-string)))))))
 
+(ert-deftest prettytex-horizontal-bracket-macro ()
+  (prettytex-test-with-registry
+    (prettytex-register-macro "\\marked" 1 "\\ensuremath{\\underbrace{#1}}")
+    (should (equal (prettytex-test-draw "\\marked{x+y}_n") "x+y\n╰┬╯\n n"))
+    (prettytex-register-macro "\\underbrace" 1 "\\mathbf{#1}")
+    (should (equal (prettytex-test-draw "\\underbrace{x}_n") "𝐱_{n}"))))
+
 (ert-deftest prettytex-test-cycle-and-invalid-macro ()
   (prettytex-test-with-registry
     (prettytex-register-macro "\\one" 0 "\\two")

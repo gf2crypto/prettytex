@@ -96,6 +96,22 @@
 \(\sfrac{a+b}{c+d}\) и \(\frac{1}{N^{\sfrac14}}\).
 
 ** Подписи и пределы
+:PROPERTIES:
+:CUSTOM_ID: math-braces
+:END:
+
+В произведении \(\underbrace{A\times \dotsc \times A}_{n_{1}}\) все
+множители одинаковы. Проверьте, где стоит индекс у буквы \(n\).
+
+\[
+  \underbrace{\overbrace{a+b}^{k}+c}_{\substack{i+j=n\\i,j\ge 0}}
+  \qquad \underbracket{A+B}_{u} \qquad \overbracket{C+D}^{v}
+\]
+
+\[
+  \underleftarrow{XYZ} \quad \underrightarrow{ABC}
+  \quad \underleftrightarrow{PQ} \quad X \overunderset{a}{b}{\to} Y
+\]
 
 Сравните \(\underbrace{a+\cdots+a}_{n}=na\) с отдельной формулой.
 

@@ -265,7 +265,8 @@ first and last parentheses in (a+b)(c+d) do not enclose the product."
     ((or 'sample 'arrow) 'rel)
     ('annotation
      (if (equal (cadr node) "stackrel") 'rel
-       (if (and (member (cadr node) '("overset" "underset")) (length= (nth 2 node) 1))
+       (if (and (member (cadr node) '("overset" "underset" "overunderset"))
+                (length= (nth 2 node) 1))
            (prettytex--math-class (car (nth 2 node))) 'ord)))
     ('mathop 'op)
     ('operator
@@ -418,15 +419,20 @@ meets at an alignment point.  Missing trailing cells take no space."
 (defun prettytex--grid-model (nodes draw inline)
   "Render leaves of NODES once with DRAW, retaining the table structure."
   (cl-labels
-      ((sequence-model (seq &optional aligned)
+      ((label-lines (arg)
+         (when arg
+           (mapcar (lambda (line) (funcall draw line nil t))
+                   (if (and (length= arg 1) (eq (caar arg) 'substack))
+                       (nth 2 (car arg)) (list arg)))))
+       (sequence-model (seq &optional aligned)
          (let ((seq (prettytex--space-list seq nil aligned)) run parts)
            (while seq
              (cond
               ((and (not inline) (eq (caar seq) 'annotation))
                (when run (push (funcall draw (nreverse run) t nil t) parts) (setq run nil))
-               (pcase-let ((`(annotation ,name ,base ,label) (pop seq)))
+               (pcase-let ((`(annotation ,name ,base ,above ,below) (pop seq)))
                  (push (list 'annotation name (sequence-model base)
-                             (when label (funcall draw label nil t))
+                             (label-lines above) (label-lines below)
                              prettytex-scale) parts)))
               ((and (not inline) (eq (caar seq) 'script)
                     (cl-some (lambda (node)
@@ -440,10 +446,7 @@ meets at an alignment point.  Missing trailing cells take no space."
                      above below)
                  (when run (push (funcall draw (nreverse run) t nil t) parts) (setq run nil))
                  (while (eq (caar seq) 'script)
-                   (let* ((node (pop seq)) (arg (nth 2 node))
-                          (lines (if (and (length= arg 1) (eq (caar arg) 'substack))
-                                     (nth 2 (car arg)) (list arg)))
-                          (labels (mapcar (lambda (line) (funcall draw line nil t)) lines)))
+                   (let* ((node (pop seq)) (labels (label-lines (nth 2 node))))
                      (if (eq (cadr node) ?^) (setq above labels) (setq below labels))))
                  (push (list 'substack op above below) parts)))
               ((and (not inline) (eq (caar seq) 'arrow))
@@ -714,23 +717,39 @@ Measure single cells first, then widen spans that need more room."
                     (when text (list (cons (/ (- total (funcall measure text)) 2) text))))
                   (list above arrow below)))))
 
-(defun prettytex--brace-line (width above scale measure)
-  "Draw an extensible horizontal brace within WIDTH in the current font."
+(defun prettytex--brace-line (width above scale measure &optional name)
+  "Draw a horizontal brace or bracket for NAME spanning WIDTH in the current font."
   (let* ((face (list (list :height (float scale)) 'fixed-pitch 'prettytex-symbol-face))
          (unit (max 1 (funcall measure (propertize "─" 'face face))))
-         (arm (make-string (max 0 (/ (- (/ width unit) 3) 2)) ?─)))
-    (propertize (if above (concat "╭" arm "┴" arm "╮") (concat "╰" arm "┬" arm "╯"))
+         (square (and name (string-suffix-p "bracket" name)))
+         ;; A brace needs an odd number of cells for its central tip.
+         ;; A NiceMatrix span has fixed boundaries and must round down.
+         (span (max 3 (cond ((null name) (/ width unit))
+                            (square (round width unit))
+                            (t (1+ (* 2 (/ width (* 2 unit))))))))
+         (arm (make-string (if square (- span 2) (/ (- span 3) 2)) ?─)))
+    (propertize (cond (square (if above (concat "┌" arm "┐") (concat "└" arm "┘")))
+                      (above (concat "╭" arm "┴" arm "╮"))
+                      (t (concat "╰" arm "┬" arm "╯")))
                 'face face)))
 
-(defun prettytex--decorate-box (box labels above measure)
-  "Stack LABELS above or below BOX without moving its mathematical axis."
-  (let* ((width (cl-loop with w = (car box) for s in labels
+(defun prettytex--decorate-box (box above below measure)
+  "Center ABOVE and BELOW against BOX without moving its mathematical axis."
+  (let* ((width (cl-loop with w = (car box) for s in (append above below)
                          do (setq w (max w (funcall measure s))) finally return w))
          (pad (/ (- width (car box)) 2))
          (middle (cdr (prettytex--box-row (list (cons pad box)))))
-         (blank (make-list (length labels) nil))
-         (lines (mapcar (lambda (s) (list (cons (/ (- width (funcall measure s)) 2) s))) labels)))
-    (cons width (if above (append lines middle blank) (append blank middle lines)))))
+         ;; A nested annotation already reserved space on the opposite side.
+         ;; Fill those rows first, then extend symmetrically at both ends.
+         (top (or (cl-position-if #'identity middle) (throw 'unsupported nil)))
+         (end (1+ (cl-position-if #'identity middle :from-end t)))
+         (upper (- (length above) top))
+         (lower (- (length below) (- (length middle) end)))
+         (extra (max 0 upper lower))
+         (center (lambda (s) (list (cons (/ (- width (funcall measure s)) 2) s)))))
+    (cons width (append (make-list (- extra upper) nil) (mapcar center above)
+                        (cl-subseq middle top end)
+                        (mapcar center below) (make-list (- extra lower) nil)))))
 
 (defun prettytex--accent-label (name)
   (pcase name
@@ -741,7 +760,8 @@ Measure single cells first, then widen spans that need more room."
     ("acute" "´") ("grave" "`") ("mathring" "˚")
     ((or "vec" "overrightarrow") "⟶")
     ("overleftarrow" "⟵")
-    ("overleftrightarrow" "⟷")))
+    ("overleftrightarrow" "⟷")
+    (_ (cdr (assoc name prettytex--under-arrows)))))
 
 (defun prettytex--accent-line (name width scale measure)
   "Center a mark or extend an arrow over a base of measured WIDTH."
@@ -814,17 +834,18 @@ With ABSOLUTE, retain offsets from the left edge instead of inter-run gaps."
                                                      (list (cons (/ (- width (funcall measure s)) 2) s))))
                                                  lines))))
                           ((eq (car part) 'annotation)
-                           (pcase-let* ((`(annotation ,name ,base ,label ,factor) part)
+                           (pcase-let* ((`(annotation ,name ,base ,above ,below ,factor) part)
                                         (box (sequence-box base scale))
-                                        (above (not (member name '("underbrace" "underset"))))
-                                        (mark (if (member name '("underbrace" "overbrace"))
+                                        (up (not (string-prefix-p "under" name)))
+                                        (mark (if (member name prettytex--horizontal-brackets)
                                                   (prettytex--brace-line
-                                                   (car box) above factor measure)
+                                                   (car box) up factor measure name)
                                                 (prettytex--accent-line
                                                  name (car box) factor measure))))
-                             (prettytex--decorate-box
-                              box (delq nil (if above (list label mark) (list mark label)))
-                              above measure)))
+                             (when mark
+                               (if up (setq above (append above (list mark)))
+                                 (push mark below)))
+                             (prettytex--decorate-box box above below measure)))
                           ((eq (car part) 'index)
                            ;; An index belongs to the whole matrix, at its
                            ;; upper or lower right corner.
@@ -898,7 +919,8 @@ With ABSOLUTE, retain offsets from the left edge instead of inter-run gaps."
 
 (defun prettytex--render (tree &optional graphical inline)
   "Render TREE with raised scripts when GRAPHICAL.
-Use compact matrices and labelled arrows when INLINE."
+Use compact matrices and labelled arrows when INLINE unless a bracket
+or an arrow below an expression requires separate rows."
   (catch 'unsupported
     (let ((remaining 8192) in-fraction
           (prettytex-math-spacing (if (eq prettytex-math-spacing 'auto)
@@ -977,7 +999,7 @@ Use compact matrices and labelled arrows when INLINE."
                       (prettytex--grid-model children
                        (lambda (seq &optional adjacent label spaced)
                          (draw seq (if label (1+ depth) depth) offset nil (not adjacent) spaced))
-                       inline)
+                       (and inline (not value)))
                       graphical))
                     ('grid (throw 'unsupported nil))
                     ('rows
@@ -992,24 +1014,24 @@ Use compact matrices and labelled arrows when INLINE."
                      (mapconcat (lambda (row) (draw row depth offset alphabet t))
                                 children (draw '((literal "; ")) depth offset nil)))
                     ('annotation
-                     (let* ((label (nth 3 node))
-                            (up (not (member value '("underbrace" "underset"))))
-                            (brace (member value '("underbrace" "overbrace")))
+                     (let* ((above (nth 3 node))
+                            (below (nth 4 node))
                             (accent (prettytex--accent-label value))
                             (base (draw children depth offset alphabet t)))
                        (cond
                         ((and (equal value "stackrel") (equal base "=")
-                              (equal label '((literal "?"))))
+                              (equal above '((literal "?"))))
                          (draw '((symbol "≟")) depth offset nil))
+                        ;; In a linear context such as a fraction or script,
+                        ;; never move a horizontal bracket beside its base.
+                        ((prettytex--vertical-annotation-p value)
+                         (throw 'unsupported nil))
                         (accent (concat (draw (list (list 'symbol accent)) depth offset nil)
                                         (wrap base depth offset)))
                         (t
-                         (concat (if (or brace (cdr children)) (wrap base depth offset) base)
-                                 (when brace
-                                   (draw (list (list 'symbol (if up "⏞" "⏟"))) depth offset nil))
-                                 (when label
-                                   (draw (list (list 'script (if up ?^ ?_) label))
-                                         depth offset nil)))))))
+                         (concat (if (cdr children) (wrap base depth offset) base)
+                                 (when above (draw (list (list 'script ?^ above)) depth offset nil))
+                                 (when below (draw (list (list 'script ?_ below)) depth offset nil)))))))
                     ('arrow
                      ;; Inside a paragraph or a script, keep the arrow on one line.
                      (let ((gap (and (eq prettytex-math-spacing 'compact) prettytex-relation-space))
