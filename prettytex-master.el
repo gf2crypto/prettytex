@@ -28,6 +28,8 @@
 (defvar-local prettytex--last-master-input nil)
 (defvar-local prettytex--master-paths nil)
 (defvar-local prettytex--master-timer nil)
+(defvar-local prettytex--master-reuse nil
+  "Whether all edits pending on the master timer allow reuse of unchanged notation.")
 (defvar-local prettytex--environments nil)
 (defvar-local prettytex--master-dirty nil)
 (defvar-local prettytex--master-files nil
@@ -36,6 +38,8 @@
   "Unique positions of labels and literal TOC titles in the selected build.")
 (defvar-local prettytex--build-files-function nil
   "Optional reader of build outputs given input versions.  Return files to watch.")
+(defvar-local prettytex--references-changed-hook nil
+  "Refresh numbers when the notation and document presentation are unchanged.")
 
 (defun prettytex--master-input ()
   (let ((value (bound-and-true-p TeX-master)))
@@ -319,20 +323,23 @@ key.  Moving such a label within its file does not change the link."
     (when (eq prettytex-display 'hybrid)
       (when-let* ((clear (prettytex-adapter-clear prettytex--adapter)))
         (funcall clear)))
-    (when changed (run-hooks 'prettytex--before-refresh-hook))
+    (when changed (run-hooks 'prettytex--references-changed-hook))
     (when (or changed (eq prettytex-display 'hybrid))
       (jit-lock-refontify))))
 
-(defun prettytex--master-rebuild (&optional notified)
+(defun prettytex--master-rebuild (&optional reuse)
   "Replace this buffer's snapshot without evaluating file variables.
-When NOTIFIED about other files, keep unchanged math on screen."
-  (when prettytex--master-timer (cancel-timer prettytex--master-timer))
-  (setq prettytex--master-timer nil)
+REUSE unchanged notation after file notifications or delimiter edits.
+A pending full refresh takes precedence."
+  (when prettytex--master-timer
+    (cancel-timer prettytex--master-timer)
+    (setq reuse prettytex--master-reuse
+          prettytex--master-timer nil prettytex--master-reuse nil))
   (save-excursion
     (save-match-data
       (save-restriction
         (widen)
-        (let* ((old-key (and notified prettytex--master-paths
+        (let* ((old-key (and reuse prettytex--master-paths
                              (prettytex--master-notation-key)))
                (old-labels prettytex--master-labels)
                (old-refs (bound-and-true-p prettytex--references))
@@ -357,8 +364,10 @@ When NOTIFIED about other files, keep unchanged math on screen."
                          (setcdr target (copy-marker (cdr target) t))))
                      prettytex--master-labels))
           (dolist (visit prettytex--master-paths)
-            (cl-loop for entry across (cdr visit)
-                     do (setcar entry (copy-marker (car entry) t))))
+            ;; The initial bindings always start at point-min, even
+            ;; when a new environment is inserted before the first word.
+            (cl-loop for entry across (cdr visit) for i from 0
+                     do (setcar entry (copy-marker (car entry) (> i 0)))))
           (when (and (not noninteractive) (not prettytex-current-master))
             (cond
              ((cdr prettytex-master-candidates)
@@ -375,7 +384,9 @@ When NOTIFIED about other files, keep unchanged math on screen."
                 (prettytex--master-refresh-annotations old-refs old-labels previous)
               (prettytex--reset-notation))))))))
 
-(defun prettytex--master-queue ()
+(defun prettytex--master-queue (&optional reuse)
+  (setq prettytex--master-reuse (and reuse (or (not prettytex--master-timer)
+                                              prettytex--master-reuse)))
   (when prettytex--master-timer (cancel-timer prettytex--master-timer))
   (setq prettytex--master-timer
         (run-at-time 0.15 nil
@@ -435,7 +446,7 @@ can change its meaning even when its spelling stays the same."
 
 (defun prettytex--master-after (beg end _old)
   (when (or prettytex--master-dirty (prettytex--master-directive-p beg end))
-    (prettytex--master-queue)))
+    (prettytex--master-queue (eq prettytex--master-dirty 'environment))))
 
 (defun prettytex--master-after-save ()
   "Record the saved source version without clearing the current display.
@@ -473,7 +484,8 @@ Keep that request intact and check other files independently."
   (remove-hook 'kill-buffer-hook #'prettytex--master-stop t)
   (prettytex--unwatch)
   (when prettytex--master-timer (cancel-timer prettytex--master-timer))
-  (setq prettytex--master-timer nil prettytex--master-paths nil prettytex--master-files nil
+  (setq prettytex--master-timer nil prettytex--master-reuse nil
+        prettytex--master-paths nil prettytex--master-files nil
         prettytex--master-labels nil prettytex--build-presentation nil
         prettytex--environment-function nil prettytex--environments nil
         prettytex-current-master nil prettytex-current-build nil prettytex-master-candidates nil

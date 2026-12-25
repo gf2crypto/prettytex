@@ -81,6 +81,16 @@
                    (throw 'done (buffer-substring-no-properties start (1- (point))))))))
         nil))))
 
+(defun prettytex--tex-environment-name ()
+  "Read a literal environment name without consuming later commands.
+While the closing brace is missing, resume scanning after the opener."
+  (skip-chars-forward " \t\n\r")
+  (when (eq (char-after) ?{)
+    (forward-char)
+    (when (looking-at (rx (group (* (not (any "{}\\%\n")))) "}"))
+      (goto-char (match-end 0))
+      (match-string-no-properties 1))))
+
 (defun prettytex--tex-rule (kind)
   "Read the arguments and replacement of a declaration of KIND."
   (skip-chars-forward " \t\n\r")
@@ -327,7 +337,7 @@ Never interpret code in SOURCE."
            ((and located (member kind '("begingroup" "endgroup" "bgroup" "egroup")))
             (push (list pos (if (string-prefix-p "b" kind) 'enter 'leave) "group") events))
            ((and located (member kind '("begin" "end")))
-            (when-let* ((env (prettytex--tex-group)))
+            (when-let* ((env (prettytex--tex-environment-name)))
               (when (equal env "document") (setq body t))
               (when (member env '("algorithm" "algorithm*"))
                 (setq algorithm (equal kind "begin")))

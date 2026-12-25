@@ -205,6 +205,34 @@
     (insert "new")
     (should prettytex--master-timer)))
 
+(ert-deftest prettytex-latex-edit-revealed-environment ()
+  (prettytex-test-latex "Start $a$.\n\n\\begin{equation}x\\end{equation}\n\nLast $b$."
+    (let ((neighbor (cdr (get-char-property-and-overlay (search-forward "$a") 'prettytex-math))))
+      (search-forward "\\beg")
+      (prettytex--move)
+      (should prettytex--current)
+      (dolist (repair '(nil t))
+        (if repair (delete-char -1) (insert "x"))
+        (prettytex--move)
+        (timer-event-handler prettytex--master-timer)
+        (should prettytex--current)
+        (should (overlay-buffer neighbor)))
+      (goto-char 1)
+      (prettytex--move)
+      (should (equal (prettytex-test-math) '("a" "x" "b"))))))
+
+(ert-deftest prettytex-latex-environment-changes-scope ()
+  (prettytex-test-latex
+      (concat "Start.\\newcommand{\\foo}{A}\n\\begin{proof}\n"
+              "\\renewcommand{\\foo}{B}\n\\end{proof}\n\nAfter $\\foo$.")
+    (should (equal (prettytex-test-math) '("A")))
+    (search-forward "\\end{pro")
+    (dolist (repair '(nil t))
+      (if repair (delete-char -1) (insert "x"))
+      (timer-event-handler prettytex--master-timer)
+      (jit-lock-fontify-now)
+      (should (equal (prettytex-test-math) (if repair '("A") '("B")))))))
+
 (ert-deftest prettytex-latex-delimiters ()
   (prettytex-test-latex
       (concat "Cost \\$5 and $x_{i_{j}}$ or $$\\alpha$$.\n"

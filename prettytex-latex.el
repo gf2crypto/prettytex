@@ -38,7 +38,7 @@
                        "newenvironment" "renewenvironment" "NewDocumentEnvironment"
                        "RenewDocumentEnvironment" "DeclareDocumentEnvironment"
                        "def" "edef" "gdef" "xdef" "newtheorem" "declaretheorem" "label" "url" "path"))
-      (not (in "a-zA-Z@"))))
+      (or eol (not (in "a-zA-Z@")))))
 
 (defvar-local prettytex-latex--excluded nil
   "Sorted vector of marker pairs for definitions, code and document boundaries.")
@@ -96,6 +96,11 @@
     (when (string-suffix-p "environment" (downcase name))
       (prettytex-latex--group)))))
 
+(defun prettytex-latex--code-environments ()
+  (append (LaTeX-verbatim-environments)
+          '("Verbatim" "Verbatim*" "lstlisting" "lstlisting*"
+            "minted" "minted*" "comment" "alltt" "code")))
+
 (defun prettytex-latex--index ()
   "Locate regions which may span many paragraphs, without parsing formulas."
   (save-restriction
@@ -103,9 +108,7 @@
     (save-excursion
       (goto-char (point-min))
       (let ((case-fold-search nil)
-            (code (append (LaTeX-verbatim-environments)
-                          '("Verbatim" "Verbatim*" "lstlisting" "lstlisting*"
-                            "minted" "minted*" "comment" "alltt" "code")))
+            (code (prettytex-latex--code-environments))
             spans class body document stack pairs)
         (while (re-search-forward prettytex-latex--structural nil t)
           (let ((start (match-beginning 0)) (name (match-string-no-properties 1)))
@@ -115,7 +118,7 @@
               (cond
                ((equal name "documentclass") (setq class start))
                ((member name '("begin" "end"))
-                (let ((env (prettytex--tex-group)))
+                (let ((env (prettytex--tex-environment-name)))
                   (cond
                    ((equal env "document")
                     (if (equal name "begin")
@@ -312,7 +315,7 @@ On failure leave point after TOKEN so the usual inline scan continues."
 
 (defun prettytex-latex--structural-edit-p (from to beg end)
   (goto-char from)
-  (let ((case-fold-search nil))
+  (let ((case-fold-search nil) environment)
     (or (and (save-excursion
                (re-search-forward
                 (rx "\\" (or "documentclass" (seq "begin" (* blank) "{document}"))) to t))
@@ -320,12 +323,16 @@ On failure leave point after TOKEN so the usual inline scan continues."
         (and prettytex-latex--excluded (prettytex-latex--excluded-end beg))
         (catch 'changed
           (while (re-search-forward prettytex-latex--structural to t)
-            (unless (or (prettytex--untouched-directive-p (match-beginning 0) beg end)
-                        (and (member (match-string 1) '("begin" "end"))
-                             (save-excursion
-                               (goto-char (match-end 1))
-                               (member (prettytex--tex-group) prettytex-latex--math-environments))))
-              (throw 'changed t)))))))
+            (unless (prettytex--untouched-directive-p (match-beginning 0) beg end)
+              (unless (and (member (match-string 1) '("begin" "end"))
+                           (save-excursion
+                             (goto-char (match-end 1))
+                             (let ((name (prettytex--tex-environment-name)))
+                               (not (or (equal name "document")
+                                        (member name (prettytex-latex--code-environments)))))))
+                (throw 'changed t))
+              (setq environment 'environment)))
+          environment))))
 
 (defun prettytex-latex--delimiter-edit-p (beg end)
   (goto-char beg)
@@ -341,22 +348,38 @@ On failure leave point after TOKEN so the usual inline scan continues."
             (prettytex-latex--structural-edit-p
              (progn (goto-char beg) (line-beginning-position))
              (progn (goto-char end) (line-end-position)) beg end))
-      ;; The changed line can be the second line of a declaration.
-      (when prettytex-latex--structure-changed (setq prettytex--master-dirty t))
       (when (eq prettytex-display 'source) (setq prettytex-latex--excluded nil)))))
+
+(defun prettytex-latex--after-change (beg end _old-length)
+  "Classify both sides of an edit, even inside a revealed formula.
+The core defers math repair for that formula until point leaves it."
+  (save-excursion
+    (save-match-data
+      (let ((old prettytex-latex--structure-changed)
+            (new (prettytex-latex--structural-edit-p
+                  (progn (goto-char beg) (line-beginning-position))
+                  (progn (goto-char end) (line-end-position)) beg end)))
+        (when (or old new)
+          (setq prettytex-latex--excluded nil
+                prettytex-latex--structure-changed
+                (cond ((memq 'preamble (list old new)) 'preamble)
+                      ((and (memq old '(nil environment)) (memq new '(nil environment)))
+                       'environment)
+                      (t t))
+                prettytex--master-dirty prettytex-latex--structure-changed))))))
 
 (defun prettytex-latex--change-region (from to beg end)
   "Repair delimiter pairing across lines, including a deleted closing marker."
-  (let* ((new (prettytex-latex--structural-edit-p from to beg end))
-         (structural (or new prettytex-latex--structure-changed)))
-    (when structural (setq prettytex-latex--excluded nil))
+  (let ((structural prettytex-latex--structure-changed))
     (when (or structural prettytex-latex--delimiter-changed
               (prettytex-latex--delimiter-edit-p beg end))
-      (cons (if (or (eq new 'preamble) (eq prettytex-latex--structure-changed 'preamble))
+      ;; Ordinary environment edits change pairing, but math cannot
+      ;; cross a paragraph.  Protected regions can extend to EOF.
+      (cons (if (eq structural 'preamble)
                 (point-min)
               (goto-char from)
               (prettytex-latex--start))
-            (if structural (point-max)
+            (if (and structural (not (eq structural 'environment))) (point-max)
               (goto-char to)
               (prettytex-latex--finish))))))
 
@@ -516,6 +539,7 @@ Keep the original report on an unfamiliar format or a source mismatch."
   (prettytex--master-stop)
   (remove-function (local 'font-lock-fontify-region-function) #'prettytex-latex--fontified)
   (remove-hook 'before-change-functions #'prettytex-latex--before-change t)
+  (remove-hook 'after-change-functions #'prettytex-latex--after-change t)
   (remove-hook 'change-major-mode-hook #'prettytex-latex--disable t)
   (prettytex-core-stop)
   (prettytex--preview-disable)
@@ -546,6 +570,7 @@ Use `prettytex-set-display' to switch between Pretty, Hybrid and Source."
     (prettytex--use-handlers 'prettytex-latex--handlers)
     (add-function :after (local 'font-lock-fontify-region-function) #'prettytex-latex--fontified)
     (add-hook 'before-change-functions #'prettytex-latex--before-change nil t)
+    (add-hook 'after-change-functions #'prettytex-latex--after-change -5 t)
     (add-hook 'change-major-mode-hook #'prettytex-latex--disable nil t)
     (condition-case err
         (progn

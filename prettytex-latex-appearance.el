@@ -447,6 +447,14 @@ overlay's exclusive end.  Never cross a newline to find its owner."
               (prettytex--structure-argument beg (point) name (car label) (cdr label) "" "" 'bold))
           (prettytex--structure-replace beg end name marker))))))
 
+(defun prettytex--prepare-numbered-heading (beg)
+  "Replace a plain heading at BEG when its number becomes available."
+  (dolist (ov (overlays-at beg))
+    (when (and (overlay-get ov 'prettytex-structure)
+               (= (overlay-start ov) beg)
+               (not (overlay-get ov 'prettytex-reference)))
+      (prettytex--structure-drop ov))))
+
 (defun prettytex--float-caption (beg bounds face)
   "Use the selected build's figure or table number before a literal caption."
   (when-let* ((env (save-excursion (goto-char beg) (LaTeX-current-environment)))
@@ -455,12 +463,13 @@ overlay's exclusive end.  Never cross a newline to find its owner."
               (label (prettytex--heading-label type '(:numbered t) (point-max)))
               (title (if (prettytex--russian-labels-p)
                          (if (equal type "table") "Таблица" "Рисунок")
-                       (or (nth 1 (assoc type prettytex-reference-names)) (capitalize type))))
-              (owner (prettytex--structure-argument
-                      beg (point) "caption" (car bounds) (cdr bounds)
-                      (concat title " " (cadr label) ". ") "" face)))
-    (prettytex--attach-label owner label)
-    owner))
+                       (or (nth 1 (assoc type prettytex-reference-names)) (capitalize type)))))
+    (prettytex--prepare-numbered-heading beg)
+    (when-let* ((owner (prettytex--structure-argument
+                        beg (point) "caption" (car bounds) (cdr bounds)
+                        (concat title " " (cadr label) ". ") "" face)))
+      (prettytex--attach-label owner label)
+      owner)))
 
 (defun prettytex--numbered-section (beg name bounds short props)
   "Prefix the full heading at BEG with a number from the selected build.
@@ -481,6 +490,7 @@ SHORT supplies the TOC title, never the displayed argument in BOUNDS."
                                                                  (symbol-name f))))
                                (ensure-list (get-text-property (car bounds) 'face))))
                (prefix (concat number " " (plist-get props :prefix))))
+          (prettytex--prepare-numbered-heading beg)
           (add-face-text-property 0 (length prefix) (or face 'default) t prefix)
           (when-let* ((owner (prettytex--structure-argument
                               beg (point) name (car bounds) (cdr bounds) prefix
@@ -600,6 +610,7 @@ The anchor may name a shared counter rather than the environment."
 (defun prettytex--structure-heading (beg inside close name rule bounds listp)
   "Render the title and label as separate, independently editable commands."
   (let* ((label (unless listp (prettytex--heading-label name rule close)))
+         (_ (when label (prettytex--prepare-numbered-heading beg)))
          (face (plist-get rule :face))
          (title (concat (plist-get rule :title) (when label (concat " " (cadr label)))))
          (note (plist-get rule :default))
@@ -864,6 +875,38 @@ The anchor may name a shared counter rather than the environment."
           (jit-lock-refontify pos (1+ pos)))))
     (setq prettytex--saved-numbers nil)))
 
+(defun prettytex--structure-repair-marker (entry)
+  "Recheck a changed delimiter and commands whose style depends on it."
+  (pcase-let ((`(,pos ,name ,open ,inside ,close ,_) entry))
+    (when (< pos (point-max))
+      (prettytex--structure-discard pos (1+ pos))
+      (jit-lock-refontify pos (1+ pos)))
+    (when (and (eq pos open) (< inside close)
+               (or (prettytex--list-marker name open)
+                   (member name '("figure" "figure*" "table" "table*"))))
+      (goto-char inside)
+      (let ((case-fold-search nil))
+        (while (re-search-forward (rx "\\" (or "item" "caption") symbol-end) close t)
+          (let ((start (match-beginning 0)))
+            (prettytex--structure-discard start (point))
+            (jit-lock-refontify start (point))))))))
+
+(defun prettytex--structure-repair-pairs (old new)
+  "Revisit delimiters whose mate changed between sorted indexes OLD and NEW.
+An incomplete inner environment can also break an enclosing pair."
+  (save-restriction
+    (widen)
+    (let ((i 0) (j 0))
+      (while (or (< i (length old)) (< j (length new)))
+        (let ((a (and (< i (length old)) (aref old i)))
+              (b (and (< j (length new)) (aref new j))))
+          (cond ((equal a b) (cl-incf i) (cl-incf j))
+                ((or (not b) (and a (<= (car a) (car b))))
+                 (prettytex--structure-repair-marker a)
+                 (cl-incf i))
+                (t (prettytex--structure-repair-marker b)
+                   (cl-incf j))))))))
+
 (defun prettytex--structure-change (beg end _len)
   "Revisit edited commands, including the two ends of a changed block."
   (when prettytex--references
@@ -885,7 +928,11 @@ The anchor may name a shared counter rather than the environment."
       (save-excursion
         (let* ((from (progn (goto-char beg) (line-beginning-position)))
                (to (progn (goto-char end) (line-end-position)))
+               (old prettytex-latex--pairs)
                (range (prettytex-beamer--change-region from to)))
+          (when (eq prettytex-latex--structure-changed 'environment)
+            (prettytex-latex--excluded-end beg)
+            (prettytex--structure-repair-pairs old prettytex-latex--pairs))
           (when range
             (setq from (car range) to (cdr range)))
           (prettytex--structure-discard from to (unless range beg))
@@ -927,6 +974,7 @@ The anchor may name a shared counter rather than the environment."
       (prettytex--fold-stop))
     (add-hook 'before-change-functions #'prettytex--structure-before-change nil t)
     (add-hook 'prettytex--before-refresh-hook #'prettytex--structure-clear nil t)
+    (add-hook 'prettytex--references-changed-hook #'prettytex--invalidate-numbers nil t)
     (add-hook 'prettytex--environment-shown-hook #'prettytex--track-numbered-block nil t)
     (add-hook 'prettytex-latex--yield-hook #'prettytex--structure-discard nil t)
     (add-hook 'after-change-functions #'prettytex--structure-change 85 t)
@@ -945,6 +993,7 @@ The anchor may name a shared counter rather than the environment."
     (remove-hook 'before-change-functions #'prettytex--structure-before-change t)
     (setq prettytex-latex--pairs [])
     (remove-hook 'prettytex--before-refresh-hook #'prettytex--structure-clear t)
+    (remove-hook 'prettytex--references-changed-hook #'prettytex--invalidate-numbers t)
     (remove-hook 'prettytex--environment-shown-hook #'prettytex--track-numbered-block t)
     (remove-hook 'prettytex-latex--yield-hook #'prettytex--structure-discard t)
     (remove-hook 'after-change-functions #'prettytex--structure-change t)

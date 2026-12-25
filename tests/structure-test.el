@@ -422,6 +422,78 @@
     (prettytex-org-appearance-mode 1)
     (prettytex-test-edit-open-preamble)))
 
+(ert-deftest prettytex-structure-edit-environment-delimiters ()
+  (prettytex-test-latex
+      (concat "\\documentclass{article}\n\\begin{document}\n"
+              "\\section{First}\nAbove $a$.\n\n"
+              "\\begin{theorem}\nBody $x$.\n\\end{theorem}\n\n"
+              "\\section{Last}\nBelow $b$.\n\\begin{proof}Done.\\end{proof}\n\\end{document}")
+    (prettytex-latex-appearance-mode 1)
+    (jit-lock-fontify-now)
+    (let ((neighbors (append (prettytex-test-markers "section")
+                             (prettytex-test-markers "proof")
+                             (cl-remove-if-not (lambda (ov) (overlay-get ov 'prettytex-math))
+                                               (overlays-in 1 (point-max)))))
+          (env prettytex--environments))
+      (should (length= neighbors 7))
+      (dolist (command '("\\begin{theorem" "\\end{theorem"))
+        (goto-char 1)
+        (search-forward command)
+        (prettytex--structure-move)
+        (dolist (repair '(nil t))
+          (if repair (insert "}") (delete-char 1))
+          (should prettytex--master-timer)
+          ;; Run the queued rebuild, even if JIT already repaired the line.
+          (jit-lock-fontify-now)
+          (timer-event-handler prettytex--master-timer)
+          (should-not prettytex--master-timer)
+          (should (cl-every #'overlay-buffer neighbors))
+          (should (eq env prettytex--environments))
+          (save-excursion
+            (goto-char 1)
+            (prettytex--structure-move)
+            (should (equal (prettytex-test-markup "theorem")
+                           (when repair '("Theorem." ""))))))))))
+
+(ert-deftest prettytex-structure-environment-edit-with-aux ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\n\\begin{document}\n\\section{First}\n"
+              "\\begin{theorem}\\label{x}Body.\\end{theorem}\n"
+              "\\begin{proof}\nDone.\n\\end{proof}\n\nBelow $b$. See \\ref{x}.\n\\end{document}"))
+    (prettytex-test--write "main.aux" "\\newlabel{x}{{4}{1}}\n")
+    (with-current-buffer (prettytex-test--open "main.tex")
+      (prettytex-latex-appearance-mode 1)
+      (should (equal (prettytex-test-markup 'ref) '("4")))
+      (let ((heading (car (prettytex-test-markers "section")))
+            (math (cdr (get-char-property-and-overlay
+                        (save-excursion (search-forward "$b")) 'prettytex-math))))
+        (search-forward "\\begin{pro")
+        (insert "x")
+        (should-not (overlay-get math 'prettytex-recheck))
+        (timer-event-handler prettytex--master-timer)
+        (should-not (prettytex-test-markup 'ref))
+        (should (equal (car (prettytex-test-markup "theorem")) "Theorem."))
+        (delete-char -1)
+        (timer-event-handler prettytex--master-timer)
+        (should (equal (prettytex-test-markup 'ref) '("↺4")))
+        (should (equal (car (prettytex-test-markup "theorem")) "Theorem ↺4."))
+        (should (overlay-buffer heading))
+        (should (overlay-buffer math))))))
+
+(ert-deftest prettytex-structure-rename-list ()
+  (prettytex-test-latex "\\begin{itemize}\n\\item one\n\\end{itemize}\n\nLast $x$."
+    (prettytex-latex-appearance-mode 1)
+    (should (equal (prettytex-test-markup "item") '("•")))
+    (let ((math (cdr (get-char-property-and-overlay
+                      (save-excursion (search-forward "$x")) 'prettytex-math))))
+      (dotimes (_ 2)
+        (search-forward "itemize")
+        (replace-match "enumerate" t t)
+        (timer-event-handler prettytex--master-timer))
+      (should (equal (prettytex-test-markup "item") '("‣")))
+      (should (overlay-buffer math)))))
+
 (ert-deftest prettytex-structure-list-typing ()
   (prettytex-test-latex
       "\\begin{itemize}\n\\item one\n\\item[Title] two\n\\end{itemize}\n"
