@@ -74,6 +74,38 @@
             (should-not buffer-undo-list)
             (should-not (buffer-modified-p))))))))
 
+(ert-deftest prettytex-matrix-rules-in-both-adapters ()
+  (skip-unless (locate-library "tex"))
+  (require 'tex)
+  (require 'latex)
+  (require 'prettytex-org)
+  (require 'ox-latex)
+  (let ((prettytex-time-budget nil) (org-export-use-babel nil)
+        (source (concat "Example.\n\\[\n\\begin{pmatrix}\n"
+                        "1 & \\vline & 2 \\\\\n\\hline\n3 & \\vline & 4\n"
+                        "\\end{pmatrix}\n\\]\n")))
+    (dolist (orgp '(t nil))
+      (with-temp-buffer
+        (insert source)
+        (if orgp (org-mode) (LaTeX-mode))
+        (goto-char 1)
+        (let ((export (and orgp (org-export-as 'latex nil nil t))))
+          (prettytex-set-display 'pretty)
+          (jit-lock-fontify-now)
+          (let* ((pos (search-forward "hline"))
+                 (ov (cdr (get-char-property-and-overlay pos 'prettytex-math))))
+            (should ov)
+            (if (display-graphic-p)
+                (should (string-match-p "┼" (overlay-get ov 'before-string)))
+              (should (equal (overlay-get ov 'display) "⎛1  │  2⎞\n⎜───┼───⎟\n⎝3  │  4⎠")))
+            (prettytex--move)
+            (should-not (overlay-buffer ov))
+            (goto-char 1)
+            (prettytex--move)
+            (should (get-char-property pos 'prettytex-math))
+            (should (equal (buffer-string) source))
+            (when orgp (should (equal export (org-export-as 'latex nil nil t))))))))))
+
 (ert-deftest prettytex-latex-idle-edit ()
   (save-window-excursion
     (prettytex-test-latex "First $a$.\nThen $x+1$ and $b$.\n"

@@ -147,7 +147,7 @@
       (prettytex--vertical-annotation-p name)
       (cl-some (lambda (sizes) (member name sizes)) prettytex--delimiter-sizes)
       (member name '("operatorname" "text" "sample" "binom" "tbinom" "dbinom" "sqrt"
-                     "frac" "tfrac" "dfrac" "sfrac" "cfrac" "begin" "end" "\\" "hline" "cline" "multicolumn"
+                     "frac" "tfrac" "dfrac" "sfrac" "cfrac" "begin" "end" "\\" "hline" "vline" "cline" "multicolumn"
                      "mathpunct" "mathord" "mathbin" "mathrel" "stackrel" "rm" "pmod" "pod" "alert" "ensuremath"
                      "limits" "nolimits" "liminf" "limsup" "xrightarrow" "xleftarrow"
                      "big" "Big" "bigg" "Bigg" "not" "!"
@@ -212,7 +212,7 @@
   "Math environments whose cells form a rectangular block.")
 
 (cl-defstruct (prettytex--array (:constructor prettytex--make-array))
-  columns bars rules spacing overrides stretch sides braces min-width cell-starts)
+  columns bars rules spacing overrides stretch sides braces min-width cell-starts vlines)
 
 (cl-defstruct (prettytex--array-row (:constructor prettytex--make-array-row))
   columns bars sizes)
@@ -229,21 +229,25 @@
                (cl-incf i)))
     (prettytex--make-array :columns columns :bars bars)))
 
+(defun prettytex--array-local-row (spec index)
+  "Return the local column and rule settings for row INDEX of SPEC."
+  (let* ((columns (prettytex--array-columns spec))
+         (overrides (or (prettytex--array-overrides spec)
+                        (setf (prettytex--array-overrides spec)
+                              (make-hash-table :test #'eql)))))
+    (or (gethash index overrides)
+        (puthash index
+                 (prettytex--make-array-row
+                  :columns (copy-sequence columns)
+                  :bars (copy-sequence (prettytex--array-bars spec))
+                  :sizes (make-vector (length columns) 1))
+                 overrides))))
+
 (defun prettytex--set-span (spec index col size cell)
   "Override SIZE columns of array SPEC from COL in row INDEX with CELL."
   (unless (length= (prettytex--array-columns cell) 1)
     (throw 'unsupported nil))
-  (let* ((columns (prettytex--array-columns spec))
-         (overrides (or (prettytex--array-overrides spec)
-                        (setf (prettytex--array-overrides spec)
-                              (make-hash-table :test #'eql))))
-         (row (or (gethash index overrides)
-                  (puthash index
-                           (prettytex--make-array-row
-                            :columns (copy-sequence columns)
-                            :bars (copy-sequence (prettytex--array-bars spec))
-                            :sizes (make-vector (length columns) 1))
-                           overrides)))
+  (let* ((row (prettytex--array-local-row spec index))
          (edges (prettytex--array-row-bars row))
          (bars (prettytex--array-bars cell)))
     (aset (prettytex--array-row-sizes row) col size)
@@ -433,6 +437,17 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
            (at (token)
              (let ((end (+ i (length token))))
                (and (<= end n) (eq t (compare-strings body i end token nil nil)))))
+           (rule-p (token)
+             (and (eq (peek) ?\\) (at token)
+                  (let ((end (+ i (length token))))
+                    (or (= end n) (not (letter (aref body end)))))
+                  (not (prettytex--lookup (substring token 1)))))
+           (vline-p () (rule-p "\\vline"))
+           (take-vline ()
+             (when (vline-p)
+               (cl-incf i (length "\\vline"))
+               (space)
+               t))
            (positive-integer ()
              (space)
              (let ((start i))
@@ -508,10 +523,18 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                (take)
                (unless parts (fail))
                (apply #'concat (nreverse parts))))
+           (matrix-rules (index rules)
+             ;; Unlike an array, a matrix has no column declaration.  Defer
+             ;; sizing the rule masks until the first row has been read.
+             (while (rule-p "\\hline")
+               (cl-incf i (length "\\hline"))
+               (push index rules)
+               (space))
+             rules)
            (array-rules (spec index count tabular)
              (let (partial command)
                (while (setq command
-                            (cond ((at "\\hline") "\\hline") ((at "\\cline") "\\cline")
+                            (cond ((rule-p "\\hline") "\\hline") ((at "\\cline") "\\cline")
                                   (tabular (cl-find-if #'at '("\\toprule" "\\midrule"
                                                              "\\bottomrule" "\\cmidrule")))))
                  (let ((full (not (member command '("\\cline" "\\cmidrule")))))
@@ -539,7 +562,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
              (space)
              (let (nodes)
                (while (and (peek) (not (memq (peek) '(?& ?})))
-                           (not (at "\\\\")) (not (at "\\end{")))
+                           (not (at "\\\\")) (not (at "\\end{")) (not (vline-p)))
                  (cond
                   ((or (eq (peek) ?$) (at "\\("))
                    (let ((dollar (eq (peek) ?$)))
@@ -571,7 +594,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                      (when (= i start) (fail))
                      (let ((text (replace-regexp-in-string
                                   (rx (+ blank)) " " (substring body start i))))
-                       (when (or (memq (peek) '(?& ?})) (at "\\\\") (at "\\end{"))
+                       (when (or (memq (peek) '(?& ?})) (at "\\\\") (at "\\end{") (vline-p))
                          (setq text (string-trim-right text)))
                        (unless (string-empty-p text)
                          (push (list 'table-text (string-replace "~" " " text)) nodes)))))))
@@ -579,8 +602,6 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                (nreverse nodes)))
            (array-cell (depth spec index col count carry tabular)
              (space)
-             (when tabular
-               (puthash (cons index col) i (prettytex--array-cell-starts spec)))
              (if (not (and spec (at "\\multicolumn")))
                  (cons 1 (if tabular (tabular-content depth) (sequence-of depth 'cell nil carry)))
                (cl-incf i (length "\\multicolumn"))
@@ -673,7 +694,8 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                     (eqnarray (member name '("eqnarray" "eqnarray*")))
                     (align (or eqnarray (member name '("align" "align*" "aligned" "split"))))
                     (carry (when (member name '("multline" "multline*" "multlined")) (list nil)))
-                    columns aligned rows spec options colors blocks decorations (index 0))
+                    columns aligned rows spec options colors blocks decorations
+                    hlines vlines edges (index 0))
                (unless (and (eq (take) ?})
                             (or grid (and (= depth display-depth)
                                           (or align (member name '("gather" "gather*" "gathered"
@@ -706,13 +728,19 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                  (when tabular
                    (setf (prettytex--array-cell-starts spec) (make-hash-table :test #'equal))))
                (space)
-               (when spec (array-rules spec index columns tabular))
+               (cond (spec (array-rules spec index columns tabular))
+                     ((and grid (not cases)) (setq hlines (matrix-rules index nil))))
                (while (not (or (at close) (and nice (at "\\CodeAfter"))))
                  (when (or (not (peek)) (and (eq (peek) ?\[) (not spec))) (fail))
                  (let ((col 0) (more t) row)
                    (while more
                      (space)
-                     (let* ((cell
+                     (when tabular
+                       (puthash (cons index col) i (prettytex--array-cell-starts spec)))
+                     (let* ((left (and grid (not cases) (take-vline)))
+                            (standalone (and left (or (eq (peek) ?&) (at "\\\\") (at close)
+                                                      (and nice (at "\\CodeAfter")))))
+                            (cell
                              (cond
                               ((and nice (at "\\Block"))
                                (cl-incf i (length "\\Block"))
@@ -721,7 +749,18 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                                (space)
                                '(1))
                               (t (array-cell (1+ depth) spec index col columns carry tabular))))
-                            (size (car cell)))
+                            (size (car cell))
+                            (right (and grid (not cases) (take-vline))))
+                       ;; A rule in its own cell retains the column, including
+                       ;; when the same column contains data in another row.
+                       (cond (standalone
+                              (unless vlines (setq vlines (make-hash-table :test #'equal)))
+                              (puthash (cons index col) t vlines)
+                              (setq cell '(1 (symbol "│"))))
+                             (t
+                              (when (and (or left right) (null (cdr cell))) (fail))
+                              (when left (push (cons index col) edges))
+                              (when right (push (cons index (+ col size)) edges))))
                        (cl-incf col size)
                        (when (or (and spec (> col columns)) (and eqnarray (> col 3))) (fail))
                        (push (cdr cell) row)
@@ -759,6 +798,8 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                        (fail))
                      (setq i (match-end 0))
                      (space))
+                   (when (and grid (not cases) (not spec))
+                     (setq hlines (matrix-rules index hlines)))
                    (when spec
                      (when (eq (peek) ?\[)
                        ;; Read literal point lengths only.  TeX expressions
@@ -782,11 +823,20 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                    (push (nice-decoration depth) decorations)
                    (space)))
                (cl-incf i (length close))
+               (when (or hlines vlines edges)
+                 (unless spec (setq spec (prettytex--array-spec (make-string columns ?c))))
+                 (pcase-dolist (`(,r . ,col) edges)
+                   (let ((bars (prettytex--array-row-bars (prettytex--array-local-row spec r))))
+                     (when (> (cl-incf (aref bars col)) 2) (fail))))
+                 (setf (prettytex--array-vlines spec) vlines))
                (when spec
                  (setf (prettytex--array-spacing spec)
                        (nreverse (prettytex--array-spacing spec)))
                  (setf (prettytex--array-rules spec)
-                       (nreverse (prettytex--array-rules spec))))
+                       (nreverse (prettytex--array-rules spec)))
+                 (dolist (r hlines)
+                   (when (< (cl-decf (car prettytex--budget) columns) 0) (fail))
+                   (push (cons r (make-bool-vector columns t)) (prettytex--array-rules spec))))
                (if grid (list 'grid (or nice name)
                               (if nice (prettytex--nice-finish
                                         (nreverse rows) spec options blocks colors decorations)
@@ -1067,7 +1117,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                                      (or (eq (peek) ?}) (at "\\\\") (at "\\end{"))))
                            (not (and (eq grouped 'cell)
                                      (or (eq (peek) ?&) (at "\\\\") (at "\\end{")
-                                         (at "\\CodeAfter")))))
+                                         (at "\\CodeAfter") (vline-p)))))
                  (cond
                   ((and (at "{}")
                         (or (and (eq grouped 'cell)

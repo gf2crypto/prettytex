@@ -418,6 +418,37 @@
                    . "     ⎧0  x<0\nf(x)=⎨\n     ⎩x  x≥0")))
     (should (equal (prettytex-test-draw (car pair)) (cdr pair)))))
 
+(ert-deftest prettytex-matrix-rules ()
+  (let ((body "a&\\vline&b\\\\\\hline c&\\vline&d")
+        (cross "a  │  b\n───┼───\nc  │  d"))
+    (dolist (env '("matrix" "array" "tabular"))
+      (should (equal (prettytex-test-draw
+                      (concat "\\begin{" env "}" (unless (equal env "matrix") "{ccc}")
+                              body "\\end{" env "}"))
+                     cross)))
+    (let ((tree (prettytex--parse (concat "\\begin{pmatrix}" body "\\end{pmatrix}"))))
+      (should (equal (prettytex--render tree nil t) "(a │ b; ┄ c │ d)"))
+      (should (equal (prettytex--render tree) "⎛a  │  b⎞\n⎜───┼───⎟\n⎝c  │  d⎠"))
+      (cl-letf (((symbol-function 'char-displayable-p) (lambda (c) (/= c ?┼))))
+        (should-not (prettytex--render tree t)))))
+  (dolist (pair '(("\\hline a&\\vline&b\\\\\\hline c&\\vline&d\\\\\\hline"
+                   . "───┬───\na  │  b\n───┼───\nc  │  d\n───┴───")
+                  ("a&\\vline&b\\\\\\hline c&d&e" . "a  │  b\n───┴───\nc  d  e")
+                  ("a&\\vline b\\\\\\hline c\\vline&d" . "a │ b\n──┼──\nc │ d")
+                  ("x& &\\vline&1\\\\ &y&\\vline&0" . "x     │  1\n   y  │  0")
+                  ("a&b\\\\\\hline\\hline c&d" . "a  b\n────\n────\nc  d")
+                  ("\\begin{pmatrix}a\\\\b\\end{pmatrix}&\\vline&c"
+                   . "⎛a⎞  │  c\n⎝b⎠  │")))
+    (should (equal (prettytex-test-draw (concat "\\begin{matrix}" (car pair) "\\end{matrix}"))
+                   (cdr pair)))))
+
+(ert-deftest prettytex-matrix-rules-reject-ambiguous-input ()
+  (dolist (body '("\\hline" "\\hlinex a&b" "a\\hline&b" "a&\\vlinefoo"
+                  "a\\vline b&c" "a&b\\\\\\hline c" "a&\\vline&\\unknown"))
+    (should-not (prettytex-test-draw (concat "\\begin{pmatrix}" body "\\end{pmatrix}"))))
+  (should-not (prettytex-test-draw "x\\vline y"))
+  (should-not (prettytex-test-draw "x\\hline y")))
+
 (ert-deftest prettytex-matrix-nested-separators ()
   (should (equal (prettytex-test-draw
                   (concat "\\begin{align*}\n\\det\\begin{pmatrix}1&2\\\\3&4\\\\"
