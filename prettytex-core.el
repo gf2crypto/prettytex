@@ -45,6 +45,25 @@ CONFLICT checks for incompatible display properties on BEG through END."
 (defconst prettytex--prose-token (rx (or (seq "--" (* "-")) "~"))
   "Match whole runs so a longer rule cannot turn into several dashes.")
 
+(defconst prettytex--noindent-help "Абзац без отступа (\\noindent)")
+(defconst prettytex--noindent-mark
+  (propertize "⇤\u202f" 'face 'shadow 'help-echo prettytex--noindent-help)
+  "Left margin marker followed by a narrow nonbreaking space.")
+
+(defun prettytex--noindent-end ()
+  "Return the end of a leading \\noindent at point, including its spacing.
+Consume at most one newline, so a separate paragraph stays separate."
+  (let ((case-fold-search nil))
+    (when (looking-at-p (rx "\\noindent" (or eol (not (in "a-zA-Z@")))))
+      (save-excursion
+        (forward-char (length "\\noindent"))
+        (skip-chars-forward " \t")
+        (when (looking-at-p "{}")
+          (forward-char 2)
+          (skip-chars-forward " \t"))
+        (when (eq (char-after) ?\n) (forward-char))
+        (point)))))
+
 (defun prettytex--prose-symbol (beg end)
   "Translate a prose token at BEG..END after the adapter checks its context."
   (pcase (- end beg)

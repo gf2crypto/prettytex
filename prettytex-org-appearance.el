@@ -67,7 +67,8 @@
   ;; Org leaves just the newline before the next heading visible when
   ;; folding a subtree.  Keep it outside compact markup even when the
   ;; overlay is installed before the user folds the subtree.
-  (when (and (equal text "") (eq (char-before end) ?\n)
+  (when (and (or (equal text "") (eq text prettytex--noindent-mark))
+             (eq (char-before end) ?\n)
              (save-excursion (goto-char end) (org-at-heading-p))
              (not (save-excursion (goto-char beg) (org-before-first-heading-p))))
     (setq end (1- end)))
@@ -93,7 +94,12 @@
       (when (and (overlay-get ov 'prettytex-org-appearance)
                  (overlay-get ov 'prettytex-org-label)
                  (or (not (overlay-get ov 'prettytex-org-punctuation))
-                     (<= (overlay-start ov) (point) (overlay-end ov))))
+                     (and (<= (overlay-start ov) (point) (overlay-end ov))
+                          ;; The first letter after a paragraph marker is
+                          ;; already part of the text being edited.
+                          (or (< (point) (overlay-end ov))
+                              (not (eq (overlay-get ov 'prettytex-org-label)
+                                       prettytex--noindent-mark))))))
         (push ov prettytex-org--revealed)
         ;; org-modern hides the directive prefix with a text property.
         ;; Mask that category only while editing, leaving Org folds alone.
@@ -190,8 +196,17 @@
             (overlay-put ov prop (if (stringp indent) (concat prefix indent) prefix))))))))
 
 (defun prettytex-org--prose-line (item end)
-  "Join soft line breaks and typeset punctuation inside Org paragraphs."
+  "Show paragraph prefixes, soft line breaks and punctuation in Org prose."
   (unless (eq prettytex-display 'source)
+    (let ((beg (point)))
+      (skip-chars-forward " \t" end)
+      (when-let* ((stop (prettytex--noindent-end))
+                  (context (org-element-context item))
+                  ((eq (org-element-type context) 'latex-fragment))
+                  ((= (point) (org-element-property :begin context)))
+                  (ov (prettytex-org--appearance-mark beg stop prettytex--noindent-mark)))
+        (overlay-put ov 'help-echo prettytex--noindent-help)
+        (overlay-put ov 'prettytex-org-punctuation t)))
     (while (re-search-forward prettytex--prose-token end t)
       (let ((a (match-beginning 0)) (b (point)))
         (when-let* ((symbol (prettytex--prose-symbol a b))
@@ -207,6 +222,7 @@
                        'prettytex-org-punctuation t)))))
   (goto-char end)
   (when (and (< (1+ end) (min (point-max) (org-element-property :contents-end item)))
+             (not (get-char-property end 'prettytex-org-punctuation))
              (not (memq (char-after (1+ end)) '(?\s ?\t ?\n)))
              (not (save-excursion
                     (beginning-of-line)

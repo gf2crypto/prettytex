@@ -100,21 +100,23 @@
   (dolist (part (overlay-get owner 'prettytex-parts)) (delete-overlay part))
   (delete-overlay owner))
 
-(defun prettytex--unchanged-item-p (ov edit)
-  "Whether EDIT is in the body following the item marker OV."
-  (and (equal (overlay-get ov 'prettytex-structure) "item")
-       (< (overlay-end ov) edit)
-       (save-excursion
-         (goto-char (overlay-end ov))
-         ;; Inserting or exposing a bracket after spaces can add a label.
-         (not (looking-at-p "[ \t]*\\[")))))
+(defun prettytex--unchanged-prefix-p (ov edit)
+  "Whether EDIT is in the body following the paragraph or list prefix OV."
+  (and (< (overlay-end ov) edit)
+       (pcase (overlay-get ov 'prettytex-structure)
+         ("noindent" t)
+         ("item"
+          (save-excursion
+            (goto-char (overlay-end ov))
+            ;; Inserting or exposing a bracket after spaces can add a label.
+            (not (looking-at-p "[ \t]*\\[")))))))
 
 (defun prettytex--structure-discard (beg end &optional edit)
   "Retire whole commands even when a fold only covers one delimiter.
-For a line edit at EDIT, retain an unchanged item marker before it."
+For a line edit at EDIT, retain an unchanged prefix before it."
   (dolist (ov (overlays-in beg end))
     (when (and (overlay-buffer ov) (overlay-get ov 'prettytex-structure)
-               (not (and edit (prettytex--unchanged-item-p ov edit))))
+               (not (and edit (prettytex--unchanged-prefix-p ov edit))))
       (jit-lock-refontify (overlay-start ov) (overlay-end ov))
       (prettytex--structure-drop ov))))
 
@@ -717,7 +719,7 @@ The anchor may name a shared counter rather than the environment."
          (metadata (eq (plist-get props :kind) 'metadata))
          (size (cdr (assoc name prettytex--sizes)))
          (frame (and (member name prettytex-beamer--commands) (prettytex-beamer--frame beg))))
-    (when (and (or props size frame (member name '("begin" "end" "%" "includegraphics")))
+    (when (and (or props size frame (member name '("begin" "end" "%" "includegraphics" "noindent")))
                (not (invisible-p beg))
                (not (TeX-escaped-p beg))
                (not (save-excursion (goto-char beg) (TeX-in-comment)))
@@ -733,6 +735,13 @@ The anchor may name a shared counter rather than the environment."
        ((equal name "%") (prettytex--structure-comment beg))
        (frame (prettytex-beamer--command beg name frame))
        ((member name '("begin" "end")) (prettytex--structure-environment beg))
+       ((and (equal name "noindent") (not props) (memq 'text prettytex-latex-appearance-features))
+        (goto-char beg)
+        (when-let* ((end (prettytex--noindent-end))
+                    ((progn (skip-chars-backward " \t") (bolp)))
+                    ((prettytex-latex--prose-context-p beg))
+                    (owner (prettytex--structure-replace (point) end name prettytex--noindent-mark)))
+          (overlay-put owner 'help-echo prettytex--noindent-help)))
        ((and (equal name "includegraphics") (not props))
         (save-restriction
           (narrow-to-region (point-min) (save-excursion (prettytex-latex--finish)))

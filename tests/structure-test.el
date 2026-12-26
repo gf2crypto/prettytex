@@ -82,6 +82,50 @@
       (should-not (buffer-modified-p))
       (should (equal source (buffer-string))))))
 
+(ert-deftest prettytex-structure-noindent ()
+  (prettytex-test-latex
+      (concat "\\documentclass{article}\n\\noindent Preamble\n\\begin{document}\n"
+              "\\noindent\\textbf{Title.} Text $x$.\n  \\noindent   Body\n"
+              "\\noindent{}Word\n\\noindent\nNext\n\n"
+              "% \\noindent Comment\n\\noindentation\n\\\\noindent\n"
+              "\\begin{verbatim}\n\\noindent Code\n\\end{verbatim}\n"
+              "\\newcommand{\\foo}{\n\\noindent Definition}\n"
+              "\\[\n\\noindent x\n\\]\n\\end{document}")
+    (prettytex-latex-appearance-mode 1)
+    (jit-lock-fontify-now)
+    (let* ((source (buffer-string))
+           (markers (prettytex-test-markers "noindent"))
+           (first (car markers)))
+      (should (equal (mapcar (lambda (ov) (buffer-substring-no-properties
+                                           (overlay-start ov) (overlay-end ov))) markers)
+                     '("\\noindent" "  \\noindent   " "\\noindent{}" "\\noindent\n")))
+      (should (equal (prettytex-test-markup "textbf") '("Title.")))
+      (goto-char (1+ (overlay-start first)))
+      (prettytex--structure-move)
+      (should-not (get-char-property (point) 'display))
+      (search-forward "Tit")
+      (prettytex--structure-move)
+      (should (equal (get-char-property (overlay-start first) 'display) "⇤\u202f"))
+      (should (equal (overlay-get first 'help-echo) prettytex--noindent-help))
+      (should (equal (prettytex-test-markup "textbf") '("\\textbf{Title.}")))
+      (insert "x")
+      (should (overlay-buffer first))
+      (delete-char -1)
+      (goto-char (overlay-end first))
+      (insert "ed")
+      (jit-lock-fontify-now)
+      (should-not (get-char-property (line-beginning-position) 'display))
+      (delete-char -2)
+      (goto-char 1)
+      (prettytex--structure-move)
+      (should (equal (prettytex-test-markup "noindent") (make-list 4 "⇤\u202f")))
+      (prettytex-set-display 'source)
+      (should-not (prettytex-test-markers "noindent"))
+      (setq-local prettytex-latex-appearance-features '(headings))
+      (prettytex-set-display 'pretty)
+      (should-not (prettytex-test-markup "noindent"))
+      (should (equal source (buffer-string))))))
+
 (ert-deftest prettytex-structure-nested-edit ()
   (dolist (fold '(nil t))
     (prettytex-test-latex

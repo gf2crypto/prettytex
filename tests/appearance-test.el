@@ -69,6 +69,40 @@
       (should-not (prettytex-test-labels))
       (should (equal source (buffer-string))))))
 
+(ert-deftest prettytex-org-prose-noindent ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "Before.\n\n\\noindent Text.\n\n\\noindent{}Word.\n\n"
+            "\\noindent\nNext.\n\n\\noindent\\textbf{Title.}\n\n"
+            "\\noindentation\n\n\\NOINDENT Text.\n\n"
+            "#+begin_src latex\n\\noindent Code\n#+end_src\n"
+            "\\[\n\\noindent x\n\\]\n")
+    (goto-char 1)
+    (let ((org-export-use-babel nil)
+          (source (buffer-string))
+          (export (org-export-as 'latex nil nil t)))
+      (setq-local prettytex-org-appearance-features '(prose))
+      (prettytex-set-display 'pretty)
+      (prettytex-org-appearance-mode 1)
+      (jit-lock-fontify-now)
+      (should (equal (prettytex-test-labels) (make-list 4 "⇤\u202f")))
+      (search-forward "\\noindent")
+      (backward-char)
+      (should (equal (get-char-property (point) 'display) "⇤\u202f"))
+      (should (equal (get-char-property (point) 'help-echo) prettytex--noindent-help))
+      (prettytex-org--appearance-move)
+      (should-not (get-char-property (point) 'display))
+      (forward-char 2)
+      (prettytex-org--appearance-move)
+      (should (equal (get-char-property (1- (point)) 'display) "⇤\u202f"))
+      (search-forward "Next.")
+      (prettytex-org--appearance-move)
+      (should (equal (get-char-property (1- (line-beginning-position)) 'display) "⇤\u202f"))
+      (should (equal export (org-export-as 'latex nil nil t)))
+      (prettytex-set-display 'source)
+      (should-not (prettytex-test-labels))
+      (should (equal source (buffer-string))))))
+
 (ert-deftest prettytex-reading-metadata-preserves-export ()
   (with-temp-buffer
     (org-mode)
