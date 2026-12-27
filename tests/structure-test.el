@@ -918,7 +918,90 @@
       (prettytex-latex-appearance-mode 1)
       (should (equal (prettytex-test-markup 'cite) '("[4]")))
       (insert "% edit\n")
-      (should-not (prettytex-test-markup 'cite)))))
+      (should (equal (prettytex-test-markup 'cite)
+                     '("[@x, ↺4]" "[↺4; @x, missing]" "[↺4]"))))))
+
+(ert-deftest prettytex-citation-edit-save-and-rebuild ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\n\\begin{document}\nIntro.\n"
+              "See~\\cite[с.~15]{book}.\nMore.\n\\end{document}\n"))
+    (prettytex-test--write "main.aux" "\\bibcite{book}{7}\n")
+    (with-current-buffer (prettytex-test--open "main.tex")
+      (prettytex-latex-appearance-mode 1)
+      (should (equal (prettytex-test-markup 'cite) '("[7, с. 15]")))
+      (search-forward "Intro")
+      (insert "!")
+      (should (equal (prettytex-test-markup 'cite) '("[↺7, с. 15]")))
+      (let* ((owner (car (prettytex-test-markers 'cite)))
+             (value (get-char-property (overlay-start owner) 'display)))
+        (should (string-search "↺" (overlay-get owner 'help-echo)))
+        (should (memq 'prettytex-previous-number-face (get-text-property 1 'face value)))
+        (insert " more")
+        (should (overlay-buffer owner))
+        (search-forward "15")
+        (prettytex--structure-move)
+        (should-not (get-char-property (overlay-start owner) 'display))
+        (delete-char -1)
+        (insert "6"))
+      (search-forward "More.")
+      (insert " \\autocite[см.][гл.~3]{book,new} \\cites[p. 2]{new}[ch. 4]{book}.")
+      (goto-char 1)
+      (prettytex--structure-move)
+      (let ((previous '("[↺7, с. 16]" "[см. ↺7, @new, гл. 3]" "[@new, p. 2; ↺7, ch. 4]"))
+            (make-backup-files nil))
+        (should (equal (prettytex-test-markup 'cite) previous))
+        (save-buffer)
+        (prettytex--check-files (current-buffer))
+        (should (equal (prettytex-test-markup 'cite) previous))
+        (prettytex-test--write "main.aux" "\\bibcite{book}{8}\n\\bibcite{new}{9}\n")
+        (prettytex--check-files (current-buffer))
+        (should (equal (prettytex-test-markup 'cite)
+                       '("[8, с. 16]" "[см. 8, 9, гл. 3]" "[9, p. 2; 8, ch. 4]")))
+        (should-not (buffer-modified-p))))))
+
+(ert-deftest prettytex-citation-previous-disabled ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      "\\documentclass{article}\n\\begin{document}\nText. \\cite{old}\\end{document}")
+    (prettytex-test--write "main.aux" "\\bibcite{old}{1}\n")
+    (with-current-buffer (prettytex-test--open "main.tex")
+      (let ((prettytex-show-previous-numbers nil))
+        (prettytex-latex-appearance-mode 1)
+        (should (equal (prettytex-test-markup 'cite) '("[1]")))
+        (search-forward "Text.")
+        (undo-boundary)
+        (insert " \\cite{new}")
+        (undo-boundary)
+        (should-not (prettytex-test-markup 'cite))
+        (undo-only 1)
+        (run-hooks 'post-command-hook)
+        (should (equal (prettytex-test-markup 'cite) '("[1]")))))))
+
+(ert-deftest prettytex-citation-partial-build ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\n\\begin{document}\n"
+              "\\label{x}See \\ref{x} and \\cite{a,b}.\n\\end{document}"))
+    (prettytex-test--write "main.aux"
+      "\\newlabel{x}{{4}{1}}\n\\bibcite{a}{2}\n\\bibcite{b}{3}\n")
+    (prettytex-test--write "main.log" "Output written on main.pdf\n")
+    (with-current-buffer (prettytex-test--open "main.tex")
+      (prettytex-latex-appearance-mode 1)
+      (should (equal (prettytex-test-markup 'cite) '("[2, 3]")))
+      (prettytex-test--write "main.aux"
+        "\\newlabel{x}{{99}{1}}\n\\bibcite{a}{7}\n\\bibcite{b}{88}\n")
+      (prettytex-test--write "main.log"
+        (concat "LaTeX Warning: Label 'x' multiply defined.\n"
+                "LaTeX Warning: Citation 'b' on page 2 undefined on input line 3.\n"
+                "LaTeX Warning: There were undefined references.\nOutput written on main.pdf\n"))
+      (prettytex--check-files (current-buffer))
+      (should (equal (prettytex-test-markup 'ref) '("↺4")))
+      (should (equal (prettytex-test-markup 'cite) '("[↺7, @b]")))
+      (prettytex-test--write "main.log" "! Fatal error\n")
+      (prettytex--check-files (current-buffer))
+      (should (equal (prettytex-test-markup 'ref) '("↺4")))
+      (should (equal (prettytex-test-markup 'cite) '("[↺2, ↺3]"))))))
 
 (ert-deftest prettytex-citation-natbib ()
   (prettytex-test-project
@@ -933,7 +1016,11 @@
       (prettytex-latex-appearance-mode 1)
       (should (equal (prettytex-test-markup 'cite)
                      '("[see 7, p. 2]" "Bell et al. [7]" "Bell and Smith"
-                       "(2021a)" "Bell et al. [7, 3]" "2022" "[3]"))))))
+                       "(2021a)" "Bell et al. [7, 3]" "2022" "[3]")))
+      (insert "% edit\n")
+      (should (equal (prettytex-test-markup 'cite)
+                     '("[see ↺7, p. 2]" "Bell et al. [↺7]" "↺Bell and Smith"
+                       "(↺2021a)" "Bell et al. [↺7, 3]" "↺2022" "[↺3]"))))))
 
 (ert-deftest prettytex-citation-biblatex ()
   (prettytex-test-project
@@ -969,7 +1056,7 @@
         (should (prettytex-test-markup 'cite))
         (set-file-times "refs.bib" (time-add (current-time) 5))
         (prettytex--check-files (current-buffer))
-        (should-not (prettytex-test-markup 'cite))
+        (should (equal (prettytex-test-markup 'cite) '("[см. ↺8, с. 2]" "[@b]")))
         (should (equal (prettytex-test-markup 'ref) '("4")))))))
 
 (ert-deftest prettytex-structure-bibliography-versions ()
@@ -988,6 +1075,10 @@
         (should (equal (overlay-get (car (prettytex-test-markers 'ref)) 'help-echo)
                        "thm:x (theorem)"))
         (set-file-times "books.bib" (time-add (current-time) 5))
+        (prettytex--check-files (current-buffer))
+        (should (equal (prettytex-test-markup 'cite) '("[↺2]")))
+        (should (equal (prettytex-test-markup 'ref) '("4")))
+        (delete-file "main.bbl")
         (prettytex--check-files (current-buffer))
         (should-not (prettytex-test-markup 'cite))
         (should (equal (prettytex-test-markup 'ref) '("4")))))))
@@ -1368,7 +1459,7 @@
         (insert " added")
         (undo-boundary)
         (should (equal (prettytex-test-markup 'ref) '("↺4")))
-        (should-not (prettytex-test-markup 'cite))
+        (should (equal (prettytex-test-markup 'cite) '("[↺9]")))
         (search-forward "$x")
         (prettytex--move)
         (insert "2")

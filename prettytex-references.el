@@ -19,7 +19,8 @@
   "Pair of (MASTER . AUX) and last verified table, for a failed rebuild.")
 (defcustom prettytex-show-previous-numbers t
   "Mark previous LaTeX numbers with ↺ while editing.
-Only show a previous number when the label still has a unique target.
+Only show a previous number for a unique label or bibliography record.
+Show a citation key absent from the previous build as @key.
 With nil, leave the original reference until a current build is available."
   :type 'boolean :group 'prettytex
   :set (lambda (symbol value)
@@ -31,14 +32,19 @@ With nil, leave the original reference until a current build is available."
   "Marker for a number taken from a previous build."
   :group 'prettytex)
 
-(defun prettytex--reference-help (text)
-  (if prettytex--reference-previous
-      (concat text " · ↺ Last successful build, number may have changed")
+(defun prettytex--reference-help (text &optional citation)
+  (if (or prettytex--reference-previous
+          (and citation prettytex--references (gethash 'previous-cites prettytex--references)))
+      (concat text (if citation " · ↺ Previous build, @key has no confirmed number"
+                     " · ↺ Last successful build, number may have changed"))
     text))
+
+(defun prettytex--previous-number (number)
+  (concat (propertize "↺" 'face 'prettytex-previous-number-face) number))
 
 (defun prettytex--mark-number (number)
   (if prettytex--reference-previous
-      (concat (propertize "↺" 'face 'prettytex-previous-number-face) number)
+      (prettytex--previous-number number)
     number))
 
 (defcustom prettytex-reference-names
@@ -344,7 +350,7 @@ Keep the printed number, never the page or the Hyperref destination."
           (delete-dups names))))))
 
 (defun prettytex--bibliography-versions (table base stamp root)
-  "Watch literal BibTeX inputs and suppress citations from an outdated BBL."
+  "Distinguish edits to bibliography inputs from unverified build outputs."
   (when (gethash 'biblatex-context table)
     (if-let* ((sources (prettytex--biblatex-sources base)))
         (puthash 'bibdata sources table)
@@ -362,9 +368,10 @@ Keep the printed number, never the page or the Hyperref destination."
                     ((file-in-directory-p path root)))
               (let ((data (prettytex--version path)))
                 (push (cons path data) files)
-                (unless (and valid data (not (bufferp (car data)))
-                             (not (time-less-p time (car data))))
-                  (setq valid nil)))
+                (cond ((not data) (setq valid nil))
+                      ((and valid (or (bufferp (car data)) (time-less-p time (car data))))
+                       ;; A bibliography edit does not date equation or section numbers.
+                       (puthash 'previous-cites t table))))
             (setq valid nil))))
       (unless valid (puthash 'stale-cites t table))
       files)))
@@ -379,13 +386,23 @@ Keep the printed number, never the page or the Hyperref destination."
       (if (not (string-suffix-p ".log" path))
           (prettytex--aux-parse table root)
         (when (save-excursion
-                (re-search-forward
-                 (rx (or "Please (re)run Biber" "Please rerun LaTeX"
-                         (seq "Warning: Citation " (* nonl) "undefined"))) nil t))
+                (re-search-forward (rx (or "Please (re)run Biber" "Please rerun LaTeX")) nil t))
           (puthash 'stale-cites t table))
+        ;; A completed PDF can have a missing citation alongside valid
+        ;; bibliography numbers.  Never use a label for the reported key.
+        (save-excursion
+          (while (re-search-forward (rx "Warning: Citation " (group (* nonl)) "undefined") nil t)
+            (let ((warning (match-string-no-properties 1)))
+              (if (string-match (rx bos (any "'`") (group (+ (not (any "'")))) "'") warning)
+                  (progn
+                    (push (match-string 1 warning) (gethash 'missing-cites table))
+                    (puthash 'previous-cites t table))
+                (puthash 'stale-cites t table)))))
+        (when (save-excursion
+                (re-search-forward (rx (or "multiply defined" "undefined references")) nil t))
+          (puthash 'unresolved-labels t table))
         (when (or (re-search-forward
-                   (rx (or (seq bol "!") "multiply defined" "undefined references"
-                           "Rerun to get cross-references right" "Fatal error"))
+                   (rx (or (seq bol "!") "Rerun to get cross-references right" "Fatal error"))
                    nil t)
                   (not (re-search-forward "^Output written on " nil t)))
           (throw 'stale 'failed))
@@ -478,7 +495,23 @@ Keep the printed number, never the page or the Hyperref destination."
                                  files))
               (unless (or (prettytex--versions-changed-p files)
                           (prettytex--versions-changed-p prettytex--aux-watches)) 'ok))))
+    (dolist (missing (gethash 'missing-cites table))
+      (remhash (cons 'cite missing) table))
     (pcase result
+      ((and 'ok (guard (gethash 'unresolved-labels table)))
+       ;; Only take citation records from this completed build.  For
+       ;; cross-references keep the last good labels for this exact AUX.
+       (let ((old (cdr prettytex--last-good-references)))
+         (maphash (lambda (id _)
+                    (when (and (consp id) (not (eq (car id) 'cite)))
+                      (remhash id table)))
+                  table)
+         (when old
+           (maphash (lambda (id record)
+                      (when (and (consp id) (not (eq (car id) 'cite)))
+                        (puthash id record table)))
+                    old))
+         (setq prettytex--references table prettytex--reference-previous t)))
       ('ok
        (setq prettytex--references table
              prettytex--reference-previous previous
@@ -500,10 +533,13 @@ Keep the printed number, never the page or the Hyperref destination."
     (let ((names (split-string keys "," nil "[ \t]+")))
       (cond
        ((eq kind 'cite)
-        (unless (or prettytex--reference-previous (gethash 'stale-cites prettytex--references))
-          (prettytex--citation-text
-           (or citation (prettytex--make-citation :command "cite" :groups (list (cons nil names))))
-           prettytex--references)))
+        (let ((previous (or prettytex--reference-previous
+                            (gethash 'previous-cites prettytex--references))))
+          (unless (or (gethash 'stale-cites prettytex--references)
+                      (and previous (not prettytex-show-previous-numbers)))
+            (prettytex--citation-text
+             (or citation (prettytex--make-citation :command "cite" :groups (list (cons nil names))))
+             prettytex--references (and previous #'prettytex--previous-number)))))
        ((length= names 1)
         (let ((target (and prettytex--master-labels (gethash keys prettytex--master-labels))))
           (when-let* (((not (eq target 'ambiguous)))

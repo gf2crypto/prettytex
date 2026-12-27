@@ -536,7 +536,7 @@
       (with-current-buffer (prettytex-test--open "references.bib" 'raw)
         (insert "% change\n"))
       (prettytex--check-files (current-buffer))
-      (should-not (prettytex-test-markup 'cite)))))
+      (should (equal (prettytex-test-markup 'cite) '("[↺2]"))))))
 
 (ert-deftest prettytex-build-file-notification ()
   "Observe an atomic choice in a new build directory without a manual refresh."

@@ -96,8 +96,10 @@ whole command on a malformed group, even after several valid groups."
   (concat (when (car notes) (concat (car notes) " "))
           text (when (cdr notes) (concat ", " (cdr notes)))))
 
-(defun prettytex--citation-text (citation table)
-  "Return a compact rendering of CITATION using confirmed records in TABLE."
+(defun prettytex--citation-text (citation table &optional mark-previous)
+  "Render CITATION using the selected build's TABLE.
+For an older build, apply MARK-PREVIOUS to each known label and show
+missing keys literally.  Conflicting records still prevent rendering."
   (catch 'unresolved
     (let* ((cmd (prettytex--citation-command citation))
            (sup (member cmd '("supercite" "supercites")))
@@ -111,20 +113,24 @@ whole command on a malformed group, even after several valid groups."
           (when (or (and sup notes) (and textual (cddr group)))
             (throw 'unresolved nil))
           (dolist (key (cdr group))
-            (let* ((record (gethash (cons 'cite key) table))
-                   (number (car-safe record)))
-              (unless number (throw 'unresolved nil))
-              (setq author (nth (if (prettytex--citation-star citation) 3 1) record))
-              (push (or (pcase cmd
-                          ("citeauthor" author)
-                          ((or "citeyear" "citeyearpar") (nth 2 record))
-                          (_ number))
-                        (throw 'unresolved nil)) values)))
+            (let ((record (gethash (cons 'cite key) table)))
+              (cond
+               ((and mark-previous (null record))
+                (push (concat "@" key) values))
+               ((not (consp record)) (throw 'unresolved nil))
+               (t
+                (setq author (nth (if (prettytex--citation-star citation) 3 1) record))
+                (when (and textual (not author)) (throw 'unresolved nil))
+                (let ((value (pcase cmd
+                               ("citeauthor" author)
+                               ((or "citeyear" "citeyearpar") (nth 2 record))
+                               (_ (car record)))))
+                  (unless value (throw 'unresolved nil))
+                  (push (if mark-previous (funcall mark-previous value) value) values))))))
           (let ((text (prettytex--citation-annotate (string-join (nreverse values) ", ") notes)))
-            (push (cond (textual
-                         (unless author (throw 'unresolved nil))
-                         (concat author " " (if (equal cmd "citealt") text (concat "[" text "]"))))
-                        (t text))
+            (push (if (and textual author)
+                      (concat author " " (if (equal cmd "citealt") text (concat "[" text "]")))
+                    text)
                   parts))))
       (let ((body (prettytex--citation-annotate (string-join (nreverse parts) "; ") global)))
         (cond

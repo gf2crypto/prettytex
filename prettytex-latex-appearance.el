@@ -420,7 +420,8 @@ overlay's exclusive end.  Never cross a newline to find its owner."
                   (and value (prettytex--structure-replace beg (point) kind value)))))
     (when owner
       (unless multiple
-        (overlay-put owner 'help-echo (or (and (not cite) (prettytex--reference-hint key)) key)))
+        (overlay-put owner 'help-echo (if cite (prettytex--reference-help key t)
+                                        (or (prettytex--reference-hint key) key))))
       (unless label
         (unless (or cite multiple) (prettytex--link-reference owner key))
         (when (and (eq (char-before beg) ?~) (not (TeX-escaped-p (1- beg)))
