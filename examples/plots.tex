@@ -1,0 +1,25 @@
+\documentclass{article}
+\usepackage{tikz,pgfplots}
+\pgfplotsset{compat=1.18}
+\begin{document}
+A square with side length $x$ has area $x^2$.
+
+\begin{figure}[ht]
+  \centering
+  \small
+  \input{figures/square.tikz}
+  \caption{A square of side length $x$.}
+  \label{fig:square}
+\end{figure}
+
+\begin{figure*}[ht]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[width=6cm,height=4cm,xlabel={$x$},ylabel={Area}]
+      \addplot[blue,thick,domain=0:3] {x^2};
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Area as a function of side length.}
+  \label{fig:area}
+\end{figure*}
+\end{document}

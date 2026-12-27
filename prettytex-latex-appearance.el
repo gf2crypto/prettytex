@@ -87,6 +87,8 @@
     ("huge" . 2.07) ("Huge" . 2.49)))
 
 (defun prettytex--structure-drop (owner)
+  (when (overlay-get owner 'prettytex-columns)
+    (prettytex--columns-release owner))
   (prettytex--graphic-forget owner)
   (when (eq owner prettytex--revealed-command) (setq prettytex--revealed-command nil))
   (when (overlay-get owner 'prettytex-proof-start)
@@ -270,7 +272,9 @@ For a line edit at EDIT, retain an unchanged prefix before it."
 
 (defun prettytex--structure-show (owner reveal)
   (dolist (part (overlay-get owner 'prettytex-parts))
-    (overlay-put part 'display (unless reveal (overlay-get part 'prettytex-value)))))
+    (prettytex--picture-display part (unless reveal (overlay-get part 'prettytex-value))))
+  (when (overlay-get owner 'prettytex-columns)
+    (overlay-put owner 'before-string (unless reveal (overlay-get owner 'prettytex-row)))))
 
 (defun prettytex--structure-line-command ()
   "Find a marker next to point in the indentation or trailing whitespace.
@@ -300,6 +304,7 @@ overlay's exclusive end.  Never cross a newline to find its owner."
                  (or (not inner) (> (overlay-start ov) (overlay-start inner))))
         (setq inner ov)))
     (unless inner (setq inner (prettytex--structure-line-command)))
+    (when inner (setq inner (or (overlay-get inner 'prettytex-group) inner)))
     ;; Entering an embedded formula should reveal only its math source.
     (when (or (and inner prettytex--current
                    (<= (car prettytex--current) (point)) (< (point) (cdr prettytex--current)))
@@ -461,7 +466,7 @@ overlay's exclusive end.  Never cross a newline to find its owner."
 (defun prettytex--float-caption (beg bounds face)
   "Use the selected build's figure or table number before a literal caption."
   (when-let* ((env (save-excursion (goto-char beg) (LaTeX-current-environment)))
-              ((member env '("figure" "figure*" "table" "table*")))
+              ((member env '("figure" "figure*" "subfigure" "table" "table*")))
               (type (string-remove-suffix "*" env))
               (label (prettytex--heading-label type '(:numbered t) (point-max)))
               (title (if (prettytex--russian-labels-p)
@@ -470,7 +475,9 @@ overlay's exclusive end.  Never cross a newline to find its owner."
     (prettytex--prepare-numbered-heading beg)
     (when-let* ((owner (prettytex--structure-argument
                         beg (point) "caption" (car bounds) (cdr bounds)
-                        (concat title " " (cadr label) ". ") "" face)))
+                        (if (equal type "subfigure")
+                            (concat "(" (cadr label) ") ")
+                          (concat title " " (cadr label) ". ")) "" face)))
       (prettytex--attach-label owner label)
       owner)))
 
@@ -653,6 +660,28 @@ The anchor may name a shared counter rather than the environment."
         (overlay-put peer 'prettytex-peer owner)
         (overlay-put owner 'prettytex-peer peer)))))
 
+(defun prettytex--figure-marker (beg end)
+  "Hide one standalone marker, including its line break."
+  (goto-char beg)
+  (skip-chars-backward " \t")
+  (when (bolp)
+    (let ((start (point)))
+      (goto-char end)
+      (skip-chars-forward " \t")
+      (when-let* (((eolp))
+                  (owner (prettytex--structure-replace
+                          start (min (point-max) (1+ (point))) 'figure-marker "")))
+        (overlay-put owner 'prettytex-figure-markup t)))))
+
+(defun prettytex--figure-environment (beg open inside close end)
+  (goto-char inside)
+  (when (looking-at (rx (* blank) "[" (+ (in "!htbpH")) "]"))
+    (goto-char (match-end 0)))
+  (when (and (looking-at-p "[ \t]*$") (< (point) close))
+    (if (= beg open)
+        (prettytex--figure-marker beg (point))
+      (prettytex--figure-marker beg end))))
+
 (defun prettytex--structure-environment (beg)
   (when (> (length prettytex-latex--pairs) 0)
     (let* ((index (prettytex--checkpoint prettytex-latex--pairs beg))
@@ -669,6 +698,10 @@ The anchor may name a shared counter rather than the environment."
           (cond
            ((and frame (member name '("frame" "block" "alertblock" "exampleblock" "columns" "column")))
             (prettytex-beamer--environment beg name open inside close end))
+           ((and (not rule) (member name '("figure" "figure*"))
+                 (memq 'graphics prettytex-latex-appearance-features)
+                 (display-graphic-p) (<= (point-min) open inside close end (point-max)))
+            (prettytex--figure-environment beg open inside close end))
            ((and rule (<= (point-min) open inside close end (point-max)))
             (goto-char inside)
             (when (and frame (prettytex-beamer--skip-step listp))
@@ -722,8 +755,9 @@ The anchor may name a shared counter rather than the environment."
          (metadata (eq (plist-get props :kind) 'metadata))
          (size (cdr (assoc name prettytex--sizes)))
          (frame (and (member name prettytex-beamer--commands) (prettytex-beamer--frame beg))))
-    (when (and (or props size frame (member name '("begin" "end" "%" "includegraphics" "noindent")))
+    (when (and (or props size frame (member name '("begin" "end" "%" "includegraphics" "centering" "noindent")))
                (not (invisible-p beg))
+               (not (get-char-property beg 'prettytex-columns))
                (not (TeX-escaped-p beg))
                (not (save-excursion (goto-char beg) (TeX-in-comment)))
                ;; The math index excludes a label's own argument as well.
@@ -745,6 +779,10 @@ The anchor may name a shared counter rather than the environment."
                     ((prettytex-latex--prose-context-p beg))
                     (owner (prettytex--structure-replace (point) end name prettytex--noindent-mark)))
           (overlay-put owner 'help-echo prettytex--noindent-help)))
+       ((and (equal name "centering") (not props) (display-graphic-p)
+             (memq 'graphics prettytex-latex-appearance-features)
+             (prettytex--inside-figure-p beg))
+        (prettytex--figure-marker beg (point)))
        ((and (equal name "includegraphics") (not props))
         (save-restriction
           (narrow-to-region (point-min) (save-excursion (prettytex-latex--finish)))
@@ -903,10 +941,10 @@ The anchor may name a shared counter rather than the environment."
       (jit-lock-refontify pos (1+ pos)))
     (when (and (eq pos open) (< inside close)
                (or (prettytex--list-marker name open)
-                   (member name '("figure" "figure*" "table" "table*"))))
+                   (member name '("figure" "figure*" "subfigure" "table" "table*"))))
       (goto-char inside)
       (let ((case-fold-search nil))
-        (while (re-search-forward (rx "\\" (or "item" "caption") symbol-end) close t)
+        (while (re-search-forward (rx "\\" (or "item" "caption" "centering" "includegraphics") symbol-end) close t)
           (let ((start (match-beginning 0)))
             (prettytex--structure-discard start (point))
             (jit-lock-refontify start (point))))))))
@@ -985,7 +1023,7 @@ An incomplete inner environment can also break an enclosing pair."
       (setq prettytex-latex-appearance-mode nil)
       (user-error "Enable prettytex-latex-mode first"))
     (prettytex--use-handlers 'prettytex--structure-handlers)
-    (setq prettytex-latex--excluded nil
+    (setq prettytex-latex--excluded nil prettytex-latex--through nil prettytex-latex--last nil
           prettytex--algorithm-number-function #'prettytex--algorithm-number
           prettytex--build-files-function #'prettytex--read-references)
     (add-hook 'prettytex--fold-render-hook #'prettytex-latex--render-fold nil t)
@@ -1011,7 +1049,9 @@ An incomplete inner environment can also break an enclosing pair."
     (remove-hook 'prettytex--fold-render-hook #'prettytex-latex--render-fold t)
     (prettytex--release-handlers 'prettytex--structure-handlers)
     (remove-hook 'before-change-functions #'prettytex--structure-before-change t)
-    (setq prettytex-latex--pairs [])
+    (prettytex--drawings-clear)
+    (setq prettytex-latex--pairs [] prettytex-latex--excluded nil
+          prettytex-latex--through nil prettytex-latex--last nil)
     (remove-hook 'prettytex--before-refresh-hook #'prettytex--structure-clear t)
     (remove-hook 'prettytex--references-changed-hook #'prettytex--invalidate-numbers t)
     (remove-hook 'prettytex--environment-shown-hook #'prettytex--track-numbered-block t)

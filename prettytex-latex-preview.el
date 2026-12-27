@@ -10,6 +10,15 @@
 
 (defconst prettytex-latex--worker-file (or load-file-name buffer-file-name))
 (defvar-local prettytex-latex--header nil)
+(defvar-local prettytex-latex--header-files nil)
+(defconst prettytex-latex--drawing-engines '("pdflatex" "xelatex" "lualatex"))
+
+(defconst prettytex-latex--tikz-opener
+  (rx (? (seq "\\" (or "small" "footnotesize" "scriptsize" "tiny" "normalsize")
+              (* blank) (? "\n" (* blank))))
+      (or (seq "\\begin" (* blank) "{tikzpicture}")
+          (seq "\\input" (* blank) "{" (* (+ (in "a-zA-Z0-9_-")) "/")
+               (+ (in "a-zA-Z0-9_.-")) ".tikz}"))))
 
 (defun prettytex-latex--preview-build ()
   (when (and prettytex-current-master
@@ -18,6 +27,7 @@
              (equal prettytex--last-master-input (prettytex--master-input)))
     (list prettytex-current-master
           (prettytex-build-name prettytex-current-build)
+          (prettytex-build-engine prettytex-current-build)
           (prettytex-build-directory prettytex-current-build)
           (prettytex-build-aux-dir prettytex-current-build)
           (prettytex-build-texinputs prettytex-current-build))))
@@ -42,13 +52,33 @@
              (node (cons file (prettytex-tex-events header t)))
              (prettytex-preamble-profile nil)
              (prettytex--auto-rules nil)
+             (graph (make-prettytex--graph :build prettytex-current-build))
              (bindings (prettytex--walk-tex
-                        (make-prettytex--graph :build prettytex-current-build) node
+                        graph node
                         (prettytex-build-directory prettytex-current-build) nil)))
+        (setq prettytex-latex--header-files (prettytex--graph-files graph))
         (cons header bindings)))))
 
+(defun prettytex-latex--drawing-input (raw header paths)
+  "Prepare a picture with its own inputs and the selected HEADER and PATHS."
+  (let* ((build prettytex-current-build)
+         (dir (prettytex-build-directory build))
+         (engine (or (prettytex-build-engine build) "pdflatex"))
+         (graph (make-prettytex--graph :build build)))
+    (prettytex--walk-tex graph (cons :drawing (prettytex-tex-events raw t)) dir nil)
+    (when (and (member engine prettytex-latex--drawing-engines)
+               (not (prettytex--graph-problems graph))
+               (not (prettytex--graph-scopes graph))
+               (cl-every (lambda (entry)
+                           (and (file-in-directory-p (car entry) (prettytex-build-root build))
+                                (not (bufferp (cadr entry)))
+                                (member entry prettytex--master-files)))
+                         (prettytex--graph-files graph)))
+      (list 'tikz header raw paths engine
+            (append prettytex-latex--header-files (prettytex--graph-files graph))))))
+
 (defun prettytex-latex--preview-prepare (raw)
-  "Prepare a single complete fragment for the fixed DVI backend."
+  "Prepare one formula or a complete drawing using the selected preamble."
   (let* ((header (or prettytex-latex--header
                      (setq prettytex-latex--header (or (prettytex-latex--read-header) 'failed))))
          (points (cdar prettytex--master-paths)))
@@ -56,17 +86,19 @@
                ;; The isolated preamble cannot reproduce local redefinitions
                ;; in the body or on the path from the master to this file.
                (equal (cdr header) (cdr (aref points (prettytex--checkpoint points (point))))))
-      (list (car header) raw (mapconcat #'identity
-                                        (prettytex-build-directories prettytex-current-build)
-                                        path-separator)
-            ;; Rasterize at higher resolution, then fit to the actual body font.
-            (list (* 3.0 prettytex-scale)
-                  (cons (round (/ (* 25.4 (display-pixel-width)) (max 1 (display-mm-width))))
-                        (round (/ (* 25.4 (display-pixel-height)) (max 1 (display-mm-height)))))
-                  (vector (color-values (or prettytex--page-background
-                                          (face-background 'default nil t)))
-                          (color-values (or prettytex--page-foreground
-                                          (face-foreground 'default nil t))) nil nil))))))
+      (let ((paths (mapconcat #'identity (prettytex-build-directories prettytex-current-build)
+                              path-separator)))
+        (if (string-match-p (concat "\\`" prettytex-latex--tikz-opener) raw)
+            (prettytex-latex--drawing-input raw (car header) paths)
+          (list (car header) raw paths
+                ;; Rasterize at higher resolution, then fit to the actual body font.
+                (list (* 3.0 prettytex-scale)
+                      (cons (round (/ (* 25.4 (display-pixel-width)) (max 1 (display-mm-width))))
+                            (round (/ (* 25.4 (display-pixel-height)) (max 1 (display-mm-height)))))
+                      (vector (color-values (or prettytex--page-background
+                                              (face-background 'default nil t)))
+                              (color-values (or prettytex--page-foreground
+                                              (face-foreground 'default nil t))) nil nil))))))))
 
 (defun prettytex-latex--preview-command ()
   (let ((preview (or (locate-library "preview") (error "preview-latex unavailable"))))
@@ -85,12 +117,15 @@
                   (set-buffer-multibyte nil)
                   (insert-file-contents-literally path)
                   (buffer-string)))
-         (reference (with-temp-buffer
-                      (insert-file-contents-literally
-                       (expand-file-name "digit" (file-name-directory path)))
-                      (string-to-number (buffer-string))))
-         (image (and (> reference 0)
-                     (create-image bytes 'png t :ascent 'center :scale 1.0
+         (drawing (overlay-get ov 'prettytex-tikz))
+         (reference (unless drawing
+                      (with-temp-buffer
+                        (insert-file-contents-literally
+                         (expand-file-name "digit" (file-name-directory path)))
+                        (string-to-number (buffer-string)))))
+         (image (and (or drawing (> reference 0))
+                     (create-image bytes 'png t :ascent 'center :scale (if drawing 0.5 1.0)
+                                   :prettytex-tikz drawing
                                    :prettytex-digit reference)))
          (size (and image (image-size image t))))
     (unless (and size (> (car size) 0) (> (cdr size) 0))
@@ -108,7 +143,7 @@
    :command #'prettytex-latex--preview-command
    :restore #'prettytex-latex--preview-restore
    :ready #'prettytex-latex--preview-ready
-   :reset (lambda () (setq prettytex-latex--header nil))))
+   :reset (lambda () (setq prettytex-latex--header nil prettytex-latex--header-files nil))))
 
 ;; The remaining code runs only in an isolated -Q worker.  No command
 ;; strings, style hooks or project-local settings come from the parent.
@@ -131,13 +166,44 @@
 (defconst prettytex-latex--compiler
   '("latex" "-no-shell-escape" "-no-parse-first-line" "-interaction=nonstopmode" "_region_.tex"))
 
+(defun prettytex-latex--drawing-worker (data)
+  "Crop one TikZ picture with preview.sty using the selected PDF engine."
+  (let ((engine (nth 4 data))
+        (coding-system-for-write 'utf-8-unix))
+    (unless (member engine prettytex-latex--drawing-engines)
+      (error "Unsupported preview engine"))
+    (write-region
+     (concat (nth 1 data) "\n\\RequirePackage[active,tightpage]{preview}\n"
+             "\\setlength\\PreviewBorder{2pt}\n\\begin{document}\n\\begin{preview}\n"
+             (nth 2 data) "\n\\end{preview}\n\\end{document}\n")
+     nil "snippet.tex" nil 'silent)
+    (dolist (args (list (prettytex--timed-command
+                         30 (list engine "-no-shell-escape" "-no-parse-first-line"
+                                  "-halt-on-error" "-interaction=nonstopmode" "snippet.tex"))
+                        (prettytex--timed-command
+                         8 '("pdftocairo" "-png" "-singlefile" "-r" "192"
+                             "snippet.pdf" "preview"))))
+      (unless (equal 0 (apply #'call-process (car args) nil nil nil (cdr args)))
+        (error "Picture preview failed")))
+    (unless (and (file-regular-p "preview.png") (not (file-symlink-p "preview.png"))
+                 (< 0 (file-attribute-size (file-attributes "preview.png")) (* 16 1024 1024)))
+      (error "Invalid picture preview"))))
+
 (defun prettytex-latex--preview-worker ()
-  "Run preview-region in a temporary standalone document, returning one PNG."
+  "Run a single preview in the worker's private directory."
   (require 'tex)
   (require 'latex)
   (require 'preview)
   (let* ((data (read (decode-coding-string (base64-decode-string (read-string "")) 'utf-8)))
-         (dir default-directory)
+         (drawing (eq (car data) 'tikz)))
+    (setenv "TEXINPUTS" (concat (expand-file-name "latex" (file-name-directory (locate-library "preview")))
+                                path-separator (nth (if drawing 3 2) data) path-separator))
+    (if drawing (prettytex-latex--drawing-worker data)
+      (prettytex-latex--formula-worker data))))
+
+(defun prettytex-latex--formula-worker (data)
+  "Run preview-region in a temporary standalone document, returning one PNG."
+  (let* ((dir default-directory)
          (temporary-file-directory dir)
          (user-emacs-directory dir)
          (enable-local-variables nil)
@@ -164,8 +230,6 @@
          (region (concat "\\begin{preview}\n" (nth 1 data) "\n\\end{preview}"))
          (begin (1+ (length header)))
          compiler converter dpi digit)
-    (setenv "TEXINPUTS" (concat (expand-file-name "latex" (file-name-directory (locate-library "preview")))
-                                path-separator (nth 2 data) path-separator))
     (write-region (concat header region "\n\\end{document}\n") nil master nil 'silent)
     (with-current-buffer (find-file-noselect master)
       (unless (derived-mode-p 'LaTeX-mode) (LaTeX-mode))

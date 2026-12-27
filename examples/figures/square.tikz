@@ -1,0 +1,5 @@
+\begin{tikzpicture}
+  \draw[blue,thick,fill=blue!10] (0,0) rectangle (2,2);
+  \node[below] at (1,0) {$x$};
+  \node at (1,1) {$x^2$};
+\end{tikzpicture}

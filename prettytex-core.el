@@ -23,8 +23,9 @@ delimiter at a JIT boundary.  FRAGMENT takes a candidate position at point
 and returns a `prettytex-fragment' or nil.  OFFER receives a fragment for
 Hybrid and marks pending images with PREVIEW-PROPERTY.  DISCARD releases
 a preview whose syntax was invalidated by an edit in its vicinity.
-CLEAR, MOVE and RESIZE maintain previews.  RESCAN queues a new
-notation scan after a change to registered rules.  CHANGE-REGION receives
+CLEAR accepts an optional flag to retain unchanged drawings.  MOVE and
+RESIZE maintain previews.  RESCAN queues a new notation scan after a
+change to registered rules.  CHANGE-REGION receives
 line bounds and edit bounds and can return wider syntax boundaries.
 CONFLICT checks for incompatible display properties on BEG through END."
   regexp rewind fragment offer preview-property clear move resize rescan
@@ -372,6 +373,7 @@ the display while waiting for that pass or rerendering unchanged math."
       (prettytex--show frag t)
     (when-let* (((eq prettytex-display 'hybrid))
                 (ov (cdr (get-char-property-and-overlay (point) 'prettytex-preview)))
+                ((not (overlay-get ov 'prettytex-tikz)))
                 ((eq (overlay-get ov 'prettytex-preview) 'ready))
                 (image (overlay-get ov 'prettytex-image)))
       (overlay-put ov 'display image)

@@ -105,15 +105,31 @@ minor mode also revokes it.  This command does not select Hybrid."
                   ((> height 0)))
         height))))
 
+(defun prettytex--graphic-height ()
+  (cl-loop for win in (get-buffer-window-list nil nil t)
+           when (display-graphic-p (window-frame win))
+           minimize (max 1 (- (window-body-height win t)
+                              (* 2 (frame-char-height (window-frame win)))))))
+
+(defun prettytex--picture-display (ov image)
+  "Center a standalone picture while keeping its source flush left."
+  (when (overlay-get ov 'prettytex-centered)
+    (overlay-put ov 'before-string
+                 (when image (prettytex--center-space (round (/ (car (image-size image t)) 2))))))
+  (overlay-put ov 'display image))
+
 (defun prettytex--preview-fit (image width digit)
   "Match IMAGE to DIGIT and cap its width without changing the cache."
   (let* ((props (and (eq (car-safe image) 'image) (cdr image)))
          (reference (plist-get props :prettytex-digit))
+         (height (and (plist-get props :prettytex-tikz) (prettytex--graphic-height)))
          (scale (and reference digit (/ (float digit) reference))))
     (if (and props (or (and width (not (eql width (plist-get props :max-width))))
+                       (and height (not (eql height (plist-get props :max-height))))
                        (and scale (not (eql scale (plist-get props :scale))))))
         (let ((copy (copy-sequence props)))
           (when width (setq copy (plist-put copy :max-width width)))
+          (when height (setq copy (plist-put copy :max-height height)))
           (when scale (setq copy (plist-put copy :scale scale)))
           (cons 'image copy))
       image)))
@@ -132,7 +148,7 @@ minor mode also revokes it.  This command does not select Hybrid."
             (overlay-put ov 'prettytex-image fitted)
             ;; Keep the source visible while editing the fragment.
             (when (eq image (overlay-get ov 'display))
-              (overlay-put ov 'display fitted))))))))
+              (prettytex--picture-display ov fitted))))))))
 
 (defun prettytex--preview-put (ov image)
   ;; Run after margin adjustments by modes such as Olivetti.
@@ -150,7 +166,7 @@ minor mode also revokes it.  This command does not select Hybrid."
       (progn
         (setq prettytex--preview-editing ov)
         (prettytex--schedule-idle))
-    (overlay-put ov 'display image)))
+    (prettytex--picture-display ov image)))
 
 (defun prettytex--preview-fail (ov key)
   (when key (puthash key t prettytex--preview-failures))
@@ -180,7 +196,10 @@ minor mode also revokes it.  This command does not select Hybrid."
                       (list (prettytex--preview-build) raw prettytex-scale
                             (or prettytex--page-foreground (face-foreground 'default nil t))
                             (or prettytex--page-background (face-background 'default nil t))
-                            prettytex--watched-files))
+                            ;; Drawings carry just the header and their own
+                            ;; transitive file versions in the payload.
+                            (unless (overlay-get ov 'prettytex-tikz)
+                              prettytex--watched-files)))
                      payload))
             payload))))
 
@@ -273,6 +292,8 @@ minor mode also revokes it.  This command does not select Hybrid."
                    (path (prettytex-backend-destination prettytex--backend))
                    (file (and path request (funcall path (car request)))))
               (setq key (car request))
+              (when (overlay-get ov 'prettytex-tikz)
+                (overlay-put ov 'prettytex-key key))
               (cond
                ((or (not key) (gethash key prettytex--preview-failures))
                 (prettytex--preview-fail ov key))
@@ -316,6 +337,9 @@ minor mode also revokes it.  This command does not select Hybrid."
                                              (overlay-get o 'display)))
                              (overlays-in beg end))))
       (let ((ov (make-overlay beg end nil t nil)))
+        (when (eq (prettytex-fragment-kind fragment) 'tikz)
+          (overlay-put ov 'prettytex-tikz t)
+          (overlay-put ov 'prettytex-centered t))
         (overlay-put ov 'prettytex-preview 'pending)
         (overlay-put ov 'prettytex-owned t)
         (overlay-put ov 'evaporate t)
@@ -336,24 +360,36 @@ minor mode also revokes it.  This command does not select Hybrid."
     (when (and old (not (prettytex--preview-at-point-p old)))
       (setq prettytex--preview-editing nil)
       (when (overlay-buffer old)
-        (overlay-put old 'display (overlay-get old 'prettytex-image))
+        (prettytex--picture-display old (overlay-get old 'prettytex-image))
         (prettytex--preview-schedule))))
   (dolist (ov (overlays-at (point)))
     (when (overlay-get ov 'prettytex-preview)
       (setq prettytex--preview-editing ov)
-      (overlay-put ov 'display nil))))
+      (prettytex--picture-display ov nil))))
 
-(defun prettytex--preview-clear ()
-  (remove-hook 'window-size-change-functions #'prettytex--preview-resize t)
+(defun prettytex--preview-clear (&optional keep-drawings)
+  "Clear previews.  On dependency updates KEEP-DRAWINGS with unchanged inputs."
+  (unless keep-drawings
+    (remove-hook 'window-size-change-functions #'prettytex--preview-resize t))
   (prettytex--preview-cancel)
   (when-let* ((prettytex--backend)
               (reset (prettytex-backend-reset prettytex--backend)))
     (funcall reset))
   (when prettytex--preview-timer (cancel-timer prettytex--preview-timer))
-  (setq prettytex--preview-timer nil prettytex--preview-editing nil)
+  (setq prettytex--preview-timer nil)
   (save-restriction
     (widen)
-    (remove-overlays (point-min) (point-max) 'prettytex-owned t)))
+    (if (and keep-drawings (prettytex--preview-active-p))
+        (dolist (ov (overlays-in (point-min) (point-max)))
+          (when (and (overlay-get ov 'prettytex-owned)
+                     (not (and (eq (overlay-get ov 'prettytex-preview) 'ready)
+                               (overlay-get ov 'prettytex-key)
+                               (equal (overlay-get ov 'prettytex-key)
+                                      (car (ignore-errors (prettytex--preview-request ov)))))))
+            (delete-overlay ov)))
+      (remove-overlays (point-min) (point-max) 'prettytex-owned t)))
+  (unless (and prettytex--preview-editing (overlay-buffer prettytex--preview-editing))
+    (setq prettytex--preview-editing nil)))
 
 (defun prettytex--preview-theme-changed (&rest _)
   (dolist (buf (buffer-list))

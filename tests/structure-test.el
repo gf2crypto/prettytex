@@ -1962,6 +1962,81 @@
 (defconst prettytex-test-graphic-file
   (expand-file-name "../examples/figures/weight.png" (file-name-directory load-file-name)))
 
+(ert-deftest prettytex-structure-graphic-tikz-scope ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\n\\begin{document}\nIntro.\n"
+              "% \\input{comment.tikz}\n\\begin{verbatim}\n\\input{code.tikz}\n\\end{verbatim}\n"
+              "\\scriptsize\n  \\input{figures/chart.tikz}\n\\caption{Words}\n"
+              "\\begin{tikzpicture}\n\\begin{axis}\n\\node {$x$};\n"
+              "\\end{axis}\n\\end{tikzpicture}\n"
+              "\\input{../other.tikz}\n\\input{partial.tikz} text\n"
+              "\\begin{tikzpicture}\n\\end{document}\n"))
+    (with-current-buffer (prettytex-test--open "main.tex")
+      (prettytex-latex-appearance-mode 1)
+      (let ((source (buffer-string)) pictures)
+        (goto-char 1)
+        (while (re-search-forward prettytex-latex--delimiter nil t)
+          (when-let* ((frag (save-match-data (prettytex-latex--fragment (match-beginning 0))))
+                      ((eq (prettytex-fragment-kind frag) 'tikz)))
+            (push (prettytex-fragment-source frag) pictures)))
+        (should (length= pictures 2))
+        (should (equal (cadr pictures) "\\scriptsize\n  \\input{figures/chart.tikz}"))
+        (should (string-suffix-p "\\end{tikzpicture}" (car pictures)))
+        (goto-char 1)
+        (jit-lock-fontify-now)
+        (should-not (prettytex-test--previews))
+        (should-not (prettytex-test-math))
+        (should (equal (prettytex-test-markup "caption") '("Caption. Words")))
+        (should (equal source (buffer-string)))
+        (search-forward "node")
+        (insert " ")
+        (should-not prettytex-latex--structure-changed)
+        (should-not prettytex--master-timer)))))
+
+(ert-deftest prettytex-structure-graphic-tikz-dependencies ()
+  (prettytex-test-project
+    (prettytex-test--write "header.tex" "\\usepackage{tikz}\n")
+    (prettytex-test--write "a.tikz" "\\begin{tikzpicture}\\end{tikzpicture}")
+    (prettytex-test--write "b.tikz" "\\input{nested.tex}")
+    (prettytex-test--write "nested.tex" "\\begin{tikzpicture}\\end{tikzpicture}")
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\n\\input{header}\n\\begin{document}\n"
+              "\\input{a.tikz}\n\\input{b.tikz}\n\\end{document}\n"))
+    (with-current-buffer (prettytex-test--open "main.tex")
+      (prettytex-latex-appearance-mode 1)
+      (let ((prettytex-auto-preview t) keys)
+        (cl-letf (((symbol-function 'display-graphic-p) #'always)
+                  ((symbol-function 'image-type-available-p) #'always)
+                  ((symbol-function 'prettytex--preview-schedule) #'ignore)
+                  ((symbol-function 'prettytex--preview-launch)
+                   (lambda (ov key _data _file)
+                     (push key keys)
+                     (setq prettytex--preview-running nil)
+                     (overlay-put ov 'prettytex-preview 'ready))))
+          (prettytex-set-display 'hybrid)
+          (prettytex-test--dispatch)
+          (should-not keys)
+          (prettytex-trust-build)
+          (prettytex-test--dispatch)
+          (should (length= keys 2))
+          (let ((first (cdr (get-char-property-and-overlay
+                             (save-excursion (search-forward "a.tikz")) 'prettytex-preview))))
+            (should first)
+            (prettytex-test--write "nested.tex" "\\begin{tikzpicture}New\\end{tikzpicture}")
+            (prettytex--master-update-outputs t)
+            (should (overlay-buffer first))
+            (prettytex-test--dispatch)
+            (should (length= keys 3))
+            (prettytex-test--write "header.tex" "\\usepackage{tikz}\n% Changed")
+            (prettytex--master-update-outputs t)
+            (prettytex-test--dispatch)
+            (should (length= (delete-dups (copy-sequence keys)) 5))
+            (prettytex-toggle-graphics)
+            (should-not (prettytex-test--previews))
+            (prettytex-test--dispatch)
+            (should (length= keys 5))))))))
+
 (ert-deftest prettytex-structure-graphic-sizing ()
   (let ((size '(800 . 400)))
     (dolist (entry '(("width=.5\\textwidth" 0.25)

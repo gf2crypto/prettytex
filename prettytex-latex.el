@@ -17,6 +17,7 @@
 (declare-function TeX-verbatim-p "tex" (&optional pos))
 (declare-function TeX-find-closing-brace "tex" (&optional depth limit))
 (declare-function LaTeX-verbatim-environments "latex" ())
+(defvar prettytex-latex-appearance-features)
 
 (defconst prettytex-latex--math-environments
   (append '("math" "displaymath" "equation" "equation*" "eqnarray" "eqnarray*"
@@ -27,7 +28,8 @@
 (defconst prettytex-latex--delimiter
   (rx (or "$$" "$" "\\(" "\\)" "\\[" "\\]"
           (seq "\\" (group (or "begin" "end")) (* blank)
-               "{" (group (+ (in "a-zA-Z@*"))) "}"))))
+               "{" (group (+ (in "a-zA-Z@*"))) "}")
+          (group (regexp prettytex-latex--tikz-opener)))))
 
 (defconst prettytex-latex--paragraph (rx "\n" (* blank) "\n"))
 (defconst prettytex-latex--structural
@@ -138,6 +140,11 @@
                            (bounds (list env (copy-marker (nth 1 open) t)
                                          (copy-marker (nth 2 open)) (copy-marker start t)
                                          (copy-marker (point)))))
+                      ;; A drawing owns its labels, including math and nested
+                      ;; axis environments.  Keep the index disjoint.
+                      (when (equal env "tikzpicture")
+                        (while (and spans (> (caar spans) (nth 1 open))) (pop spans))
+                        (push (cons (nth 2 open) start) spans))
                       (push (cons (nth 1 bounds) bounds) pairs)
                       (push (cons (nth 3 bounds) bounds) pairs)))
                    (t (setq stack nil)))))
@@ -255,6 +262,25 @@ On failure leave point after TOKEN so the usual inline scan continues."
     (goto-char (prettytex-fragment-end block))
     block))
 
+(defun prettytex-latex--drawing (beg token)
+  "Return a standalone TikZ fragment without reading or evaluating its source."
+  (when (and (bound-and-true-p prettytex-latex-appearance-mode)
+             (not (prettytex-latex--protected-p beg))
+             (save-excursion (goto-char beg) (skip-chars-backward " \t") (bolp)))
+    (let* ((open (string-match (rx "\\begin" (* blank) "{tikzpicture}") token))
+           (start (and open (+ beg open)))
+           (pairs prettytex-latex--pairs)
+           (entry (and start (> (length pairs) 0)
+                       (aref pairs (prettytex--checkpoint pairs start))))
+           (end (if open
+                    (and entry (= start (nth 2 entry)) (marker-position (nth 5 entry)))
+                  (point))))
+      (when (and end (<= end (point-max)) (<= (- end beg) 65536)
+                 (save-excursion (goto-char end) (looking-at-p "[ \t]*$")))
+        (goto-char end)
+        (make-prettytex-fragment :beg beg :end end :kind 'tikz
+                                 :source (buffer-substring-no-properties beg end))))))
+
 (defun prettytex-latex--scan-to (pos)
   "Scan up to POS and finish the pair containing it, if any."
   (let ((case-fold-search nil))
@@ -274,9 +300,12 @@ On failure leave point after TOKEN so the usual inline scan continues."
         (if (not (looking-at prettytex-latex--delimiter))
             (forward-char)
           (let ((token (match-string-no-properties 0))
+                (drawing (match-beginning 3))
                 (name (match-string-no-properties 2)) (action (match-string 1)))
             (goto-char (match-end 0))
             (cond
+             ((or drawing (and (equal action "begin") (equal name "tikzpicture")))
+              (setq prettytex-latex--last (prettytex-latex--drawing beg token)))
              ((and (equal action "begin") (member name '("tabular" "algorithm" "algorithm*" "pchstack"))
                    (not (prettytex-latex--protected-p beg)))
               (setq prettytex-latex--last (prettytex-latex--block beg token name prettytex-latex--limit)))
@@ -320,7 +349,15 @@ On failure leave point after TOKEN so the usual inline scan continues."
                (re-search-forward
                 (rx "\\" (or "documentclass" (seq "begin" (* blank) "{document}"))) to t))
              'preamble)
-        (and prettytex-latex--excluded (prettytex-latex--excluded-end beg))
+        (when-let* ((prettytex-latex--excluded)
+                    (stop (prettytex-latex--excluded-end beg)))
+          ;; Coordinates and plot data are opaque to the math scanner.
+          ;; Edits to the actual delimiters still go through the loop below.
+          (unless (and (<= end stop) (> (length prettytex-latex--pairs) 0)
+                       (let ((pair (aref prettytex-latex--pairs
+                                         (prettytex--checkpoint prettytex-latex--pairs stop))))
+                         (and (= stop (nth 4 pair)) (equal (nth 1 pair) "tikzpicture"))))
+            stop))
         (catch 'changed
           (while (re-search-forward prettytex-latex--structural to t)
             (unless (prettytex--untouched-directive-p (match-beginning 0) beg end)
@@ -521,12 +558,20 @@ Keep the original report on an unfamiliar format or a source mismatch."
                  (text-property-not-all (overlay-start ov) (overlay-end ov) 'composition nil))
         (delete-overlay ov)))))
 
+(defun prettytex-latex--offer (fragment)
+  (when (or (not (eq (prettytex-fragment-kind fragment) 'tikz))
+            (and (bound-and-true-p prettytex-latex-appearance-mode)
+                 (memq 'graphics prettytex-latex-appearance-features)
+                 (not (prettytex-latex--conflict (prettytex-fragment-beg fragment)
+                                                 (prettytex-fragment-end fragment)))))
+    (prettytex--preview-offer fragment)))
+
 (defconst prettytex-latex--adapter
   (make-prettytex-adapter
    :regexp prettytex-latex--delimiter
    :preview-property 'prettytex-preview
    :discard #'prettytex--preview-modified
-   :offer #'prettytex--preview-offer :move #'prettytex--preview-move
+   :offer #'prettytex-latex--offer :move #'prettytex--preview-move
    :clear #'prettytex--preview-clear :resize #'prettytex--preview-resize
    :fragment #'prettytex-latex--fragment :rewind #'prettytex-latex--rewind
    :conflict #'prettytex-latex--conflict :change-region #'prettytex-latex--change-region

@@ -322,7 +322,7 @@ key.  Moving such a label within its file does not change the link."
     ;; External previews may depend on TeX the static reader cannot interpret.
     (when (eq prettytex-display 'hybrid)
       (when-let* ((clear (prettytex-adapter-clear prettytex--adapter)))
-        (funcall clear)))
+        (funcall clear t)))
     (when changed (run-hooks 'prettytex--references-changed-hook))
     (when (or changed (eq prettytex-display 'hybrid))
       (jit-lock-refontify))))
