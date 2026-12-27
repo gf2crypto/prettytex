@@ -8,7 +8,7 @@
 ;;; Code:
 (require 'prettytex-latex)
 (require 'prettytex-fold)
-(require 'prettytex-references)
+(require 'prettytex-links)
 (require 'prettytex-graphics)
 (require 'prettytex-beamer)
 (require 'prettytex-cu)
@@ -294,6 +294,8 @@ For a line edit at EDIT, retain an unchanged prefix before it."
 
 (defun prettytex--structure-show (owner reveal)
   (dolist (part (overlay-get owner 'prettytex-parts))
+    (when (overlay-get part 'prettytex-link)
+      (prettytex--show-link part reveal))
     (prettytex--picture-display part (unless reveal (overlay-get part 'prettytex-value))))
   (when (overlay-get owner 'prettytex-columns)
     (overlay-put owner 'before-string (unless reveal (overlay-get owner 'prettytex-row)))))
@@ -434,6 +436,23 @@ overlay's exclusive end.  Never cross a newline to find its owner."
 (defun prettytex--label-display (key)
   (propertize (concat "‹" key "›") 'face 'prettytex-label-face))
 
+(defun prettytex--citation-parts (beg citation value)
+  "Match successive labels in VALUE to the literal keys of CITATION.
+Separate notes and delimiters so clicking a page number cannot open a PDF."
+  (when-let* ((owner (prettytex--structure-owner beg (point) 'cite)))
+    (let ((offset 0))
+      (pcase-dolist (`(,start ,stop ,key) (prettytex--citation-spans citation))
+        (let* ((from (if (get-text-property offset 'prettytex-cite-key value) offset
+                       (next-single-property-change offset 'prettytex-cite-key value)))
+               (to (next-single-property-change from 'prettytex-cite-key value (length value)))
+               (part (prettytex--structure-part owner start stop (substring value from to))))
+          (prettytex--structure-part owner beg start (substring value offset from))
+          (overlay-put part 'prettytex-cite-key key)
+          (prettytex--init-link part 'cite key nil)
+          (setq offset to beg stop)))
+      (prettytex--structure-part owner beg (point) (substring value offset)))
+    owner))
+
 (defun prettytex--structure-reference (beg kind key &optional citation)
   "Show KEY or a parsed CITATION as one editable reference from BEG."
   (let* ((cite (eq kind 'cite))
@@ -443,8 +462,10 @@ overlay's exclusive end.  Never cross a newline to find its owner."
                       (label (prettytex--label-display key))
                       (t (when-let* ((text (prettytex--reference-text kind key citation)))
                            (prettytex--reference-display text)))))
-         (owner (if multiple (prettytex--cref-list beg key)
-                  (and value (prettytex--structure-replace beg (point) kind value)))))
+         (owner (cond (multiple (prettytex--cref-list beg key))
+                      ((not value) nil)
+                      ((and cite citation) (prettytex--citation-parts beg citation value))
+                      (t (prettytex--structure-replace beg (point) kind value)))))
     (when owner
       (unless multiple
         (overlay-put owner 'help-echo (if cite (prettytex--reference-help key t)
@@ -1086,7 +1107,7 @@ An incomplete inner environment can also break an enclosing pair."
     (setq prettytex--algorithm-number-function nil
           prettytex--build-files-function nil prettytex--references nil
           prettytex--aux-file nil prettytex--aux-problem nil prettytex--aux-choice nil
-          prettytex--last-good-references nil prettytex--reference-tick nil
+          prettytex--last-good-references nil prettytex--reference-tick nil prettytex--bib-cache nil
           prettytex--labels-before-edit nil prettytex--reference-previous nil
           prettytex--saved-numbers nil)
     (prettytex--structure-clear)

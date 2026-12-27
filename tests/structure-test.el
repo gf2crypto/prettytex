@@ -894,7 +894,7 @@
           (should-not (get-char-property (overlay-start owner) 'display))
           (goto-char 1)
           (prettytex--structure-move)
-          (should (equal (get-char-property (overlay-start owner) 'display)
+          (should (equal (nth 6 (prettytex-test-markup 'cite))
                          "[cf. 2, ch. 4; 9, p. 5, here]")))
         (prettytex-set-display 'source)
         (should-not (prettytex-test-markers 'cite))
@@ -921,6 +921,154 @@
       (should (equal (prettytex-test-markup 'cite)
                      '("[@x, ↺4]" "[↺4; @x, missing]" "[↺4]"))))))
 
+(defun prettytex-test-link-help (pos)
+  (let ((pair (get-char-property-and-overlay pos 'help-echo)))
+    (should (functionp (car pair)))
+    (funcall (car pair) (selected-window) (cdr pair) pos)))
+
+(ert-deftest prettytex-link-citations ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\n\\begin{document}\n"
+              "See \\autocites[see][p. 7]{a, B}[ch. 4]{a}.\n\\end{document}"))
+    (prettytex-test--write "refs.bib"
+      (concat "@article{a, author={Ann Lee}, title={{First} paper}, journal={Annals}, year=2025}\n"
+              "@book{B, editor={Li Wu}, title={Second work}, date={2021}}\n"))
+    (prettytex-test--write "main.bbl" "")
+    (prettytex-test--write "main.aux" "\\bibdata{refs}\n\\bibcite{a}{2}\n\\bibcite{B}{7}\n")
+    (with-current-buffer (prettytex-test--open "main.tex")
+      (prettytex-latex-appearance-mode 1)
+      (should (equal (prettytex-test-markup 'cite) '("[see 2, 7, p. 7; 2, ch. 4]")))
+      (should-not prettytex--bib-cache)
+      (let* ((source (current-buffer))
+             (tick (buffer-chars-modified-tick))
+             (note (1- (search-forward "p. 7")))
+             (a (1- (search-forward "{a")))
+             (b (1- (search-forward "B")))
+             (repeat (1- (search-forward "{a"))))
+        (goto-char 1)
+        (should-not (get-char-property note 'prettytex-cite-key))
+        (should (equal (get-char-property b 'prettytex-cite-key) "B"))
+        (should (equal (prettytex-test-link-help a) "Ann Lee\nFirst paper\nAnnals, 2025\na"))
+        (should (equal (prettytex-test-link-help b) "Li Wu\nSecond work\n2021\nB"))
+        (should (equal (prettytex-test-link-help a) (prettytex-test-link-help repeat)))
+        (should-not (get-file-buffer (expand-file-name "refs.bib")))
+        (should (= (point) 1))
+        (goto-char b)
+        (prettytex--structure-move)
+        (should (eq (key-binding (kbd "M-.")) #'prettytex-open-citation))
+        (should-not (lookup-key (get-char-property b 'keymap) [mouse-1]))
+        (should-not (get-char-property a 'display))
+        (save-window-excursion
+          (switch-to-buffer source)
+          (cl-letf (((symbol-function 'prettytex--citation-pdfs)
+                     (lambda (key) (should (equal key "B")) nil)))
+            (prettytex-open-citation))
+          (push (current-buffer) prettytex-test--buffers)
+          (should (looking-at "@book{B"))
+          (search-forward "Second work")
+          (replace-match "Revised work")
+          (xref-go-back)
+          (should (eq source (current-buffer))))
+        (goto-char 1)
+        (prettytex--structure-move)
+        (should (string-search "Revised work" (prettytex-test-link-help b)))
+        (should (= (buffer-chars-modified-tick) tick))))))
+
+(defvar citar-bibliography)
+(defvar citar-library-paths)
+(defvar citar-file-open-functions)
+
+(ert-deftest prettytex-link-citar-pdf ()
+  (skip-unless (require 'citar nil t))
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      "\\documentclass{article}\n\\begin{document}\nSee \\cite{aa,bb}.\n\\end{document}")
+    (prettytex-test--write "refs.bib" "@book{aa, title={First}}\n@book{bb, title={Second}}\n")
+    (prettytex-test--write "main.bbl" "")
+    (prettytex-test--write "main.aux" "\\bibdata{refs}\n\\bibcite{aa}{2}\n\\bibcite{bb}{12}\n")
+    (prettytex-test--write "library/bb.pdf" "%PDF-1.4\n")
+    (prettytex-test--write "library/bb.txt" "Notes")
+    (prettytex-test--write "library/extra.pdf" "%PDF-1.4\n")
+    (prettytex-test--write "personal.bib" "@book{aa, title={First}, file={extra.pdf}}\n")
+    (prettytex-test--write "unrelated.bib" "@book{aa, title={Other}, file={extra.pdf}}\n")
+    (save-window-excursion
+      (switch-to-buffer (prettytex-test--open "main.tex"))
+      (let* ((citar-bibliography nil)
+             (citar-library-paths (list (expand-file-name "library")))
+             (opened nil)
+             (citar-file-open-functions (list (cons t (lambda (path) (setq opened path))))))
+        (prettytex-latex-appearance-mode 1)
+        (should (equal (prettytex-test-markup 'cite) '("[2, 12]")))
+        (let* ((pos (save-excursion (- (search-forward "bb") 2)))
+               (text (get-char-property pos 'display))
+               (map (get-text-property 0 'keymap text))
+               (help (get-text-property 0 'help-echo text)))
+          (should (equal text "12"))
+          (should (equal (funcall help (selected-window) text 1) "Second\nbb"))
+          (should (eq (lookup-key map [mouse-1]) #'prettytex-open-citation))
+          (should-not (prettytex--citation-pdfs "aa"))
+          (let ((citar-bibliography (list (expand-file-name "personal.bib"))))
+            (should (equal (prettytex--citation-pdfs "aa")
+                           (list (expand-file-name "library/extra.pdf")))))
+          (let ((citar-bibliography (list (expand-file-name "unrelated.bib"))))
+            (should-not (prettytex--citation-pdfs "aa")))
+          (goto-char pos)
+          (call-interactively (lookup-key map [mouse-1]))
+          (should (equal opened (expand-file-name "library/bb.pdf")))
+          (should-not citar-bibliography))))))
+
+(ert-deftest prettytex-link-statement-in-sibling ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\n\\newtheorem{thm}{Теорема}\n"
+              "\\newcommand{\\sym}{\\alpha}\n\\begin{document}\n\\input{results}\n"
+              "\\renewcommand{\\sym}{\\beta}\n\\input{proofs}\n\\end{document}\n"))
+    (prettytex-test--write "results.tex"
+      (concat "\\begin{thm}[Граница]% note\n\\label{thm:a}\n"
+              "Пусть $\\sym$ и \\(\\gamma\\). % hidden \\end{thm}\n"
+              "Тогда $\\unknown{v}$.\\end{thm}\nOutside.\n"))
+    (prettytex-test--write "proofs.tex" "See \\ref{thm:a}.\n")
+    (prettytex-test--write "main.aux" "\\newlabel{thm:a}{{3.2}{5}{Граница}{thm.3.2}{}}\n")
+    (with-current-buffer (prettytex-test--open "proofs.tex")
+      (prettytex-latex-appearance-mode 1)
+      (should (equal (prettytex-test-markup 'ref) '("3.2")))
+      (let* ((pos (1- (search-forward "thm:a")))
+             (help (prettytex-test-link-help pos)))
+        (should (string-search "Теорема 3.2" help))
+        (should (string-search "Пусть α и γ." help))
+        (should (string-search "$\\unknown{v}$" help))
+        (should-not (string-match-p "hidden\\|Outside" help))
+        (should-not (get-file-buffer (expand-file-name "results.tex")))
+        (prettytex-test--write "results.tex" "Now stale.\n")
+        (should-not (string-search "Пусть" (prettytex-test-link-help pos)))))))
+
+(ert-deftest prettytex-link-statements-in-list ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\n\\begin{document}\n"
+              "\\begin{lemma}\\label{a}One.\\end{lemma}\n"
+              "\\begin{lemma}\\label{b}Two.\\end{lemma}\n"
+              "See \\cref{a,b}.\n\\end{document}\n"))
+    (prettytex-test--write "main.aux"
+      (concat "\\newlabel{a}{{1}{1}}\n\\newlabel{b}{{2}{2}}\n"
+              "\\newlabel{a@cref}{{[lemma][1][]1}{[1]}}\n"
+              "\\newlabel{b@cref}{{[lemma][2][]2}{[1]}}\n"))
+    (with-current-buffer (prettytex-test--open "main.tex")
+      (prettytex-latex-appearance-mode 1)
+      (should (prettytex-test-markup 'cref))
+      (let ((pos (1- (search-forward "cref{a"))))
+        (should (string-search "One." (prettytex-test-link-help pos)))
+        (should (string-search "Two." (prettytex-test-link-help (+ 2 pos)))))
+      (goto-char 1)
+      (search-forward "One")
+      (replace-match "Changed")
+      (goto-char 1)
+      (should (prettytex-test-markup 'cref))
+      (let ((help (prettytex-test-link-help (1- (search-forward "cref{a")))))
+        (should (string-search "Changed." help))
+        (should (string-search "↺" help))))))
+
 (ert-deftest prettytex-citation-edit-save-and-rebuild ()
   (prettytex-test-project
     (prettytex-test--write "main.tex"
@@ -934,7 +1082,7 @@
       (insert "!")
       (should (equal (prettytex-test-markup 'cite) '("[↺7, с. 15]")))
       (let* ((owner (car (prettytex-test-markers 'cite)))
-             (value (get-char-property (overlay-start owner) 'display)))
+             (value (car (prettytex-test-markup 'cite))))
         (should (string-search "↺" (overlay-get owner 'help-echo)))
         (should (memq 'prettytex-previous-number-face (get-text-property 1 'face value)))
         (insert " more")

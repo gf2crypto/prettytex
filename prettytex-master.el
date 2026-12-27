@@ -36,6 +36,8 @@
   "Input versions used to compute the current notation, including this file.")
 (defvar-local prettytex--master-labels nil
   "Unique positions of labels and literal TOC titles in the selected build.")
+(defvar-local prettytex--label-contexts nil
+  "Enclosing environments and notation at labels in the selected build.")
 (defvar-local prettytex--build-files-function nil
   "Optional reader of build outputs given input versions.  Return files to watch.")
 (defvar-local prettytex--references-changed-hook nil
@@ -143,6 +145,7 @@
             (setf (prettytex--graph-build graph) (prettytex--graph-build trial))
             ;; Used only when exactly one candidate survives discovery.
             (setf (prettytex--graph-labels graph) (prettytex--graph-labels trial))
+            (setf (prettytex--graph-label-contexts graph) (prettytex--graph-label-contexts trial))
             (setf (prettytex--graph-presentation graph) (prettytex--graph-presentation trial))
             (dolist (entry (prettytex--graph-files trial))
               (cl-pushnew entry (prettytex--graph-files graph) :test #'equal))
@@ -355,6 +358,8 @@ A pending full refresh takes precedence."
                 prettytex--master-files (prettytex--graph-files graph)
                 prettytex--master-labels (and prettytex-current-master
                                               (prettytex--graph-labels graph))
+                prettytex--label-contexts (and prettytex-current-master
+                                               (prettytex--graph-label-contexts graph))
                 prettytex--master-paths (prettytex--graph-paths graph)
                 prettytex-build-diagnostics (prettytex--graph-problems graph))
           ;; Ordinary edits move later checkpoints without rescanning the file.
@@ -486,7 +491,7 @@ Keep that request intact and check other files independently."
   (when prettytex--master-timer (cancel-timer prettytex--master-timer))
   (setq prettytex--master-timer nil prettytex--master-reuse nil
         prettytex--master-paths nil prettytex--master-files nil
-        prettytex--master-labels nil prettytex--build-presentation nil
+        prettytex--master-labels nil prettytex--label-contexts nil prettytex--build-presentation nil
         prettytex--environment-function nil prettytex--environments nil
         prettytex-current-master nil prettytex-current-build nil prettytex-master-candidates nil
         prettytex-build-diagnostics nil))

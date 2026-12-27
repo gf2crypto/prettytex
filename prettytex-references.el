@@ -367,6 +367,7 @@ Keep the printed number, never the page or the Hyperref destination."
           (if-let* ((path (prettytex--local-path root name "bib"))
                     ((file-in-directory-p path root)))
               (let ((data (prettytex--version path)))
+                (push path (gethash 'bib-files table))
                 (push (cons path data) files)
                 (cond ((not data) (setq valid nil))
                       ((and valid (or (bufferp (car data)) (time-less-p time (car data))))
@@ -595,20 +596,6 @@ Keep the printed number, never the page or the Hyperref destination."
     (define-key map (kbd "M-.") #'prettytex-follow-reference)
     (define-key map [mouse-1] #'prettytex-follow-reference)
     map))
-
-(defun prettytex--link-reference (owner key)
-  "Offer navigation only when the selected build has a unique target."
-  (let* ((target (and prettytex--master-labels (gethash key prettytex--master-labels)))
-         (title (gethash (cons 'title key) prettytex--references))
-         (hint (or (prettytex--reference-hint key) key)))
-    (when (consp target)
-      (overlay-put owner 'prettytex-target key)
-      (overlay-put owner 'keymap prettytex--reference-map)
-      (overlay-put owner 'mouse-face 'highlight)
-      (overlay-put owner 'help-echo
-                   (prettytex--reference-help
-                    (string-join (delq nil (list hint title (file-name-nondirectory (car target))))
-                                 " · "))))))
 
 ;;;###autoload
 (defun prettytex-follow-reference (&optional event)

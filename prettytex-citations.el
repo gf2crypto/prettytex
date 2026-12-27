@@ -18,7 +18,7 @@
                                      (mapcar #'upcase-initials prettytex--citation-commands)))) eos))
 
 (cl-defstruct (prettytex--citation (:constructor prettytex--make-citation))
-  command star notes groups)
+  command star notes groups spans)
 
 (defun prettytex--citation-note (close)
   "Read a note up to CLOSE, respecting protected brackets and TeX escapes."
@@ -69,7 +69,7 @@ whole command on a malformed group, even after several valid groups."
              (command (downcase name))
              (multi (string-suffix-p "s" command))
              (star (when (eq (char-after) ?*) (forward-char) t))
-             (more t) notes groups)
+             (more t) notes groups spans)
         (when truncated (narrow-to-region (point-min) limit))
         (when multi (setq notes (prettytex--read-citation-notes ?\( ?\))))
         (when (and star (not (member command '("cite" "citep" "citealp" "citet" "citealt"
@@ -83,6 +83,12 @@ whole command on a malformed group, even after several valid groups."
                                           (string-match-p (rx bos (+ (or alnum (any ":._+/-"))) eos) k))
                                         keys))
               (throw 'invalid nil))
+            (let ((end (point)) (case-fold-search nil))
+              (save-excursion
+                (goto-char (- end (length arg) 1))
+                (dolist (key keys)
+                  (search-forward key end)
+                  (push (list (match-beginning 0) (point) key) spans))))
             (push (cons local keys) groups))
           (setq more (and multi (save-excursion
                                   (skip-chars-forward " \t\r\n")
@@ -90,7 +96,7 @@ whole command on a malformed group, even after several valid groups."
                                   (when (and truncated (eobp)) (throw 'invalid nil))
                                   (memq (char-after) '(?\[ ?{))))))
         (prettytex--make-citation :command command :star star :notes notes
-                                  :groups (nreverse groups))))))
+                                  :groups (nreverse groups) :spans (nreverse spans))))))
 
 (defun prettytex--citation-annotate (text notes)
   (concat (when (car notes) (concat (car notes) " "))
@@ -116,7 +122,7 @@ missing keys literally.  Conflicting records still prevent rendering."
             (let ((record (gethash (cons 'cite key) table)))
               (cond
                ((and mark-previous (null record))
-                (push (concat "@" key) values))
+                (push (propertize (concat "@" key) 'prettytex-cite-key key) values))
                ((not (consp record)) (throw 'unresolved nil))
                (t
                 (setq author (nth (if (prettytex--citation-star citation) 3 1) record))
@@ -126,7 +132,8 @@ missing keys literally.  Conflicting records still prevent rendering."
                                ((or "citeyear" "citeyearpar") (nth 2 record))
                                (_ (car record)))))
                   (unless value (throw 'unresolved nil))
-                  (push (if mark-previous (funcall mark-previous value) value) values))))))
+                  (push (propertize (if mark-previous (funcall mark-previous value) value)
+                                    'prettytex-cite-key key) values))))))
           (let ((text (prettytex--citation-annotate (string-join (nreverse values) ", ") notes)))
             (push (if (and textual author)
                       (concat author " " (if (equal cmd "citealt") text (concat "[" text "]")))

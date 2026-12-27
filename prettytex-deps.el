@@ -19,7 +19,8 @@
 (cl-defstruct prettytex--graph
   files problems (visits 0) (bytes 0) (steps 0) target paths presentation
   build scopes (lookups (make-hash-table :test #'equal)) (probes 0)
-  (labels (make-hash-table :test #'equal)))
+  (labels (make-hash-table :test #'equal))
+  (label-contexts (make-hash-table :test #'equal)))
 
 (defun prettytex--version (file)
   "Prefer unsaved edits over the disk version of a local FILE."
@@ -41,6 +42,22 @@
           (list (file-attribute-modification-time attrs) (file-attribute-size attrs)
                 (file-attribute-inode-number attrs) (file-attribute-status-change-time attrs))))))))
 
+(defun prettytex--insert-version (file version)
+  "Insert local FILE as data, using a modified buffer indicated by VERSION."
+  (if (bufferp (car version))
+      (insert (with-current-buffer (car version)
+                (save-restriction
+                  (widen)
+                  (buffer-substring-no-properties (point-min) (point-max)))))
+    ;; AUCTeX's latexenc coding detector can *visit* a master
+    ;; while reading a chapter.  Bypass file-format converters,
+    ;; coding callbacks and insert hooks for static input.
+    (let ((coding-system-for-read 'utf-8)
+          (file-name-handler-alist nil)
+          (format-alist nil)
+          (after-insert-file-functions nil))
+      (insert-file-contents file))))
+
 (defun prettytex--read-events (file version &optional org-reader)
   "Read data only.  ORG-READER, when supplied, extracts Org directives."
   (let* ((key (cons file org-reader))
@@ -48,19 +65,7 @@
     (if (equal version (car cached)) (cdr cached)
       (let ((events
              (with-temp-buffer
-               (if (bufferp (car version))
-                   (insert (with-current-buffer (car version)
-                             (save-restriction
-                               (widen)
-                               (buffer-substring-no-properties (point-min) (point-max)))))
-                 ;; AUCTeX's latexenc coding detector can *visit* a master
-                 ;; while reading a chapter.  Bypass file-format converters,
-                 ;; coding callbacks and insert hooks for static input.
-                 (let ((coding-system-for-read 'utf-8)
-                       (file-name-handler-alist nil)
-                       (format-alist nil)
-                       (after-insert-file-functions nil))
-                   (insert-file-contents file)))
+               (prettytex--insert-version file version)
                (if org-reader (funcall org-reader)
                  (prettytex-tex-events (buffer-string) t)))))
         (when (>= (hash-table-count prettytex--file-cache) 256)
@@ -256,7 +261,12 @@ Each visit records only positions at which effective definitions change."
              (push (list (cons 'graphics name) value file pos) bindings))
             (`(label ,key)
              (when (and (prettytex--graph-target graph) (stringp file))
-               (let ((labels (prettytex--graph-labels graph)))
+               (let ((labels (prettytex--graph-labels graph))
+                     (env (caar (prettytex--graph-scopes graph))))
+                 ;; Share immutable bindings.  A sibling chapter can use
+                 ;; different notation from the one containing the link.
+                 (when (and (stringp key) env (not (equal env "document")))
+                   (puthash key (cons env bindings) (prettytex--graph-label-contexts graph)))
                  (puthash key (if (gethash key labels) 'ambiguous (cons file pos)) labels))))
             (`(input-command ,command)
              ;; Recognized commands are inert outside a matching project.
