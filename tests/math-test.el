@@ -685,6 +685,31 @@
   (cl-letf (((symbol-function 'char-displayable-p) (lambda (_) nil)))
     (should-not (prettytex-test-draw "\\alpha" t))))
 
+(ert-deftest prettytex-nested-powers ()
+  (cl-letf (((symbol-function 'char-displayable-p) #'always))
+    (dolist (settings '((0.75 0.55 0.4) (0.65 0.6 0.32) (1.0 0.5 0.4)))
+      (let* ((prettytex-script-scale (car settings))
+             (prettytex-script-minimum (cadr settings))
+             (prettytex-superscript-raise (nth 2 settings))
+             (prettytex-scale 1.25)
+             (power (prettytex-test-draw "F^{2^{m^{n^k}}}" t))
+             (product (prettytex-test-draw "F^{2m}" t))
+             (compound (prettytex-test-draw "F^{2^{m-1}}" t)))
+        (cl-flet ((raise (s i) (cadr (get-text-property i 'display s)))
+                  (size (i) (plist-get (car (get-text-property i 'face power)) :height)))
+          (should (= (raise power 1) prettytex-superscript-raise))
+          (should (= (raise product 1) (raise product 2)))
+          (should (= (raise compound 2) (raise compound 3) (raise compound 4)))
+          ;; Compare actual displacements in common units.  Comparing
+          ;; the raw raise factors misses a shrinking second exponent.
+          (cl-loop for i from 2 below (length power)
+                   for parent = (1- i)
+                   for step = (- (* (raise power i) (size i))
+                                 (* (raise power parent) (size parent)))
+                   do (should (< (abs (- step (* prettytex-superscript-raise
+                                                  (size parent)))) 1e-6)))))))
+  (should (equal (prettytex-test-draw "F^{2^m}") "F^{2^{m}}")))
+
 (ert-deftest prettytex-unsupported-whole-fragment ()
   (dolist (body '("" "x^" "x^{}" "x^a^b" "x_{a" "x}" "a\\unknown{x}"
                   "\\frac{1}{n+\\frac{}{2}}" "\\begin{array}a\\end{array}" "a\n\nb"

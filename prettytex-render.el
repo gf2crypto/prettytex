@@ -23,7 +23,8 @@
   "Minimum size of nested scripts relative to normal text."
   :type 'float)
 (defcustom prettytex-superscript-raise 0.4
-  "Raise superscripts by this fraction of the parent height."
+  "Raise a superscript by this fraction of its height.
+For powers within powers, each further rise uses the parent exponent's height."
   :type 'float)
 (defcustom prettytex-subscript-lower 0.22
   "Lower subscripts by this fraction of the parent height."
@@ -568,6 +569,10 @@ An unmatched delimiter makes the whole sequence unsuitable for reflow."
       (when (and terms (not stack))
         (nreverse (cons (cons priority (nreverse chunk)) terms))))))
 
+(defsubst prettytex--script-size (depth)
+  "Return the relative font size at DEPTH, including the configured floor."
+  (max prettytex-script-minimum (expt prettytex-script-scale depth)))
+
 (defun prettytex--grid-model (nodes draw inline &optional display)
   "Render leaves of NODES once with DRAW, retaining the table structure."
   (cl-labels
@@ -622,8 +627,7 @@ An unmatched delimiter makes the whole sequence unsuitable for reflow."
                       (fences (when binom
                                 (mapcar (lambda (s) (funcall draw (list (list 'symbol s))))
                                         (cddr (assoc "pmatrix" prettytex--grid-fences)))))
-                      (prettytex-scale (* base (max prettytex-script-minimum
-                                                    (expt prettytex-script-scale depth)))))
+                      (prettytex-scale (* base (prettytex--script-size depth))))
                  (push (list 'ratio (operand (nth 2 node) (1+ depth) base)
                              (operand (nth 3 node) (1+ depth) base)
                              fences (nth 4 node) factor) parts))
@@ -1338,6 +1342,21 @@ Leave the original layout alone if an indivisible term cannot fit."
     (when graphical (put-text-property 0 1 'prettytex-grid model text))
     text))
 
+(defun prettytex--script-offset (kind depth size offset)
+  "Return the Emacs raise factor for a script of KIND at parent DEPTH.
+SIZE is the parent scale and OFFSET its raise factor.  Emacs interprets
+each raise relative to the font of the glyph being displayed."
+  (cond
+   ((eq kind ?_) (- offset (* size prettytex-subscript-lower)))
+   ;; Keep the first exponent and powers in subscripts at their usual positions.
+   ((or (zerop depth) (< offset 0)) (+ offset (* size prettytex-superscript-raise)))
+   (t
+    ;; In F^{2^m}, carry the baseline of 2 into m's smaller font before
+    ;; moving up another step.  Account for the minimum size at deep levels.
+    (let ((child (prettytex--script-size (1+ depth))))
+      (unless (> child 0) (throw 'unsupported nil))
+      (* (+ offset prettytex-superscript-raise) (/ (float size) child))))))
+
 (defun prettytex--render (tree &optional graphical context)
   "Render TREE with raised scripts when GRAPHICAL.
 CONTEXT is t inside paragraphs or `display' for standalone mathematics.
@@ -1390,8 +1409,7 @@ With nil, preserve the native structure of TREE."
                              (prettytex--space-list nodes (> depth 0) aligned)
                            nodes))
                   (tail nodes) previous
-                  (size (max prettytex-script-minimum
-                             (expt prettytex-script-scale depth))))
+                  (size (prettytex--script-size depth)))
              (mapconcat
               (lambda (node)
                 (unless (memq (car node) '(gap tight))
@@ -1579,11 +1597,9 @@ With nil, preserve the native structure of TREE."
                                                  (list :family family :slant 'normal) nil inner)
                          inner))))
                     ('script
-                     (let* ((up (= value ?^))
-                            (delta (if up prettytex-superscript-raise
-                                     (- prettytex-subscript-lower)))
-                            (inner (draw children (1+ depth) (+ offset (* size delta))
-                                         alphabet t)))
+                     (let ((inner (draw children (1+ depth)
+                                        (prettytex--script-offset value depth size offset)
+                                        alphabet t)))
                        (if graphical inner (concat (string value) "{" inner "}"))))
                     (_
                      (let* ((roman (member alphabet '("mathrm" "symup")))
