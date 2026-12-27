@@ -229,6 +229,10 @@ Only a default declared with providecommand can vary between recorded jobs."
       (prettytex--walk-tex graph data dir bindings path)
     bindings))
 
+(defvar prettytex--scope-observer nil
+  "Optional callback for an explicit traversal of one selected build.
+Pass the file, position, shared scope object and whether it is opening.")
+
 (defun prettytex--walk-tex (graph node dir bindings &optional ancestors)
   "Apply NODE to BINDINGS in order.  DIR stays fixed throughout the build.
 Capture every visit to GRAPH's target, including the path of inclusion.
@@ -301,10 +305,16 @@ Each visit records only positions at which effective definitions change."
                (prettytex--problem graph 'dynamic name)))
             (`(dynamic ,name) (prettytex--problem graph 'dynamic name))
             ;; An environment may span several \input files.
-            (`(enter ,env) (push (cons env bindings) (prettytex--graph-scopes graph)))
+            (`(enter ,env)
+             (push (cons env bindings) (prettytex--graph-scopes graph))
+             (when prettytex--scope-observer
+               (funcall prettytex--scope-observer file pos (car (prettytex--graph-scopes graph)) t)))
             (`(leave ,env)
              (if (equal (caar (prettytex--graph-scopes graph)) env)
-                 (setq bindings (cdr (pop (prettytex--graph-scopes graph))))
+                 (let ((scope (pop (prettytex--graph-scopes graph))))
+                   (when prettytex--scope-observer
+                     (funcall prettytex--scope-observer file pos scope nil))
+                   (setq bindings (cdr scope)))
                (prettytex--problem graph 'unbalanced file))))
           (when (and capture (not (eq bindings old)))
             (push (cons pos bindings) points)))))

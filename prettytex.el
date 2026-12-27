@@ -37,6 +37,8 @@
 (autoload 'prettytex-select-master "prettytex-master" nil t)
 (autoload 'prettytex-select-aux-file "prettytex-references" nil t)
 (autoload 'prettytex-describe-build "prettytex-master" nil t)
+(autoload 'prettytex-list-statements "prettytex-statements" nil t)
+(autoload 'prettytex-goto-proof "prettytex-statements" nil t)
 (declare-function prettytex--master-rebuild "prettytex-master" (&optional notified))
 (declare-function prettytex-org--refresh-preamble "prettytex-org-auto" ())
 

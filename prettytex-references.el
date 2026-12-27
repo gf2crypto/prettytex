@@ -11,6 +11,32 @@
 (require 'xref)
 
 (defvar reftex-label-alist)
+(defvar reftex-find-reference-format)
+(defvar-local prettytex--reftex-format nil)
+
+(defun prettytex--reftex-groups ()
+  "Let RefTeX find a literal key inside a comma-separated reference.
+Keep its macro pattern and the group number used for highlighting.
+Leave custom local patterns and unfamiliar RefTeX versions alone."
+  (let ((tail "{\\(%s\\)}"))
+    (cond
+     ((not (bound-and-true-p reftex-mode)) (prettytex--reftex-restore))
+     ((and (bound-and-true-p reftex-find-reference-format)
+           (not (local-variable-p 'reftex-find-reference-format))
+           (string-suffix-p tail reftex-find-reference-format))
+      (setq prettytex--reftex-format
+            (concat (string-remove-suffix tail reftex-find-reference-format)
+                    (rx "{" (* space)
+                        (* (seq (+ (or alnum (any ":._/-"))) (* space) "," (* space))))
+                    "\\(%s\\)" (rx (* space) (any ",}"))))
+      (setq-local reftex-find-reference-format prettytex--reftex-format)))))
+
+(defun prettytex--reftex-restore ()
+  (when (and prettytex--reftex-format
+             (eq prettytex--reftex-format reftex-find-reference-format))
+    (kill-local-variable 'reftex-find-reference-format))
+  (setq prettytex--reftex-format nil))
+
 (defvar-local prettytex--references nil)
 (defvar-local prettytex--reference-tick nil)
 (defvar-local prettytex--reference-previous nil

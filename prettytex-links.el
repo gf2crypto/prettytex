@@ -240,18 +240,28 @@ With prefix argument ENTRY-ONLY, go straight to the entry."
           (prettytex--insert-version file version)
           (prettytex--statement-at pos key env))))))
 
-(defun prettytex--statement-math (body bindings)
-  "Format simple formulas in BODY according to the label's BINDINGS."
-  (let ((prettytex--auto-rules (car (prettytex--materialize bindings prettytex-current-master)))
+(defvar prettytex--statement-deadline nil
+  "Stop decorating additional formulas in a long completion list at this time.")
+
+(defun prettytex--statement-math (body bindings &optional plain cache)
+  "Format formulas in BODY using BINDINGS.  PLAIN keeps scripts in text.
+CACHE shares rules for identical bindings during one completion request."
+  (let ((prettytex--auto-rules
+         (or (and cache (gethash bindings cache))
+             (let ((rules (car (prettytex--materialize bindings prettytex-current-master))))
+               (when cache (puthash bindings rules cache))
+               rules)))
         (pos 0) parts)
-    (while (string-match (rx (or "\\\\" "\\$" "\\(" "\\[" "$$" "$")) body pos)
+    (while (and (or (not prettytex--statement-deadline)
+                    (< (float-time) prettytex--statement-deadline))
+                (string-match (rx (or "\\\\" "\\$" "\\(" "\\[" "$$" "$")) body pos))
       (let* ((open (match-string 0 body)) (from (match-beginning 0)) (start (match-end 0))
              (close (pcase open ("\\(" "\\)") ("\\[" "\\]") ((or "$" "$$") open)))
              (end (and close (string-search close body start))))
         (push (substring body pos from) parts)
         (setq pos (if end (+ end (length close)) start))
         (push (or (when-let* ((end) (tree (prettytex--parse (substring body start end))))
-                    (prettytex--render tree (display-graphic-p) t))
+                    (prettytex--render tree (and (not plain) (display-graphic-p)) t))
                   (substring body from pos)) parts)))
     (push (substring body pos) parts)
     (apply #'concat (nreverse parts))))

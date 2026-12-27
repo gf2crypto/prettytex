@@ -1066,6 +1066,9 @@ An incomplete inner environment can also break an enclosing pair."
       (setq prettytex-latex-appearance-mode nil)
       (user-error "Enable prettytex-latex-mode first"))
     (prettytex--use-handlers 'prettytex--structure-handlers)
+    (when (memq 'references prettytex-latex-appearance-features)
+      (add-hook 'reftex-mode-hook #'prettytex--reftex-groups nil t)
+      (prettytex--reftex-groups))
     (setq prettytex-latex--excluded nil prettytex-latex--through nil prettytex-latex--last nil
           prettytex--algorithm-number-function #'prettytex--algorithm-number
           prettytex--build-files-function #'prettytex--read-references)
@@ -1088,6 +1091,8 @@ An incomplete inner environment can also break an enclosing pair."
       (remove-overlays (point-min) (point-max) 'prettytex-algorithm t))
     (prettytex--master-update-outputs))
    (prettytex--build-files-function
+    (remove-hook 'reftex-mode-hook #'prettytex--reftex-groups t)
+    (prettytex--reftex-restore)
     (prettytex--fold-stop)
     (remove-hook 'prettytex--fold-render-hook #'prettytex-latex--render-fold t)
     (prettytex--release-handlers 'prettytex--structure-handlers)
