@@ -1196,7 +1196,11 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                                 (pop pairs))
                                (t (fail)))
                          (setq next
-                               (cond ((null char) '(metadata))
+                               (cond ((null char)
+                                      ;; Keep an invisible mate for sizing a one-sided fence.
+                                      (list 'symbol "" nil (if sizes 'open 'close)))
+                                     ((and (equal name "middle") (member char '("|" "‖" "∣")))
+                                      (list 'symbol char nil 'rel 'middle))
                                      ((member char '("|" "‖" "∣" "/"))
                                       (list 'symbol char nil
                                             (cond (sizes 'open)

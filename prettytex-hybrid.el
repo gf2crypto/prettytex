@@ -83,16 +83,7 @@ minor mode also revokes it.  This command does not select Hybrid."
 (defun prettytex--preview-at-point-p (ov)
   (and (overlay-buffer ov) (<= (overlay-start ov) (point)) (< (point) (overlay-end ov))))
 
-(defun prettytex--preview-width ()
-  "Return the pixel budget shared by all windows showing this buffer."
-  ;; With visual-line-mode an oversized image can stall Emacs 30 redisplay.
-  ;; Body width includes line numbers.  Leave room for continuation glyphs.
-  (cl-loop for win in (get-buffer-window-list nil nil t)
-           when (display-graphic-p (window-frame win))
-           minimize (with-selected-window win
-                      (max 1 (- (window-body-width win t)
-                                (line-number-display-width t)
-                                (* 2 (frame-char-width)))))))
+(defalias 'prettytex--preview-width #'prettytex--math-width)
 
 (defun prettytex--preview-digit (win)
   "Measure the same digit and face used by the text renderer in WIN."

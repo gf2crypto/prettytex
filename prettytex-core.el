@@ -129,9 +129,83 @@ to nil to keep the source visible until point leaves the formula."
 (defun prettytex--center-space (half)
   (propertize " " 'face 'default 'display (list 'space :align-to (list '- 'center (list half)))))
 
-(defun prettytex--layout-rows (ov lines center measure)
+(defun prettytex--math-width ()
+  "Return the pixel budget shared by all windows showing this buffer."
+  ;; With visual-line-mode an oversized display can stall Emacs 30 redisplay.
+  ;; Body width includes line numbers.  Leave room for continuation glyphs.
+  (cl-loop for win in (get-buffer-window-list nil nil t)
+           when (display-graphic-p (window-frame win))
+           minimize (with-selected-window win
+                      (max 1 (- (window-body-width win t)
+                                (line-number-display-width t)
+                                (* 2 (frame-char-width)))))))
+
+(defcustom prettytex-wrap-display t
+  "Break long standalone formulas before top-level binary operators and relations.
+Use the narrowest graphical window showing this buffer.  Leave explicit
+alignment rows, paragraph math and indivisible terms alone."
+  :group 'prettytex :type 'boolean)
+
+(defvar-local prettytex--flow-overlays nil)
+(defvar-local prettytex--flow-width nil)
+
+(defun prettytex--remember-flow (ov tree text)
+  "Keep the original display and its parse tree for width changes."
+  (let ((nodes (if (eq (caar tree) 'grid-expression) (nth 2 (car tree)) tree)))
+    (when (and prettytex-wrap-display (cdr nodes) (not (assq 'rows nodes)))
+      (unless prettytex--flow-overlays
+        (setq prettytex--flow-overlays (make-hash-table :test #'eq :weakness 'key))
+        (add-hook 'window-size-change-functions #'prettytex--resize-math 95 t)
+        (add-hook 'window-buffer-change-functions #'prettytex--resize-math 95 t)
+        (add-hook 'window-configuration-change-hook #'prettytex--resize-math 95 t))
+      (puthash ov t prettytex--flow-overlays)
+      (overlay-put ov 'prettytex-flow-tree tree)
+      (overlay-put ov 'prettytex-natural text))))
+
+(defun prettytex--resize-math (&optional window)
+  "Reflow affected overlays only.  Never parse the buffer on a resize."
+  (with-current-buffer (if window (window-buffer window) (current-buffer))
+    (when prettytex--flow-overlays
+      (when-let* ((width (prettytex--math-width))
+                  ((not (equal width prettytex--flow-width))))
+        (setq prettytex--flow-width width)
+        (maphash
+         (lambda (ov _)
+           (cond ((not (overlay-buffer ov)) (remhash ov prettytex--flow-overlays))
+                 ((or (overlay-get ov 'prettytex-wrapped) (overlay-get ov 'prettytex-shift)
+                      (> (or (overlay-get ov 'prettytex-natural-width) 0) width))
+                  (prettytex--center ov width))))
+         prettytex--flow-overlays)))))
+
+(defun prettytex--flow-layout-for (ov width limit measure)
+  "Produce a new layout only when OV does not fit its pixel budget."
+  (when-let* ((tree (overlay-get ov 'prettytex-flow-tree)))
+    (let* ((tag (overlay-get ov 'prettytex-equation-tag))
+           (reserve (if tag (+ (frame-char-width) (funcall measure (substring tag 1))) 0))
+           (flow (when (and limit (> (+ width reserve) limit))
+                   (let ((terms (or (overlay-get ov 'prettytex-terms)
+                                    (with-current-buffer (overlay-buffer ov)
+                                      (prettytex--render tree t 'wrap)))))
+                     (when terms
+                       (overlay-put ov 'prettytex-terms terms)
+                       (prettytex--flow-layout
+                        terms measure
+                        (max 1 (funcall measure (propertize "0" 'face 'prettytex-number-face)))
+                        (- limit reserve))))))
+           (actual (or (cadr flow) width)))
+      ;; Center when possible, shifting left only to clear a number.
+      (overlay-put ov 'prettytex-natural-width (+ width (* 2 reserve)))
+      (overlay-put ov 'prettytex-shift
+                   (when (and tag limit (> (+ actual (* 2 reserve)) limit))
+                     (max 0 (- (+ actual reserve) (/ (+ limit actual) 2)))))
+      flow)))
+
+(defun prettytex--formula-space (ov width)
+  (prettytex--center-space (+ (/ width 2) (or (overlay-get ov 'prettytex-shift) 0))))
+
+(defun prettytex--layout-rows (ov lines center measure limit &optional flow)
   "Align LINES in pixels, keeping OV a single editing target."
-  (let* ((grid (get-text-property 0 'prettytex-grid (car lines)))
+  (let* ((grid (and lines (get-text-property 0 'prettytex-grid (car lines))))
          (table (and (prettytex--array-p (car-safe (car grid)))
                      (prettytex--array-cell-starts (caar grid))))
          (cells (mapcar (lambda (line) (get-text-property 0 'prettytex-cells line))
@@ -143,10 +217,20 @@ to nil to keep the source visible until point leaves the formula."
                   ((car cells)
                    (prettytex--column-layout
                     cells measure (funcall measure (propertize "000" 'face 'prettytex-number-face))))))
+         (flow (or flow (and layout (prettytex--flow-layout-for ov (car layout) limit measure))))
+         (layout (or (cdr flow) layout))
          (rows (cdr layout))
          (suffixes (overlay-get ov 'prettytex-row-suffixes))
          (spacing 0)
          parts)
+    (overlay-put ov 'prettytex-wrapped (and flow t))
+    (when flow
+      (setq lines rows suffixes nil)
+      (when-let* ((tag (overlay-get ov 'prettytex-equation-tag)))
+        (if (= (car flow) (1- (length rows)))
+            (overlay-put ov 'after-string tag)
+          (overlay-put ov 'after-string nil)
+          (setq suffixes (append (make-list (car flow) nil) (list tag))))))
     ;; Emacs ignores replacing display specs inside a replacement string.
     ;; Keep all spacers in the before-string, including those on the last row.
     (dolist (line lines)
@@ -157,7 +241,7 @@ to nil to keep the source visible until point leaves the formula."
           (setq spacing 0))
         (when (and center (not table))
           (let ((width (if layout (car layout) (funcall measure line))))
-            (push (prettytex--center-space (/ width 2)) parts)))
+            (push (prettytex--formula-space ov width) parts)))
         (dolist (cell row)
           (when-let* ((pt (get-text-property 0 'prettytex-row-space (cdr cell))))
             ;; Scale a TeX point interval with the surrounding font.
@@ -179,10 +263,15 @@ to nil to keep the source visible until point leaves the formula."
                  (apply #'concat (car (overlay-get ov 'prettytex-breaks))
                         (nreverse parts)))))
 
-(defun prettytex--center (ov)
-  "Align OV relative to each window."
+(defun prettytex--center (ov &optional width)
+  "Align OV relative to each window, reusing its original unwrapped display."
   (let ((faces face-remapping-alist)
-        (center prettytex-center-display))
+        (center prettytex-center-display)
+        (limit (and prettytex-wrap-display (overlay-get ov 'prettytex-flow-tree)
+                    (or width (prettytex--math-width)))))
+    (when-let* ((tag (overlay-get ov 'prettytex-equation-tag)))
+      (overlay-put ov 'after-string
+                   (unless (memq tag (overlay-get ov 'prettytex-row-suffixes)) tag)))
     (with-temp-buffer
       (setq-local face-remapping-alist faces
                   display-line-numbers nil line-prefix nil wrap-prefix nil)
@@ -199,10 +288,15 @@ to nil to keep the source visible until point leaves the formula."
                             (when widths (puthash text width widths))
                             width)))))
           (if-let* ((lines (overlay-get ov 'prettytex-lines)))
-              (prettytex--layout-rows ov lines center #'measure)
-            (overlay-put ov 'before-string
-                         (prettytex--center-space
-                          (/ (measure (overlay-get ov 'display)) 2)))))))))
+              (prettytex--layout-rows ov lines center #'measure limit)
+            (let* ((natural (or (overlay-get ov 'prettytex-natural) (overlay-get ov 'display)))
+                   (size (measure natural))
+                   (flow (prettytex--flow-layout-for ov size limit #'measure)))
+              (if flow
+                  (prettytex--layout-rows ov nil center #'measure limit flow)
+                (overlay-put ov 'prettytex-wrapped nil)
+                (overlay-put ov 'display natural)
+                (overlay-put ov 'before-string (when center (prettytex--formula-space ov size)))))))))))
 
 (defun prettytex--recenter ()
   "Refresh text alignment and image sizes after a buffer zoom."
@@ -213,7 +307,8 @@ to nil to keep the source visible until point leaves the formula."
   (save-restriction
     (widen)
     (dolist (ov (overlays-in (point-min) (point-max)))
-      (when (and (overlay-get ov 'prettytex-math) (overlay-get ov 'before-string))
+      (when (and (overlay-get ov 'prettytex-math)
+                 (or (overlay-get ov 'before-string) (overlay-get ov 'prettytex-flow-tree)))
         (prettytex--center ov)))))
 
 (defun prettytex--standalone-p (fragment)
@@ -282,7 +377,9 @@ Unless LOCAL-ONLY, offer unsupported syntax to the preview adapter."
               (when (or (memq (caar tree) '(rows grid-expression))
                         (get-text-property 0 'prettytex-grid text))
                 (overlay-put ov 'prettytex-lines (split-string text "\n")))
-              (when (or prettytex-center-display (overlay-get ov 'prettytex-lines))
+              (when standalone (prettytex--remember-flow ov tree text))
+              (when (or prettytex-center-display (overlay-get ov 'prettytex-lines)
+                        (overlay-get ov 'prettytex-flow-tree))
                 (prettytex--center ov)))
             (when (eq (prettytex-fragment-kind fragment) 'environment)
               (run-hook-with-args 'prettytex--environment-shown-hook ov))
@@ -624,6 +721,7 @@ For a spanning cell, enter the first column of its span."
   (when prettytex--resume-timer (cancel-timer prettytex--resume-timer))
   (setq prettytex--pending nil prettytex--resume-timer nil)
   (setq prettytex--current nil)
+  (when prettytex--flow-overlays (clrhash prettytex--flow-overlays))
   (save-restriction
     (widen)
     (remove-overlays (point-min) (point-max) 'prettytex-math t)))
@@ -739,6 +837,10 @@ functions, including advice pending on an unloaded AUCTeX library."
   (when prettytex--adapter
     (prettytex--release-handlers 'prettytex--core-handlers)
     (remove-hook 'text-scale-mode-hook #'prettytex--recenter t)
+    (remove-hook 'window-size-change-functions #'prettytex--resize-math t)
+    (remove-hook 'window-buffer-change-functions #'prettytex--resize-math t)
+    (remove-hook 'window-configuration-change-hook #'prettytex--resize-math t)
+    (setq prettytex--flow-overlays nil prettytex--flow-width nil)
     (remove-hook 'window-scroll-functions #'prettytex--scroll t)
     (remove-hook 'prettytex--profile-changed-hook #'prettytex--reset-notation t)
     (remove-hook 'pre-command-hook #'prettytex--resume-editing t)

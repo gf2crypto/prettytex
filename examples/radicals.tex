@@ -1,0 +1,23 @@
+\documentclass{article}
+\usepackage{amsmath}
+\begin{document}
+For positive $a$ and $b$, put \(x=\sqrt[3]{\frac{a}{b}}\).
+Expanding the square gives
+\[
+  \left(1+\sqrt[3]{\frac{a}{b}}\right)^2
+    = 1+2x+x^2.
+\]
+
+The same fraction can occur inside two pairs of brackets.
+\[
+  \left[1+\left(\frac{a}{b}\right)^2\right]^{1/2}
+    =\frac{\sqrt{a^2+b^2}}{b}.
+\]
+
+A geometric sum has both a long and a short form.
+\begin{equation}
+  1+x+x^2+x^3+x^4+x^5+x^6+x^7+x^8+x^9+x^{10}+x^{11}
+    = \frac{1-x^{12}}{1-x},\quad x\ne 1.
+  \label{eq:series}
+\end{equation}
+\end{document}

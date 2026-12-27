@@ -139,7 +139,9 @@ For a line edit at EDIT, retain an unchanged prefix before it."
                  (overlay-put ov 'after-string nil)
                  (overlay-put ov 'help-echo nil)
                  (cond
-                  ((overlay-get ov 'prettytex-row-suffixes)
+                  ((or (overlay-get ov 'prettytex-row-suffixes)
+                       (overlay-get ov 'prettytex-equation-tag))
+                   (overlay-put ov 'prettytex-equation-tag nil)
                    (overlay-put ov 'prettytex-row-suffixes nil)
                    (prettytex--center ov))
                   ((stringp original) (overlay-put ov 'display original)))))
@@ -244,12 +246,15 @@ For a line edit at EDIT, retain an unchanged prefix before it."
               (puthash ov (if plain original t) prettytex--numbered-equations)
               (overlay-put ov 'help-echo (prettytex--reference-help (string-join keys ", ")))
               (overlay-put ov 'after-string (prettytex--equation-suffix (car (last entries)) alone))
+              (when (overlay-get ov 'prettytex-flow-tree)
+                (overlay-put ov 'prettytex-equation-tag
+                             (or (overlay-get ov 'after-string) (cl-find-if #'identity suffixes))))
               (cond
                (plain
                 (overlay-put ov 'display
                              (string-join
                               (cl-mapcar #'concat plain (append suffixes '(nil))) "\n")))
-               ((cdr entries)
+               ((or (cdr entries) (overlay-get ov 'prettytex-equation-tag))
                 (overlay-put ov 'prettytex-row-suffixes suffixes)
                 (prettytex--center ov))))))))))
 
