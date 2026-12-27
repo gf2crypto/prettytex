@@ -79,7 +79,7 @@
     ("footnote" :kind footnote :prefix "〔" :suffix "〕")
     ("label" :kind label)
     ("ref" :kind ref) ("eqref" :kind eqref) ("autoref" :kind autoref)
-    ("cref" :kind cref) ("cite" :kind cite)
+    ("cref" :kind cref)
     ("item" :kind item)))
 (defconst prettytex--sizes
   '(("tiny" . 0.6) ("scriptsize" . 0.7) ("footnotesize" . 0.8) ("small" . 0.9)
@@ -407,26 +407,26 @@ overlay's exclusive end.  Never cross a newline to find its owner."
 (defun prettytex--label-display (key)
   (propertize (concat "‹" key "›") 'face 'prettytex-label-face))
 
-(defun prettytex--structure-reference (beg kind bounds)
-  (let* ((key (buffer-substring-no-properties (car bounds) (cdr bounds)))
+(defun prettytex--structure-reference (beg kind key &optional citation)
+  "Show KEY or a parsed CITATION as one editable reference from BEG."
+  (let* ((cite (eq kind 'cite))
          (label (eq kind 'label))
          (multiple (and (eq kind 'cref) (string-search "," key)))
          (value (cond (multiple nil)
                       (label (prettytex--label-display key))
-                      (t (when-let* ((text (prettytex--reference-text kind key)))
+                      (t (when-let* ((text (prettytex--reference-text kind key citation)))
                            (prettytex--reference-display text)))))
          (owner (if multiple (prettytex--cref-list beg key)
                   (and value (prettytex--structure-replace beg (point) kind value)))))
     (when owner
       (unless multiple
-        (overlay-put owner 'help-echo (or (prettytex--reference-hint key) key)))
+        (overlay-put owner 'help-echo (or (and (not cite) (prettytex--reference-hint key)) key)))
       (unless label
-        (unless (eq kind 'cite)
-          (unless multiple (prettytex--link-reference owner key))
-          (when (and (eq (char-before beg) ?~) (not (TeX-escaped-p (1- beg)))
-                     (not (get-char-property (1- beg) 'display))
-                     (not (prettytex-latex--conflict (1- beg) beg)))
-            (prettytex--structure-part owner (1- beg) beg "\u00a0")))
+        (unless (or cite multiple) (prettytex--link-reference owner key))
+        (when (and (eq (char-before beg) ?~) (not (TeX-escaped-p (1- beg)))
+                   (not (get-char-property (1- beg) 'display))
+                   (not (prettytex-latex--conflict (1- beg) beg)))
+          (prettytex--structure-part owner (1- beg) beg "\u00a0"))
         (overlay-put owner 'prettytex-reference t)
         (push owner prettytex--reference-overlays)))))
 
@@ -511,7 +511,7 @@ SHORT supplies the TOC title, never the displayed argument in BOUNDS."
                     ('heading 'headings)
                     ('metadata 'metadata)
                     ((or 'caption 'footnote) 'annotations)
-                    ((or 'ref 'eqref 'cref 'autoref 'cite 'label) 'references)
+                    ((or 'ref 'eqref 'cref 'autoref 'label) 'references)
                     (_ 'text))))
     (when (memq feature prettytex-latex-appearance-features)
       (cond ((and (memq kind '(heading caption ref eqref autoref cref))
@@ -525,7 +525,8 @@ SHORT supplies the TOC title, never the displayed argument in BOUNDS."
         (let ((start (car bounds)) (stop (cdr bounds)))
           (cond
            ((= start stop) (prettytex--structure-replace beg (point) name ""))
-           ((eq feature 'references) (prettytex--structure-reference beg kind bounds))
+           ((eq feature 'references)
+            (prettytex--structure-reference beg kind (buffer-substring-no-properties start stop)))
            ((and (eq kind 'heading) (not star)
                  (prettytex--numbered-section beg name bounds short props)))
            ((and (eq kind 'caption) (not star) prettytex--references
@@ -715,7 +716,8 @@ The anchor may name a shared counter rather than the environment."
 
 (defun prettytex--structure-at (beg name)
   (let* ((props (or (cdr (assoc name prettytex-text-command-rules))
-                    (cdr (assoc name prettytex--text-commands))))
+                    (cdr (assoc name prettytex--text-commands))
+                    (and (string-match-p prettytex--citation-regexp name) '(:kind cite))))
          (metadata (eq (plist-get props :kind) 'metadata))
          (size (cdr (assoc name prettytex--sizes)))
          (frame (and (member name prettytex-beamer--commands) (prettytex-beamer--frame beg))))
@@ -751,8 +753,16 @@ The anchor may name a shared counter rather than the environment."
        (t
         (save-restriction
           (narrow-to-region (point-min) (save-excursion (prettytex-latex--finish)))
-          (if size (prettytex--structure-size beg size)
-            (prettytex--structure-text beg name props))))))))
+          (cond
+           (size (prettytex--structure-size beg size))
+           ((eq (plist-get props :kind) 'cite)
+            (when-let* (((memq 'references prettytex-latex-appearance-features))
+                        (prettytex--references)
+                        (citation (prettytex--citation-read name))
+                        (keys (mapconcat (lambda (group) (string-join (cdr group) ", "))
+                                         (prettytex--citation-groups citation) "; ")))
+              (prettytex--structure-reference beg 'cite keys citation)))
+           (t (prettytex--structure-text beg name props)))))))))
 
 (defun prettytex-latex--prose-context-p (beg)
   "Allow plain text and known prose arguments, excluding keys and paths."

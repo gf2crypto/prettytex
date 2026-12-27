@@ -6,6 +6,7 @@
 
 ;;; Code:
 (require 'prettytex-master)
+(require 'prettytex-citations)
 (require 'prettytex-environments)
 (require 'xref)
 
@@ -65,10 +66,30 @@ With nil, leave the original reference until a current build is available."
       (dotimes (_ n) (prettytex--tex-group))
       (prettytex--tex-group))))
 
+(defun prettytex--natbib-record (value)
+  "Read natbib's four literal groups as (LABEL SHORT-AUTHOR YEAR LONG-AUTHOR).
+Keep a confirmed label even if the author needs TeX to typeset it."
+  (with-temp-buffer
+    (insert value)
+    (goto-char 1)
+    (when-let* ((label (prettytex--tex-group))
+                (year (prettytex--tex-group))
+                (short (prettytex--tex-group))
+                (long (prettytex--tex-group))
+                ((eobp)))
+      (cl-labels ((author (text)
+                    (when (string-match-p (rx bos (+ (or alnum (any " .,'’{}~-"))) eos) text)
+                      (let ((plain (string-trim (replace-regexp-in-string "[{}]" "" text))))
+                        (unless (string-empty-p plain) (string-replace "~" "\u00a0" plain))))))
+        (list label (author short)
+              (when (string-match-p (rx bos (repeat 4 digit) (? alpha) eos) year) year)
+              (author long))))))
+
 (defun prettytex--aux-record (table command key value)
   (let* ((cite (equal command "bibcite"))
          (id (cons (if cite 'cite 'ref) key))
-         (number (if cite value (prettytex--aux-field value 0)))
+         (natbib (and cite (string-prefix-p "{" value) (prettytex--natbib-record value)))
+         (number (cond (natbib (car natbib)) (cite value) (t (prettytex--aux-field value 0))))
          (anchor (unless cite (prettytex--aux-field value 3)))
          (type (when (and anchor (string-match (rx string-start (group (+ alpha)) ".") anchor))
                  (match-string 1 anchor))))
@@ -80,7 +101,7 @@ With nil, leave the original reference until a current build is available."
           (not (string-match-p (rx string-start (+ (or alnum (any ".:+/-"))) string-end) number)))
       (puthash id 'ambiguous table))
      (t
-      (puthash id (cons number type) table)
+      (puthash id (or natbib (cons number type)) table)
       (when-let* ((title (and (not cite) (prettytex--tex-title (prettytex--aux-field value 2)))))
         (puthash (cons 'title key) title table))))))
 
@@ -261,12 +282,31 @@ Keep the printed number, never the page or the Hyperref destination."
           (puthash key (if (gethash key table) 'ambiguous (or number 'unnumbered))
                    table))))))
 
+(defun prettytex--biblatex-context (table context)
+  "Restrict numeric citations to a single literal biblatex context."
+  (let ((old (gethash 'biblatex-context table)))
+    (if (or (not context) (and old (not (equal old context))))
+        (puthash 'stale-cites t table)
+      (puthash 'biblatex-context context table))))
+
+(defun prettytex--biblatex-number (table)
+  "Read the key, section, context and label after the instance counter."
+  (let* ((key (prettytex--tex-group))
+         (section (prettytex--tex-group))
+         (context (prettytex--tex-group))
+         (number (prettytex--tex-group)))
+    (prettytex--biblatex-context table context)
+    (if (and key (equal section "0") number (string-match-p (rx bos (+ digit) eos) number))
+        (prettytex--aux-record table "bibcite" key number)
+      (puthash 'stale-cites t table))))
+
 (defun prettytex--aux-parse (table root)
   "Read one AUX buffer into TABLE.  Return safe include paths below ROOT."
   (let (children)
     (while (re-search-forward
             (rx bol (* blank) "\\" (group (or "@input" "newlabel" "bibcite" "bibdata"
-                                               "@writefile")) "{")
+                                               "abx@aux@number" "abx@aux@refcontext"
+                                               "abx@aux@cite" "@writefile")) "{")
             nil t)
       (let ((command (match-string 1)))
         (backward-char)
@@ -275,6 +315,10 @@ Keep the printed number, never the page or the Hyperref destination."
           (let ((key (prettytex--tex-group)))
             (unless key (throw 'stale nil))
             (pcase command
+              ("abx@aux@refcontext" (prettytex--biblatex-context table key))
+              ("abx@aux@number" (prettytex--biblatex-number table))
+              ;; The first field of a citation event is a section, not a label.
+              ("abx@aux@cite" (unless (equal key "0") (puthash 'stale-cites t table)))
               ("@writefile" (when (equal key "toc") (prettytex--aux-toc table)))
               ("@input" (push (or (prettytex--aux-path root key) (throw 'stale nil)) children))
               ("bibdata" (puthash 'bibdata (append (split-string key "," t "[ \t]+")
@@ -283,8 +327,28 @@ Keep the printed number, never the page or the Hyperref destination."
                                         (or (prettytex--tex-group) (throw 'stale nil)))))))))
     children))
 
+(defun prettytex--biblatex-sources (base)
+  "Read local file names from the Biber control file for BASE as plain text."
+  (with-temp-buffer
+    (when (prettytex--aux-insert (concat base ".bcf") (* 4 1024 1024))
+      (let ((case-fold-search nil) names)
+        (catch 'invalid
+          (while (search-forward "<bcf:datasource" nil t)
+            (unless (looking-at
+                     (rx (+ blank) "type=\"file\"" (+ blank) "datatype=\"bibtex\""
+                         (? (+ blank) "glob=\"false\"") (* blank) ">"
+                         (group (+ (or alnum (any " _./-"))) ".bib") "</bcf:datasource>"))
+              (throw 'invalid nil))
+            (push (match-string-no-properties 1) names)
+            (when (> (length names) 64) (throw 'invalid nil)))
+          (delete-dups names))))))
+
 (defun prettytex--bibliography-versions (table base stamp root)
   "Watch literal BibTeX inputs and suppress citations from an outdated BBL."
+  (when (gethash 'biblatex-context table)
+    (if-let* ((sources (prettytex--biblatex-sources base)))
+        (puthash 'bibdata sources table)
+      (puthash 'stale-cites t table)))
   (when-let* ((names (gethash 'bibdata table)))
     (let* ((bbl (concat base ".bbl"))
            (version (prettytex--version bbl))
@@ -314,6 +378,11 @@ Keep the printed number, never the page or the Hyperref destination."
       (insert-file-contents path)
       (if (not (string-suffix-p ".log" path))
           (prettytex--aux-parse table root)
+        (when (save-excursion
+                (re-search-forward
+                 (rx (or "Please (re)run Biber" "Please rerun LaTeX"
+                         (seq "Warning: Citation " (* nonl) "undefined"))) nil t))
+          (puthash 'stale-cites t table))
         (when (or (re-search-forward
                    (rx (or (seq bol "!") "multiply defined" "undefined references"
                            "Rerun to get cross-references right" "Fatal error"))
@@ -425,19 +494,16 @@ Keep the printed number, never the page or the Hyperref destination."
   (and prettytex--references (eql prettytex--reference-tick (buffer-chars-modified-tick))
        (equal prettytex--last-master-input (prettytex--master-input))))
 
-(defun prettytex--reference-text (kind keys)
-  "Format a confirmed reference, or nil to keep the entire source."
+(defun prettytex--reference-text (kind keys &optional citation)
+  "Format a confirmed reference or parsed CITATION for KEYS."
   (when (prettytex--references-current-p)
     (let ((names (split-string keys "," nil "[ \t]+")))
       (cond
        ((eq kind 'cite)
-        (let ((numbers (mapcar (lambda (key)
-                                 (car-safe (gethash (cons 'cite key) prettytex--references)))
-                               names)))
-          (when (and numbers (not prettytex--reference-previous)
-                     (not (gethash 'stale-cites prettytex--references))
-                     (not (memq nil numbers)))
-            (concat "[" (string-join numbers ", ") "]"))))
+        (unless (or prettytex--reference-previous (gethash 'stale-cites prettytex--references))
+          (prettytex--citation-text
+           (or citation (prettytex--make-citation :command "cite" :groups (list (cons nil names))))
+           prettytex--references)))
        ((length= names 1)
         (let ((target (and prettytex--master-labels (gethash keys prettytex--master-labels))))
           (when-let* (((not (eq target 'ambiguous)))

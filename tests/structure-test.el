@@ -868,6 +868,110 @@
     (dolist (name '("texttt" "textsl" "textsf" "textrm"))
       (should (length= (prettytex-test-markers name) 1)))))
 
+(ert-deftest prettytex-citation-notes-and-groups ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\n\\begin{document}\n"
+              "See~\\cite[с.~5--7]{a,b}, \\autocite[см.][\\S~2]{b}.\n"
+              "\\parencite[][p. 8]{a} \\Citep[see also][]{b,a} \\citealp*{a}.\n"
+              "\\cites[see][p. 3]{a}[p. 4]{b}.\n"
+              "\\Autocites(cf.)(here)[ch.~4]{a}\n [p.~5]{b}.\n"
+              "\\parencites(last){b}[{[x]}]{a} \\footcite[note]{a}.\n"
+              "\\cite[Theorem\n  3]{a} \\citenum{b}.\n\\end{document}"))
+    (prettytex-test--write "main.aux" "\\bibcite{a}{2}\n\\bibcite{b}{9}\n")
+    (with-current-buffer (prettytex-test--open "main.tex")
+      (let ((source (buffer-string)) (tick (buffer-chars-modified-tick)))
+        (prettytex-latex-appearance-mode 1)
+        (should (equal (prettytex-test-markup 'cite)
+                       '("[2, 9, с. 5–7]" "[см. 9, § 2]" "[2, p. 8]" "[see also 9, 2]" "2"
+                         "[see 2, p. 3; 9, p. 4]" "[cf. 2, ch. 4; 9, p. 5, here]"
+                         "[9; 2, [x], last]" "〔2, note〕" "[2, Theorem 3]" "9")))
+        (should (equal (get-char-property (1- (search-forward "See~")) 'display) " "))
+        (let ((owner (nth 6 (prettytex-test-markers 'cite))))
+          (should (equal (overlay-get owner 'help-echo) "a; b"))
+          (search-forward "p.~5")
+          (prettytex--structure-move)
+          (should-not (get-char-property (overlay-start owner) 'display))
+          (goto-char 1)
+          (prettytex--structure-move)
+          (should (equal (get-char-property (overlay-start owner) 'display)
+                         "[cf. 2, ch. 4; 9, p. 5, here]")))
+        (prettytex-set-display 'source)
+        (should-not (prettytex-test-markers 'cite))
+        (should (equal (buffer-string) source))
+        (should (= (buffer-chars-modified-tick) tick))))))
+
+(ert-deftest prettytex-citation-keep-uncertain-source ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\n\\cite{a}\n\\begin{document}\n"
+              "% \\autocite{a}\n\\verb|\\cite{a}| $\\cite{a}$\n"
+              "\\nocite{a} \\fullcite{a} \\textcite{a} \\citeauthor{a}\n"
+              "\\cites{a}" (make-string 4100 ?\s) "{x}\n"
+              "\\cite[\\unknown{x}]{a} \\cite{x,a} \\cite{a,} \\cite{a,,a}\n"
+              "\\cites{a}[missing]{x} \\cites{a}[incomplete] \\cite{dup}\n"
+              "\\cite[see][here][extra]{a} \\cite{\\dynamic} \\supercite[p. 3]{a}\n"
+              "\\autocite[unfinished{a}\n\n\\cite{a}.\n\\end{document}"))
+    (prettytex-test--write "main.aux"
+      "\\bibcite{a}{4}\n\\bibcite{dup}{2}\n\\bibcite{dup}{3}\n")
+    (with-current-buffer (prettytex-test--open "main.tex")
+      (prettytex-latex-appearance-mode 1)
+      (should (equal (prettytex-test-markup 'cite) '("[4]")))
+      (insert "% edit\n")
+      (should-not (prettytex-test-markup 'cite)))))
+
+(ert-deftest prettytex-citation-natbib ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\\begin{document}\n"
+              "\\citep[see][p. 2]{a} \\citet{a} \\citeauthor*{a} \\citeyearpar{a}\n"
+              "\\textcite[3]{a} \\citeauthor{b} \\citeyear{b} \\cite{b}\\end{document}"))
+    (prettytex-test--write "main.aux"
+      (concat "\\bibcite{a}{{7}{2021a}{{Bell et~al.}}{{Bell and Smith}}}\n"
+              "\\bibcite{b}{{3}{2022}{{\\unknown{Bell}}}{{}}}\n"))
+    (with-current-buffer (prettytex-test--open "main.tex")
+      (prettytex-latex-appearance-mode 1)
+      (should (equal (prettytex-test-markup 'cite)
+                     '("[see 7, p. 2]" "Bell et al. [7]" "Bell and Smith"
+                       "(2021a)" "Bell et al. [7, 3]" "2022" "[3]"))))))
+
+(ert-deftest prettytex-citation-biblatex ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\\begin{document}\n"
+              "\\autocite[см.][с. 2]{a} \\cite{b} \\ref{x}\\label{x}\\end{document}"))
+    (prettytex-test--write "refs.bib" "@book{a,title={Title}}")
+    (prettytex-test--write "main.bbl" "\\entry{a}{book}{}")
+    (prettytex-test--write "main.bcf"
+      "<bcf:datasource type=\"file\" datatype=\"bibtex\" glob=\"false\">refs.bib</bcf:datasource>")
+    (let ((aux (concat "\\newlabel{x}{{4}{1}}\n\\abx@aux@refcontext{none/global}\n"
+                       "\\abx@aux@cite{0}{b}\n\\abx@aux@number{13}{a}{0}{none/global}{8}\n")))
+      (prettytex-test--write "main.aux" aux)
+      (with-current-buffer (prettytex-test--open "main.tex")
+        (prettytex-latex-appearance-mode 1)
+        (should (equal (prettytex-test-markup 'cite) '("[см. 8, с. 2]")))
+        (dolist (extra '("\\abx@aux@number{14}{a}{1}{none/global}{1}\n"
+                         "\\abx@aux@refcontext{other}\n"))
+          (prettytex-test--write "main.aux" (concat aux extra))
+          (prettytex--check-files (current-buffer))
+          (should-not (prettytex-test-markup 'cite))
+          (should (equal (prettytex-test-markup 'ref) '("4"))))
+        (prettytex-test--write "main.aux" aux)
+        (prettytex--check-files (current-buffer))
+        (should (prettytex-test-markup 'cite))
+        (prettytex-test--write "main.log"
+          "Package biblatex Warning: Please (re)run Biber on the file:\nOutput written on main.pdf\n")
+        (prettytex--check-files (current-buffer))
+        (should-not (prettytex-test-markup 'cite))
+        (should (equal (prettytex-test-markup 'ref) '("4")))
+        (prettytex-test--write "main.log" "Output written on main.pdf\n")
+        (prettytex--check-files (current-buffer))
+        (should (prettytex-test-markup 'cite))
+        (set-file-times "refs.bib" (time-add (current-time) 5))
+        (prettytex--check-files (current-buffer))
+        (should-not (prettytex-test-markup 'cite))
+        (should (equal (prettytex-test-markup 'ref) '("4")))))))
+
 (ert-deftest prettytex-structure-bibliography-versions ()
   (prettytex-test-project
     (prettytex-test--write "main.tex"
