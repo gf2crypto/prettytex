@@ -1,0 +1,24 @@
+\documentclass{article}
+\usepackage{amsmath}
+\begin{document}
+There are \(\binom{n}{k}\) subsets of size \(k\) in a set of size \(n\).
+Counting ordered choices and forgetting their order gives
+\[
+  \binom{n}{k} = \frac{n!}{k!(n-k)!}.
+\]
+Summing over the possible sizes counts all subsets.
+\[
+  \sum_{k=0}^n \binom{n}{k} = 2^n.
+\]
+
+For each positive integer \(n\),
+\begin{align}
+  \sum_{k=1}^n k &= \frac{n(n+1)}{2} \label{eq:sum}\\
+  \prod_{k=1}^n \frac{k}{k+1} &= \frac{1}{n+1}. \label{eq:product}
+\end{align}
+
+The first three terms of a continued fraction give
+\[
+  1+\cfrac{1}{1+\cfrac{1}{2}} = \frac{5}{3}.
+\]
+\end{document}

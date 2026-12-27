@@ -78,6 +78,15 @@
   '("∑" "∏" "∐" "∫" "∬" "∭" "⨌" "∮" "∯" "∰" "⋃" "⋂" "⋀" "⋁" "⨀" "⨁" "⨂" "⨆" "⨅" "⨄")
   "Symbols that accept explicit limits or nolimits.")
 
+(defun prettytex--limit-operator-p (node)
+  (or (eq (car node) 'mathop)
+      (and (eq (car node) 'operator) (not (eq (nth 2 node) 'text)))
+      (and (eq (car node) 'symbol) (member (cadr node) prettytex--large-operators))))
+
+(defconst prettytex--limit-names
+  '("lim" "lim inf" "lim sup" "inf" "sup" "max" "min" "det" "gcd" "Pr")
+  "Built-in named operators taking limits above and below in display style.")
+
 (defconst prettytex--operators
   (split-string "sin cos tan cot sec csc arcsin arccos arctan sinh cosh tanh coth
                  log lg ln exp lim sup inf max min dim gcd det ker hom deg arg mod bmod Pr"))
@@ -149,7 +158,7 @@
       (member name '("operatorname" "text" "sample" "binom" "tbinom" "dbinom" "sqrt"
                      "frac" "tfrac" "dfrac" "sfrac" "cfrac" "begin" "end" "\\" "hline" "vline" "cline" "multicolumn"
                      "mathpunct" "mathord" "mathbin" "mathrel" "stackrel" "rm" "pmod" "pod" "alert" "ensuremath"
-                     "limits" "nolimits" "liminf" "limsup" "xrightarrow" "xleftarrow"
+                     "limits" "nolimits" "displaylimits" "liminf" "limsup" "xrightarrow" "xleftarrow"
                      "big" "Big" "bigg" "Bigg" "not" "!"
                      "qed" "qedhere" "label" "pmb" "mathop" "boxed" "hskip" "hspace"
                      "textrm" "textsf" "texttt" "textsc" "mbox"
@@ -1000,14 +1009,16 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                    (when (eq (peek) ?\[) (fail))
                    (list 'fraction name upper (argument (1+ depth)))))
                 ((member name '("frac" "tfrac" "dfrac" "cfrac" "binom" "tbinom" "dbinom"))
-                 ;; Numerator alignment has no effect in a linear fraction.
-                 (when (equal name "cfrac")
-                   (space)
-                   (when (eq (peek) ?\[)
-                     (unless (or (at "[l]") (at "[r]") (at "[]")) (fail))
-                     (cl-incf i (if (at "[]") 2 3))))
-                 (list (if (string-suffix-p "frac" name) 'fraction 'binomial)
-                       name (argument (1+ depth)) (argument (1+ depth))))
+                 (let (align)
+                   (when (equal name "cfrac")
+                     (space)
+                     (when (eq (peek) ?\[)
+                       (unless (or (at "[l]") (at "[r]") (at "[]")) (fail))
+                       (unless (at "[]") (setq align (aref body (1+ i))))
+                       (cl-incf i (if align 3 2))))
+                   (append (list (if (string-suffix-p "frac" name) 'fraction 'binomial)
+                                 name (argument (1+ depth)) (argument (1+ depth)))
+                           (when align (list align)))))
                 ((equal name "sqrt")
                  (space)
                  (let ((degree (when (eq (peek) ?\[)
@@ -1058,19 +1069,25 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                      (unless (eq (take) ?}) (fail))
                      (list 'style size arg))))
                 ((member name '("operatorname" "text" "textsc" "texttt" "textsf" "textrm" "mbox"))
-                 (when (and (equal name "operatorname") (eq (peek) ?*)) (take))
+                 (when (and (equal name "operatorname") (eq (peek) ?*))
+                   (take)
+                   (setq name "operatorname*"))
                  (space)
                  (unless (eq (take) ?{) (fail))
                  (let ((beg i))
                    (while (and (peek) (not (eq (peek) ?})))
                      (pcase (take)
-                       (?\\ (unless (and (equal name "operatorname") (eq (take) ?,)) (fail)))
-                       (?~ (when (equal name "operatorname") (fail)))
+                       (?\\ (unless (and (string-prefix-p "operatorname" name) (eq (take) ?,)) (fail)))
+                       (?~ (when (string-prefix-p "operatorname" name) (fail)))
                        ((or ?{ ?$ ?% ?# ?& ?^ ?_ ?\n) (fail))))
                    (let ((value (string-replace "~" " "
                                                 (string-replace "\\," " " (substring body beg i)))))
                      (take)
-                     (cond ((equal name "operatorname") (list 'operator value))
+                     (cond ((equal name "operatorname*") (list 'operator value nil nil "displaylimits"))
+                           ((equal name "operatorname")
+                            (if (member value prettytex--limit-names)
+                                (list 'operator value nil nil "nolimits")
+                              (list 'operator value)))
                            ((member name '("textsc" "texttt" "textsf"))
                             (list 'style name (list (list 'operator value 'text))))
                            (t (list 'operator value 'text))))))
@@ -1193,15 +1210,17 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                        (fail))
                      (unless (eq (car next) 'metadata) (push next nodes)))))
                  (setq tight (space))
-                 ;; Keep both scripts, placing them beside the operator.
+                 ;; The display context is only known at layout time.  Keep
+                 ;; the modifier on the operator, separate from both scripts.
                  (when (and (eq (peek) ?\\)
-                            (or (memq (caar nodes) '(operator mathop))
-                                (and (eq (caar nodes) 'symbol)
-                                     (member (cadar nodes) prettytex--large-operators)))
-                            (eql i (string-match (rx "\\" (or "limits" "nolimits")
-                                                     (group (or string-end (not (in "a-zA-Z")))))
+                            (prettytex--limit-operator-p (car nodes))
+                            (eql i (string-match (rx "\\" (group (or "limits" "nolimits" "displaylimits"))
+                                                     (or string-end (not (in "a-zA-Z"))))
                                                  body i)))
-                   (setq i (match-beginning 1))
+                   (let ((op (pop nodes)))
+                     (push (list (car op) (cadr op) (nth 2 op) (nth 3 op)
+                                 (match-string 1 body)) nodes))
+                   (setq i (match-end 1))
                    (setq tight (space))))
                ;; Fixed-size delimiters can span a multline row break.
                ;; TeX requires each left/right pair to close on its own row.

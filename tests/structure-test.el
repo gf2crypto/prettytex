@@ -1767,6 +1767,52 @@
         (prettytex--check-files (current-buffer))
         (should-not (prettytex-test-equation-tags))))))
 
+(ert-deftest prettytex-display-equation-axes ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\n\\begin{document}\nIntro.\n"
+              "\\begin{align}\nx&=\\frac12\\label{x}\\\\\n"
+              "y&=\\sum_{\\substack{i>0\\\\i<n}}^n i\\label{y}\\\\\n"
+              "z&=\\binom{n}{k}\\label{z}\n\\end{align}\n\\end{document}\n"))
+    (prettytex-test--write "main.aux"
+      "\\newlabel{x}{{1}{1}}\n\\newlabel{y}{{2}{1}}\n\\newlabel{z}{{3}{1}}\n")
+    (with-current-buffer (prettytex-test--open "main.tex")
+      (prettytex-latex-appearance-mode 1)
+      (should (equal (prettytex-test-row-tags)
+                     '(nil "(1)" nil nil "(2)" nil nil nil "(3)" nil)))
+      (prettytex-latex-appearance-mode -1)
+      (should (equal (prettytex-test-row-tags) (make-list 10 nil))))))
+
+(ert-deftest prettytex-display-number-window ()
+  "An enlarged body face must not wrap a tag below the fraction bar."
+  (skip-unless (display-graphic-p))
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\n\\begin{document}\nIntro.\n"
+              "\\begin{equation}x=\\frac{a}{b}\\label{x}\\end{equation}\n"
+              "\\end{document}\n"))
+    (prettytex-test--write "main.aux" "\\newlabel{x}{{77}{1}}\n")
+    (save-window-excursion
+      (switch-to-buffer (prettytex-test--open "main.tex"))
+      (prettytex-latex-appearance-mode 1)
+      (visual-line-mode 1)
+      (prettytex-set-font-size 16)
+      (jit-lock-fontify-now)
+      (redisplay t)
+      (let ((width (window-body-width nil t))
+            (height (window-body-height nil t)))
+        ;; Check actual glyphs on one screen line, not just overlay strings.
+        (should
+         (cl-loop for y from 1 below height by 6
+                  thereis
+                  (let (bar equals tag)
+                    (cl-loop for x from (/ width 4) below width by 4 do
+                             (when-let* ((pos (posn-at-x-y x y)) (hit (posn-string pos))
+                                         ((< (cdr hit) (length (car hit)))))
+                               (pcase (aref (car hit) (cdr hit))
+                                 (?─ (setq bar x)) (?= (setq equals x)) (?7 (setq tag x)))))
+                    (and bar equals tag (< equals bar tag)))))))))
+
 (ert-deftest prettytex-structure-equation-window ()
   (skip-unless (display-graphic-p))
   (prettytex-test-project

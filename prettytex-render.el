@@ -34,10 +34,15 @@
 (defcustom prettytex-fraction-style 'compact
   "How to display fractions.
 Nil leaves them to LaTeX in Hybrid and shows source in Pretty.
-Linear uses a slash at the surrounding size.  In graphical Emacs,
-compact also raises the numerator and lowers the denominator when
-both are single letters or short integers outside scripts."
+Linear always uses a slash at the surrounding size.  Compact uses a
+horizontal bar in standalone formulas with `prettytex-display-stacks'.
+In graphical Emacs it also raises short inline numerators and lowers
+short denominators outside scripts."
   :type '(choice (const compact) (const linear) (const :tag "Source or LaTeX" nil)))
+(defcustom prettytex-display-stacks t
+  "Stack fractions, binomials and operator limits in standalone formulas.
+Keep paragraph math compact.  This does not affect matrices or annotations."
+  :type 'boolean)
 (defcustom prettytex-math-spacing 'auto
   "How to space adjacent mathematical atoms.
 Use TeX-like intervals in graphical Emacs and compact spacing in a
@@ -184,10 +189,9 @@ Nil preserves the source to distinguish mathscr from mathcal."
   (when (cl-every (lambda (c) (eq (get-char-code-property c 'general-category) 'Zs)) text)
     (throw 'unsupported nil)))
 
-(defun prettytex--fraction-atomic-p (nodes text)
-  "Can TEXT for NODES stand beside a slash without extra parentheses?
-Check visible delimiters after macro expansion.  In particular, the
-first and last parentheses in (a+b)(c+d) do not enclose the product."
+(defun prettytex--check-operand (text)
+  "Validate visible delimiters in TEXT and return the first closing position.
+The first and last parentheses in (a+b)(c+d) do not enclose the product."
   (prettytex--require-visible text)
   (let (stack end)
     (dotimes (i (length text))
@@ -199,6 +203,11 @@ first and last parentheses in (a+b)(c+d) do not enclose the product."
           (unless (eq c (pop stack)) (throw 'unsupported nil))
           (unless (or stack end) (setq end (1+ i)))))))
     (when stack (throw 'unsupported nil))
+    end))
+
+(defun prettytex--fraction-atomic-p (nodes text)
+  "Can TEXT for NODES stand beside a slash without extra parentheses?"
+  (let ((end (prettytex--check-operand text)))
     (or (and (string-prefix-p "(" text) (eq end (length text)))
         (string-match-p (rx string-start alnum string-end) text)
         (and (cl-every (lambda (node) (eq (car node) 'literal)) nodes)
@@ -425,7 +434,43 @@ meets at an alignment point.  Missing trailing cells take no space."
              rows (funcall draw '((literal "; "))))
             (rule t) (funcall draw (list (list 'symbol (substring pair 1))))))))
 
-(defun prettytex--grid-model (nodes draw inline)
+(defun prettytex--stack-limits-p (op level)
+  "Whether OP takes vertical limits at nesting LEVEL in a display."
+  (and level (prettytex--limit-operator-p op)
+       (pcase (nth 4 op)
+         ("nolimits" nil)
+         ("limits" t)
+         ("displaylimits" (zerop level))
+         (_ (and (zerop level)
+                 (pcase (car op)
+                   ('mathop t)
+                   ('operator (member (cadr op) prettytex--limit-names))
+                   ('symbol (not (member (cadr op) '("∫" "∬" "∭" "⨌" "∮" "∯" "∰"))))))))))
+
+(defun prettytex--stack-ratio-p (node)
+  (or (eq (car node) 'binomial)
+      (and (eq (car node) 'fraction) (eq prettytex-fraction-style 'compact)
+           (not (equal (cadr node) "sfrac")))))
+
+(defvar prettytex--layout-budget nil)
+
+(defun prettytex--needs-stack-p (nodes level)
+  "Keep single-line expressions on the ordinary fast rendering path."
+  (cl-loop for (node next) on nodes
+           do (when (< (cl-decf prettytex--layout-budget) 0) (throw 'unsupported nil))
+           thereis
+           (or (prettytex--stack-ratio-p node)
+               (and (eq (car next) 'script) (prettytex--stack-limits-p node level))
+               (pcase (car node)
+                 ('rows (cl-loop for row in (nth 2 node) thereis
+                                 (cl-loop for cell in row thereis
+                                          (prettytex--needs-stack-p cell level))))
+                 ((or 'group 'scale) (prettytex--needs-stack-p (nth 2 node) level))
+                 ('style (and (member (cadr node) '("displaystyle" "textstyle"))
+                              (prettytex--needs-stack-p
+                               (nth 2 node) (if (equal (cadr node) "displaystyle") 0 1))))))))
+
+(defun prettytex--grid-model (nodes draw inline &optional display)
   "Render leaves of NODES once with DRAW, retaining the table structure."
   (cl-labels
       ((label-lines (arg)
@@ -433,31 +478,71 @@ meets at an alignment point.  Missing trailing cells take no space."
            (mapcar (lambda (line) (funcall draw line nil t))
                    (if (and (length= arg 1) (eq (caar arg) 'substack))
                        (nth 2 (car arg)) (list arg)))))
-       (sequence-model (seq &optional aligned)
+       (operand (nodes level base)
+         ;; A nested box counts as one visible atom.  Check the surrounding
+         ;; delimiters and reject blank operands just as in linear fractions.
+         (let ((model (sequence-model nodes nil level base)))
+           (prettytex--check-operand
+            (mapconcat (lambda (item) (if (stringp item) item "x")) model ""))
+           model))
+       (sequence-model (seq &optional aligned level base-scale)
          (let ((seq (prettytex--space-list seq nil aligned)) run parts)
            (while seq
              (cond
+              ((and level (prettytex--stack-ratio-p (car seq)))
+               (when run (push (funcall draw (nreverse run) t nil t) parts) (setq run nil))
+               (let* ((node (pop seq))
+                      (binom (eq (car node) 'binomial))
+                      (small (member (cadr node) '("tbinom" "tfrac")))
+                      (depth (cond (small (1+ level))
+                                   ((member (cadr node) '("dbinom" "dfrac" "cfrac")) 0)
+                                   (t level)))
+                      (factor prettytex-scale)
+                      (base (or base-scale factor))
+                      (fences (when binom
+                                (mapcar (lambda (s) (funcall draw (list (list 'symbol s))))
+                                        (cddr (assoc "pmatrix" prettytex--grid-fences)))))
+                      (prettytex-scale (* base (max prettytex-script-minimum
+                                                    (expt prettytex-script-scale depth)))))
+                 (push (list 'ratio (operand (nth 2 node) (1+ depth) base)
+                             (operand (nth 3 node) (1+ depth) base)
+                             fences (nth 4 node) factor) parts))
+               (while (eq (caar seq) 'script)
+                 (let ((script (pop seq)))
+                   (push (list 'index (cadr script) (funcall draw (list script))) parts))))
+              ((and level (or (eq (caar seq) 'group)
+                              (and (eq (caar seq) 'style)
+                                   (member (cadar seq) '("displaystyle" "textstyle"))))
+                    (prettytex--needs-stack-p (nth 2 (car seq)) 0))
+               (when run (push (funcall draw (nreverse run) t nil t) parts) (setq run nil))
+               (let* ((node (pop seq))
+                      (inner (pcase (cadr node) ("displaystyle" 0) ("textstyle" 1) (_ level))))
+                 (push (list 'scaled 1.0 (sequence-model (nth 2 node) nil inner base-scale)) parts)))
               ((and (not inline) (eq (caar seq) 'annotation))
                (when run (push (funcall draw (nreverse run) t nil t) parts) (setq run nil))
                (pcase-let ((`(annotation ,name ,base ,above ,below) (pop seq)))
-                 (push (list 'annotation name (sequence-model base)
+                 (push (list 'annotation name (sequence-model base nil level base-scale)
                              (label-lines above) (label-lines below)
                              prettytex-scale) parts)))
               ((and (not inline) (eq (caar seq) 'script)
-                    (cl-some (lambda (node)
-                               (and (eq (car node) 'script) (length= (nth 2 node) 1)
-                                    (eq (caar (nth 2 node)) 'substack)))
-                             (list (car seq) (cadr seq))))
-               (let ((op (when (or (memq (caar run) '(operator mathop))
-                                   (and (eq (caar run) 'symbol)
-                                        (member (cadar run) prettytex--large-operators)))
-                           (funcall draw (list (pop run)))))
-                     above below)
+                    (or (prettytex--stack-limits-p (car run) level)
+                        (and (not (eq (caar run) 'script))
+                             (not (equal (nth 4 (car run)) "nolimits"))
+                             (cl-some (lambda (node)
+                                        (and (eq (car node) 'script) (length= (nth 2 node) 1)
+                                             (eq (caar (nth 2 node)) 'substack)))
+                                      (list (car seq) (cadr seq))))))
+               (let* ((atom (when (prettytex--limit-operator-p (car run)) (pop run)))
+                      (op (when atom (funcall draw (list atom))))
+                      above below)
                  (when run (push (funcall draw (nreverse run) t nil t) parts) (setq run nil))
                  (while (eq (caar seq) 'script)
                    (let* ((node (pop seq)) (labels (label-lines (nth 2 node))))
                      (if (eq (cadr node) ?^) (setq above labels) (setq below labels))))
-                 (push (list 'substack op above below) parts)))
+                 (push (list 'substack op above below) parts)
+                 (when (and (eq prettytex-math-spacing 'compact)
+                            (prettytex--operator-space-p atom (car seq)))
+                   (push (funcall draw '((gap " "))) parts))))
               ((and (not inline) (eq (caar seq) 'arrow))
                (when run (push (funcall draw (nreverse run) t nil t) parts) (setq run nil))
                (pcase-let ((`(arrow ,head ,above ,below) (pop seq)))
@@ -472,7 +557,7 @@ meets at an alignment point.  Missing trailing cells take no space."
                (let* ((node (pop seq))
                       (factor (cadr node))
                       (prettytex-scale (* factor prettytex-scale)))
-                 (push (list 'scaled factor (sequence-model (nth 2 node))) parts)))
+                 (push (list 'scaled factor (sequence-model (nth 2 node) nil level)) parts)))
               ((not (memq (caar seq) '(grid rows))) (push (pop seq) run))
               (t
                (let* ((node (pop seq))
@@ -512,7 +597,8 @@ meets at an alignment point.  Missing trailing cells take no space."
                    (push (list style
                                (mapcar (lambda (row)
                                          (cl-loop for cell in row for i from 0
-                                                  collect (sequence-model cell (and (null style) (cl-oddp i)))))
+                                                  collect (sequence-model cell (and (null style) (cl-oddp i))
+                                                                          (unless grid level))))
                                        (nth 2 node))
                                (mapcar (lambda (s) (funcall draw (list (list 'symbol s))))
                                        (cdr fences)))
@@ -523,7 +609,7 @@ meets at an alignment point.  Missing trailing cells take no space."
                        (push (list 'index (cadr script) (funcall draw (list script))) parts))))))))
            (when run (push (funcall draw (nreverse run) (consp parts) nil t) parts))
            (nreverse parts))))
-    (sequence-model nodes)))
+    (sequence-model nodes nil (and display 0))))
 
 (defun prettytex--box-row (parts)
   "Combine (PADDING . BOX) pairs at a common vertical midpoint.
@@ -831,16 +917,55 @@ Measure single cells first, then widen spans that need more room."
     (when (cl-every (lambda (c) (= c char)) text)
       (* width (length text)))))
 
-(defun prettytex--grid-layout (model measure unit &optional absolute)
+(defun prettytex--operand-rows (box width pad &optional align)
+  "Position the lines of BOX within WIDTH, following PAD."
+  (let* ((space (- width (car box)))
+         (left (+ pad (pcase align (?l 0) (?r space) (_ (/ space 2))))))
+    (cdr (prettytex--box-row (list (cons left box))))))
+
+(defun prettytex--ratio-box (upper lower fences align scale measure)
+  "Place UPPER and LOWER around the mathematical axis.
+FENCES selects a binomial instead of a rule.  Trim unused rows inside
+each operand before padding the outer box, even for continued fractions."
+  (let* ((face (list (list :height (float scale)) 'fixed-pitch 'prettytex-symbol-face))
+         (unit (max 1 (funcall measure (propertize "─" 'face face))))
+         (span (max (car upper) (car lower)))
+         (bar (unless fences
+                (propertize (make-string (max 3 (1+ (ceiling span unit))) ?─) 'face face)))
+         (width (if bar (funcall measure bar) span))
+         (pad (if fences 0 (max 1 (/ unit 4))))
+         (above (cdr upper)) (below (cdr lower))
+         (h (max (length above) (length below)))
+         (rows (append (make-list (- h (length above)) nil)
+                       (prettytex--operand-rows upper width pad align)
+                       (list (when bar (list (cons pad bar))))
+                       (prettytex--operand-rows lower width pad)
+                       (make-list (- h (length below)) nil)))
+         (box (cons (+ width (* 2 pad)) rows)))
+    (unless (and above below (> (car upper) 0) (> (car lower) 0))
+      (throw 'unsupported nil))
+    (if (not fences) box
+      (prettytex--box-row
+       (list (cons 0 (prettytex--fence-box (car fences) (length rows) measure))
+             (cons 0 box)
+             (cons 0 (prettytex--fence-box (cadr fences) (length rows) measure)))))))
+
+(defun prettytex--grid-layout (model measure unit &optional absolute axes)
   "Lay out MODEL using MEASURE in character columns or pixels of size UNIT.
-With ABSOLUTE, retain offsets from the left edge instead of inter-run gaps."
+With ABSOLUTE, retain offsets from the left edge instead of inter-run gaps.
+When AXES is a cons, record which visible lines carry equation numbers."
   (cl-labels
-      ((visible-rows (box)
+      ((visible-rows (box &optional record)
          ;; A one-sided arrow reserves the opposite row only until the
          ;; adjacent boxes have been aligned to its shaft.
-         (let ((rows (cdr box)))
-           (while (and rows (null (car rows))) (pop rows))
-           (when rows (seq-take rows (1+ (cl-position-if #'identity rows :from-end t))))))
+         (let* ((rows (cdr box))
+                (start (cl-position-if #'identity rows))
+                (end (and start (1+ (cl-position-if #'identity rows :from-end t)))))
+           (when start
+             (when (and axes record)
+               (let ((axis (/ (1- (length rows)) 2)))
+                 (cl-loop for i from start below end do (push (= i axis) (car axes)))))
+             (cl-subseq rows start end))))
        (sequence-box (parts scale)
          (let (boxes height)
            (dolist (part parts)
@@ -875,8 +1000,18 @@ With ABSOLUTE, retain offsets from the left edge instead of inter-run gaps."
                                (if up (setq above (append above (list mark)))
                                  (push mark below)))
                              (prettytex--decorate-box box above below measure)))
+                          ((eq (car part) 'ratio)
+                           (pcase-let* ((`(ratio ,top ,bottom ,fences ,align ,factor) part)
+                                        (upper (sequence-box top scale))
+                                        (lower (sequence-box bottom scale))
+                                        (box (prettytex--ratio-box
+                                              (cons (car upper) (visible-rows upper))
+                                              (cons (car lower) (visible-rows lower))
+                                              fences align factor measure)))
+                             (setq height (length (cdr box)))
+                             box))
                           ((eq (car part) 'index)
-                           ;; An index belongs to the whole matrix, at its
+                           ;; An index belongs to the whole expression, at its
                            ;; upper or lower right corner.
                            (let ((text (nth 2 part)) (lines (make-list height nil)))
                              (setf (nth (if (eq (cadr part) ?^) 0 (1- height)) lines)
@@ -902,7 +1037,10 @@ With ABSOLUTE, retain offsets from the left edge instead of inter-run gaps."
                                                 (if (eq style 'gather) 'matrix style))))
                                   (cons (car columns)
                                         (cl-loop for row in (cdr columns)
-                                                 append (visible-rows (prettytex--box-row row)))))))
+                                                 append (visible-rows
+                                                         (prettytex--box-row row)
+                                                         (and (eq table (car model)) (null (cdr model))
+                                                              (memq style '(nil gather)))))))))
                       (body (cdr layout))
                       ;; Two branches still need the middle of a curly brace.
                       (lines (if (and (length= body 2) (member (car fences) '("{" "{}")))
@@ -922,7 +1060,7 @@ With ABSOLUTE, retain offsets from the left edge instead of inter-run gaps."
                                   '(0 nil))))))))))
     (let ((box (sequence-box model 1.0)))
       (cons (car box)
-            (cl-loop for row in (visible-rows box) collect
+            (cl-loop for row in (visible-rows box (and axes (not (car axes)))) collect
                      (if absolute row
                        (cl-loop with x = 0 for (start . text) in row
                                 collect (cons (- start x) text)
@@ -930,7 +1068,8 @@ With ABSOLUTE, retain offsets from the left edge instead of inter-run gaps."
 
 (defun prettytex--grid-text (model graphical)
   "Build a terminal representation and retain MODEL for graphical reflow."
-  (let* ((layout (prettytex--grid-layout model #'string-width 1))
+  (let* ((axes (list nil))
+         (layout (prettytex--grid-layout model #'string-width 1 nil axes))
          (text (mapconcat (lambda (row)
                             (mapconcat (lambda (part)
                                          (concat (make-string (car part) ?\s) (cdr part)))
@@ -943,18 +1082,25 @@ With ABSOLUTE, retain offsets from the left edge instead of inter-run gaps."
                                               (memq c '(?→ ?← ?ˆ ?˜ ?⟶ ?⟵ ?⟷ ?˙ ?¨ ?⋯ ?ˇ ?˘ ?´ ?˚)))
                                          (not (char-displayable-p c)))) text))
       (throw 'unsupported nil))
+    (when (cdr (car axes))
+      (put-text-property 0 1 'prettytex-axes (nreverse (car axes)) text))
     (when graphical (put-text-property 0 1 'prettytex-grid model text))
     text))
 
-(defun prettytex--render (tree &optional graphical inline)
+(defun prettytex--render (tree &optional graphical context)
   "Render TREE with raised scripts when GRAPHICAL.
-Use compact matrices and labelled arrows when INLINE unless a bracket
-or an arrow below an expression requires separate rows."
+CONTEXT is t inside paragraphs or `display' for standalone mathematics.
+With nil, preserve the native structure of TREE."
   (catch 'unsupported
-    (let ((remaining 8192) in-fraction
+    (let ((remaining 8192) (prettytex--layout-budget 16384) in-fraction
+          (inline (eq context t))
+          (display (and (eq context 'display) prettytex-display-stacks))
           (prettytex-math-spacing (if (eq prettytex-math-spacing 'auto)
                                       (if graphical 'tex 'compact)
                                     prettytex-math-spacing)))
+     (when (and display (not (eq (caar tree) 'grid-expression))
+                (prettytex--needs-stack-p tree 0))
+       (setq tree (list (list 'grid-expression nil tree))))
      (cl-labels
         ((wrap (text depth offset)
            (concat (draw '((literal "(")) depth offset nil) text
@@ -1028,7 +1174,7 @@ or an arrow below an expression requires separate rows."
                       (prettytex--grid-model children
                        (lambda (seq &optional adjacent label spaced)
                          (draw seq (if label (1+ depth) depth) offset nil (not adjacent) spaced))
-                       (and inline (not value)))
+                       (and inline (not value)) display)
                       graphical))
                     ('grid (throw 'unsupported nil))
                     ('rows

@@ -169,22 +169,32 @@ For a line edit at EDIT, retain an unchanged prefix before it."
            ;; A nested table can produce several display lines for one row.
            (not (save-excursion (search-forward "\\begin" end t))))
       (let ((start (point)) entries)
-        (while (search-forward "\\\\" end t)
-          (let ((limit (- (point) 2)))
-            (push (save-excursion (goto-char start) (prettytex--equation-label limit)) entries))
-          (setq start (point)))
+        (while (re-search-forward (rx "\\" (or "\\" (group "substack"))) end t)
+          (if (match-beginning 1)
+              (prettytex--tex-group)
+            (let ((limit (- (point) 2)))
+              (push (save-excursion (goto-char start) (prettytex--equation-label limit)) entries))
+            (setq start (point))))
         (goto-char start)
         (nreverse (cons (prettytex--equation-label end) entries)))))))
 
 (defun prettytex--equation-suffix (entry align)
   (when entry
-    (let* ((tag (cdr entry))
-           (gap (if align
-                    (propertize " " 'display
-                                (list 'space :align-to (list '- 'right (1+ (string-width tag)))))
-                  "  ")))
+    (let ((tag (cdr entry)))
       (add-face-text-property 0 (length tag) 'default t tag)
-      (concat gap tag))))
+      ;; Character columns use the frame font.  A wider buffer-local font
+      ;; would push the number onto the next line in visual-line-mode.
+      (if (not align) (concat "  " tag)
+        (let ((reserve (if (display-graphic-p)
+                           (let ((faces face-remapping-alist))
+                             (with-temp-buffer
+                               (setq-local face-remapping-alist faces
+                                           display-line-numbers nil line-prefix nil wrap-prefix nil)
+                               (insert tag)
+                               (list (+ (frame-char-width) (car (buffer-text-pixel-size nil nil t))))))
+                         (1+ (string-width tag)))))
+          (concat (propertize " " 'display (list 'space :align-to (list '- 'right reserve)))
+                  tag))))))
 
 (defun prettytex--algorithm-number (key pos type)
   "Use the same record as a reference without guessing line numbers."
@@ -216,6 +226,13 @@ For a line edit at EDIT, retain an unchanged prefix before it."
                     (keys (delq nil (mapcar #'car entries))))
           (let* ((lines (overlay-get ov 'prettytex-lines))
                  (original (overlay-get ov 'display))
+                 (axes (get-text-property 0 'prettytex-axes (or (car lines) original)))
+                 ;; A single source row can now occupy three or more lines.
+                 ;; Put its number beside the operator, not the denominator.
+                 (entries (if (and axes (= (cl-count t axes) (length entries)))
+                              (let ((rest entries))
+                                (mapcar (lambda (axis) (and axis (pop rest))) axes))
+                            entries))
                  (plain (and (cdr entries) (not lines) (split-string original "\n")))
                  (alone (and (progn (skip-chars-backward " \t") (bolp))
                              (progn (goto-char end) (looking-at-p "[ \t]*$"))))
