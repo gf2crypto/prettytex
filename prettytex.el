@@ -149,9 +149,9 @@ Org buffers used to expand INCLUDE during export."
 ;;;###autoload
 (defun prettytex-select-preset (preset)
   "Apply PRESET once in this Org or AUCTeX buffer.
-‘default’ keeps Org math-only and uses full Pretty with the configured
-typography in LaTeX.  ‘edit’ uses full Pretty in both formats with
-the latex font families, a white page and 12 point text.
+‘default’ keeps Org math-only and uses the configured typography in LaTeX.
+‘edit’ uses full markup with the latex font families, a white page and
+12 point text.  Both presets preserve an active Hybrid display in LaTeX.
 Individual display and typography commands remain available."
   (interactive (list (intern (completing-read "Preset: " '("default" "edit") nil t))))
   (unless (memq preset '(default edit)) (user-error "Unknown preset %s" preset))
@@ -169,7 +169,7 @@ Individual display and typography commands remain available."
         (unless prettytex-org-math-only (setq-local prettytex-org-math-only t))))
     ;; Changing the Org scope also changes which environments can be
     ;; rendered.  AUCTeX can keep its math and the selected auxiliary file.
-    (when (or orgp (not prettytex--adapter) (not (eq prettytex-display 'pretty)))
+    (when (or orgp (not prettytex--adapter) (eq prettytex-display 'source))
       (prettytex-set-display 'pretty))
     (cond
      (orgp (when edit (prettytex-org-appearance-mode 1)))

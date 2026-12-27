@@ -4,6 +4,28 @@
 (require 'prettytex-render)
 (require 'prettytex-tex)
 
+(defvar prettytex-latex-default-display)
+(defvar prettytex-auto-preview)
+(defvar LaTeX-mode-hook)
+
+(defcustom prettytex-user-latex-auto-preview t
+  "Open local AUCTeX files in Hybrid with the personal setup.
+Each buffer still needs an explicit grant from `prettytex-trust-build'."
+  :group 'prettytex :type 'boolean)
+
+(defun prettytex-user--latex-preview-defaults ()
+  "Prepare Hybrid before `prettytex-setup', leaving Org and trust alone."
+  (when (and prettytex-user-latex-auto-preview
+             buffer-file-name (not (file-remote-p buffer-file-name))
+             (memq #'prettytex-setup LaTeX-mode-hook)
+             (not (local-variable-p 'prettytex-latex-default-display))
+             (not (local-variable-p 'prettytex-auto-preview))
+             (memq prettytex-latex-default-display '(pretty hybrid)))
+    (setq-local prettytex-latex-default-display 'hybrid
+                prettytex-auto-preview t)))
+
+(add-hook 'LaTeX-mode-hook #'prettytex-user--latex-preview-defaults 85)
+
 (defvar prettytex-org-preview-template-function)
 (declare-function prettytex-org--queue-preamble "prettytex-org-auto" ())
 

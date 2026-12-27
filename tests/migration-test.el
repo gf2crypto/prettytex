@@ -120,11 +120,14 @@
                  (progn
                    (should (and prettytex-latex-mode prettytex-latex-appearance-mode
                                 prettytex-typography-mode))
-                   (should (eq prettytex-display 'pretty))
+                   (should (eq prettytex-display 'hybrid))
+                   (should prettytex-auto-preview)
+                   (should-not (prettytex--preview-trusted-p))
                    (should (equal prettytex-current-master (expand-file-name master dir))))
                (should prettytex-org-mode)
                (should-not (bound-and-true-p prettytex-org-appearance-mode))
                (should-not (bound-and-true-p prettytex-typography-mode))
+               (should-not prettytex-auto-preview)
                (should (eq prettytex-display 'pretty)))
              (prettytex-select-font-preset 'latex)
              (should (eq prettytex--font-choice 'latex))

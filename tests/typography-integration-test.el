@@ -132,7 +132,12 @@
         (should (eq prettytex-page-color 'black))
         (should (eq cache prettytex--cache))
         (should (equal master prettytex-current-master))
-        (should (equal (prettytex-test-math) '("x")))))))
+        (should (equal (prettytex-test-math) '("x"))))
+      (prettytex-set-display 'hybrid)
+      (dolist (preset '(edit default))
+        (prettytex-select-preset preset)
+        (should (eq prettytex-display 'hybrid))
+        (should-not (prettytex--preview-trusted-p))))))
 
 (ert-deftest prettytex-typography-custom-faces ()
   (let ((prettytex-color-mode 'custom)
