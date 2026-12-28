@@ -309,6 +309,17 @@ alignment rows, paragraph math and indivisible terms alone."
                 (overlay-put ov 'display natural)
                 (overlay-put ov 'before-string (when center (prettytex--formula-space ov size)))))))))))
 
+(defun prettytex--refit-pair (ov tree)
+  "Recalculate paired script offsets in OV from TREE after a font change."
+  (when-let* ((text (prettytex--render tree t
+                                       (if (overlay-get ov 'prettytex-standalone) 'display t))))
+    (overlay-put ov 'display text)
+    (when (overlay-get ov 'prettytex-lines)
+      (overlay-put ov 'prettytex-lines (split-string text "\n")))
+    (when (overlay-get ov 'prettytex-natural)
+      (overlay-put ov 'prettytex-natural text)
+      (overlay-put ov 'prettytex-terms nil))))
+
 (defun prettytex--recenter ()
   "Refresh text alignment and image sizes after a buffer zoom."
   (when-let* ((win (get-buffer-window nil t))
@@ -319,9 +330,13 @@ alignment rows, paragraph math and indivisible terms alone."
     (widen)
     (dolist (ov (overlays-in (point-min) (point-max)))
       (when (overlay-get ov 'prettytex-math)
+        (when-let* ((tree (overlay-get ov 'prettytex-pair-tree))
+                    ((display-graphic-p)))
+          (prettytex--refit-pair ov tree))
         (if-let* ((fit (overlay-get ov 'prettytex-fit)))
             (funcall fit ov)
           (when (or (overlay-get ov 'before-string) (overlay-get ov 'prettytex-flow-tree)
+                    (overlay-get ov 'prettytex-lines)
                     (overlay-get ov 'prettytex-table-flow))
             (prettytex--center ov)))))))
 
@@ -353,6 +368,7 @@ alignment rows, paragraph math and indivisible terms alone."
 Unless LOCAL-ONLY, offer unsupported syntax to the preview adapter."
   (let ((beg (prettytex-fragment-beg fragment))
         (end (prettytex-fragment-end fragment))
+        (prettytex--pair-candidate 'check)
         (standalone (prettytex--standalone-p fragment)))
     (unless (or (invisible-p beg)
                 (when-let* ((conflict (prettytex-adapter-conflict prettytex--adapter)))
@@ -366,6 +382,8 @@ Unless LOCAL-ONLY, offer unsupported syntax to the preview adapter."
           (let ((ov (make-overlay beg end nil t nil))
                 (vertical (and (eq (caar tree) 'grid-expression) (cadar tree))))
             (overlay-put ov 'prettytex-math t)
+            (when (eq prettytex--pair-candidate 'found)
+              (overlay-put ov 'prettytex-pair-tree tree))
             (overlay-put ov 'prettytex-source-length (- end beg))
             (overlay-put ov 'prettytex-standalone standalone)
             (when (string-match prettytex--algorithm-opener body)

@@ -30,6 +30,10 @@ For powers within powers, each further rise uses the parent exponent's height."
 (defcustom prettytex-subscript-lower 0.22
   "Lower subscripts by this fraction of the parent height."
   :type 'float)
+(defcustom prettytex-paired-scripts t
+  "Place simple subscripts and superscripts in one column in graphical Emacs.
+Keep separate shifts for nested or decorated scripts and missing glyphs."
+  :type 'boolean)
 (defcustom prettytex-scale 1.0
   "Scale formula text and Hybrid math previews relative to the body font."
   :type 'float)
@@ -1368,6 +1372,100 @@ each raise relative to the font of the glyph being displayed."
       (unless (> child 0) (throw 'unsupported nil))
       (* (+ offset prettytex-superscript-raise) (/ (float size) child))))))
 
+(defvar prettytex--pair-candidate nil
+  "Bound to `check' by the overlay owner to detect font-dependent pairs.")
+
+(defun prettytex--script-glyphs (text height)
+  "Return glyph characters for a flat script TEXT of uniform HEIGHT.
+A static Emacs composition has a single face.  Preserve italic variables
+with their mathematical Unicode characters and decline other styling."
+  (catch 'unsupported
+    (let ((chars (substring-no-properties text))
+          (shift (get-text-property 0 'display text)))
+      (dotimes (i (length text))
+        (let ((face (get-text-property i 'face text)))
+          (unless (and (equal (car-safe face) height)
+                       (eq (cadr face) 'prettytex-script-face)
+                       (memq (nth 2 face) '(prettytex-variable-face prettytex-operator-face
+                                            prettytex-number-face prettytex-symbol-face))
+                       (null (nthcdr 3 face))
+                       (eq (car-safe shift) 'raise)
+                       (equal shift (get-text-property i 'display text))
+                       (not (get-text-property i 'composition text))
+                       (> (aref text i) 32))
+            (throw 'unsupported nil))
+          (when (eq (nth 2 face) 'prettytex-variable-face)
+            (aset chars i (prettytex--styled (aref text i) "symit")))))
+      chars)))
+
+(defun prettytex--pair-rules (glyphs split height distance)
+  "Lay out GLYPHS with the upper row starting at SPLIT.
+HEIGHT is the font height in pixels.  DISTANCE is the requested baseline
+separation in pixels.  Keep at least a small gap between the ink boxes."
+  (let* ((lower-top 0) (width 0) (x 0) top
+         (rules (list (aref (aref glyphs 0) 2))))
+    (dotimes (i split)
+      (let ((glyph (aref glyphs i)))
+        (cl-incf width (aref glyph 4))
+        (setq lower-top (max lower-top (aref glyph 7)))
+        (when (> i 0)
+          (push '(Br . Bl) rules)
+          (push (aref glyph 2) rules))))
+    (setq distance (max distance (+ lower-top (max 1 (round (* height 0.08)))
+                                   (cl-loop for i from split below (length glyphs)
+                                            maximize (aref (aref glyphs i) 8)))))
+    ;; xdisp computes offsets in 1/256 of the font height, truncated
+    ;; towards zero.  Re-anchor at the nearest edge or centre to fit
+    ;; the limited range supported by encode-composition-rule.
+    (catch 'too-far
+      (cl-flet ((units (pixels)
+                  (let ((n (ceiling (* 256 (abs pixels)) height)))
+                    (when (> n 100) (throw 'too-far nil))
+                    (if (< pixels 0) (- n) n))))
+        (cl-loop for i from split below (length glyphs)
+                 for glyph = (aref glyphs i)
+                 for ascent = (aref glyph 7)
+                 for anchor = (round (* 2 x) width)
+                 for dx = (- x (/ (* anchor width) 2))
+                 for dy = (if top (- ascent top)
+                            (- distance lower-top (aref glyph 8)))
+                 do (push (list (aref [tl tc tr] anchor) (if top 'tl 'bl)
+                                (units dx) (units dy)) rules)
+                 (push (aref glyph 2) rules)
+                 (setq top (max (or top 0) ascent)
+                       x (+ x (aref glyph 4)) width (max width x)))
+        (vconcat (nreverse rules))))))
+
+(defun prettytex--pair-scripts (first second lower-first)
+  "Compose FIRST and SECOND, preserving the original order in the string.
+LOWER-FIRST means FIRST is the subscript.  Return nil for separate layout."
+  (when (and (<= 1 (length first) 12) (<= 1 (length second) 12))
+    (let* ((lower (if lower-first first second)) (upper (if lower-first second first))
+           (height (car-safe (get-text-property 0 'face lower)))
+           (face (list height 'prettytex-script-face 'prettytex-symbol-face)))
+      (when-let* (((consp height))
+                  (lo (prettytex--script-glyphs lower height))
+                  (hi (prettytex--script-glyphs upper height))
+                  (chars (concat lo hi))
+                  (probe (or (string-match-p "[^[:ascii:]]" chars) 0))
+                  (font (font-at probe nil (propertize chars 'face face)))
+                  (family (font-get font :family))
+                  (info (font-info font))
+                  (pixels (aref info 3))
+                  ((> pixels 0))
+                  (glyphs (font-get-glyphs font 0 (length chars) chars))
+                  ((cl-every (lambda (g) (and g (> (aref g 4) 0))) glyphs))
+                  (shift (get-text-property 0 'display lower))
+                  (rise (get-text-property 0 'display upper))
+                  (rules (prettytex--pair-rules glyphs (length lo) pixels
+                                                (round (* pixels (- (cadr rise) (cadr shift)))))))
+        (let ((s (concat (substring-no-properties first) (substring-no-properties second))))
+          (add-text-properties 0 (length s)
+                               (list 'face (cons (list :family (format "%s" family)) face)
+                                     'display shift 'prettytex-pair t) s)
+          (compose-string s 0 (length s) rules)
+          s)))))
+
 (defun prettytex--render (tree &optional graphical context)
   "Render TREE with raised scripts when GRAPHICAL.
 CONTEXT is t inside paragraphs or `display' for standalone mathematics.
@@ -1415,11 +1513,14 @@ With nil, preserve the native structure of TREE."
                              index (draw '((symbol "√")) depth offset nil))
                    (concat (draw '((symbol "√") (literal "[")) depth offset nil)
                            index (draw '((literal "]")) depth offset nil))))))))
+         (script (node depth size offset alphabet)
+           (draw (nth 2 node) (1+ depth)
+                 (prettytex--script-offset (cadr node) depth size offset) alphabet t))
          (draw (nodes depth offset alphabet &optional independent spaced aligned)
            (let* ((nodes (if (and (not spaced) (or aligned (cdr nodes)))
                              (prettytex--space-list nodes (> depth 0) aligned)
                            nodes))
-                  (tail nodes) previous
+                  (tail nodes) previous consumed
                   (size (prettytex--script-size depth)))
              (mapconcat
               (lambda (node)
@@ -1608,10 +1709,20 @@ With nil, preserve the native structure of TREE."
                                                  (list :family family :slant 'normal) nil inner)
                          inner))))
                     ('script
-                     (let ((inner (draw children (1+ depth)
-                                        (prettytex--script-offset value depth size offset)
-                                        alphabet t)))
-                       (if graphical inner (concat (string value) "{" inner "}"))))
+                     (if consumed (progn (setq consumed nil) "")
+                       (let ((inner (script node depth size offset alphabet)))
+                         (cond
+                          ((not graphical) (concat (string value) "{" inner "}"))
+                          ((and prettytex-paired-scripts (zerop depth)
+                                (eq (caar tail) 'script) (not (eq value (cadar tail)))
+                                (display-graphic-p))
+                           (when (eq prettytex--pair-candidate 'check)
+                             (setq prettytex--pair-candidate 'found))
+                           (let ((other (script (car tail) depth size offset alphabet)))
+                             (setq consumed t)
+                             (or (prettytex--pair-scripts inner other (eq value ?_))
+                                 (concat inner other))))
+                          (t inner)))))
                     (_
                      (let* ((roman (member alphabet '("mathrm" "symup")))
                             (italic (equal alphabet "mathit"))

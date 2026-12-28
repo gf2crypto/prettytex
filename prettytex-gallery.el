@@ -102,7 +102,7 @@
       (dolist (key '(face-remapping-alist prettytex--page-foreground prettytex-scale
                      prettytex-math-spacing prettytex-script-scale prettytex-script-minimum
                      prettytex-superscript-raise prettytex-subscript-lower
-                     prettytex-display-stacks prettytex-fraction-style))
+                     prettytex-paired-scripts prettytex-display-stacks prettytex-fraction-style))
         (set (make-local-variable key) (buffer-local-value key prettytex-gallery--source))))
     (erase-buffer)
     (setq prettytex-gallery--starts nil)

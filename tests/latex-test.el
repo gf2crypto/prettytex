@@ -24,6 +24,26 @@
                                   (overlays-in (point-min) (point-max)))
                 (lambda (a b) (< (overlay-start a) (overlay-start b))))))
 
+(ert-deftest prettytex-pair-zoom-window ()
+  (skip-unless (and (display-graphic-p) (char-displayable-p ?𝑖)))
+  (save-window-excursion
+    (prettytex-test-latex "A \\(x_i^2\\) B\n\\[x^2_i+y_j^2\\]\n"
+      (switch-to-buffer (current-buffer))
+      (let ((inline (cdr (get-char-property-and-overlay 3 'prettytex-math)))
+            (tick (buffer-chars-modified-tick)))
+        (should (overlay-get inline 'prettytex-pair-tree))
+        (let ((old (overlay-get inline 'display)))
+          (cl-letf (((symbol-function 'prettytex--parse)
+                     (lambda (&rest _) (ert-fail "Zoom reparsed the source"))))
+            (text-scale-set 2))
+          (should (overlay-buffer inline))
+          (should-not (eq old (overlay-get inline 'display)))
+          (let ((strings (prettytex-test-math)))
+            (should (= (length strings) 2))
+            (dolist (text strings)
+              (should (get-text-property 1 'prettytex-pair text)))))
+        (should (= tick (buffer-chars-modified-tick)))))))
+
 (ert-deftest prettytex-display-stacks-in-both-adapters ()
   (skip-unless (locate-library "tex"))
   (require 'tex)

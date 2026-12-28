@@ -673,6 +673,70 @@
       (prettytex--move)
       (should (equal (prettytex-test-strings) '("x=1\ny=2+3"))))))
 
+(ert-deftest prettytex-pair-geometry ()
+  ;; Synthetic glyphs in the format returned by font-get-glyphs.  A tall
+  ;; subscript and a descending parenthesis need more than the default rise.
+  (let* ((glyphs [[0 0 ?i 1 5 0 6 13 1 nil] [1 1 ?, 2 5 0 5 3 3 nil]
+                  [2 2 ?j 3 8 -1 8 13 5 nil] [3 3 ?\( 4 7 0 7 14 4 nil]
+                  [4 4 ?s 5 7 -1 8 10 1 nil] [5 5 ?\) 6 7 0 7 14 4 nil]])
+         (rules (prettytex--pair-rules glyphs 3 23 14)))
+    (should (equal rules [?i (Br . Bl) ?, (Br . Bl) ?j
+                             (tl bl 0 23) ?\( (tc tl -23 -45) ?s (tr tl -45 0) ?\)]))
+    (should-not (prettytex--pair-rules glyphs 3 23 50))))
+
+(ert-deftest prettytex-pair-preserve ()
+  (should (equal (prettytex-test-draw "x^2_i") "x^{2}_{i}"))
+  (cl-letf (((symbol-function 'char-displayable-p) (lambda (_) t)))
+    (dolist (body '("x_{q^m}^n" "F^{2^m}" "x_i+y^2" "x_{a\\,b}^c" "x_{\\underline{i}}^2"))
+      (let ((text (prettytex-test-draw body t))
+            (prettytex-paired-scripts nil))
+        (should text)
+        (should (equal-including-properties text (prettytex-test-draw body t)))))
+    (let ((prettytex-paired-scripts nil))
+      (let ((text (prettytex-test-draw "x_i^2" t)))
+        (should (equal (get-text-property 1 'display text) '(raise -0.22)))
+        (should (equal (get-text-property 2 'display text) '(raise 0.4)))))))
+
+(ert-deftest prettytex-pair-window ()
+  (skip-unless (and (display-graphic-p) (char-displayable-p ?𝑖)))
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (org-mode)
+      (insert "A \\(x_i^2\\)! B\nA \\(x^2_i\\)! B\nA \\(a_{i,j}^{(s)}\\)! B\n")
+      (let ((tick (buffer-chars-modified-tick)) (source (buffer-string))
+            (export (org-export-as 'latex nil nil t))
+            (prettytex-paired-scripts t))
+        (prettytex-org-mode 1)
+        (jit-lock-fontify-now)
+        (redisplay t)
+        (let* ((overlays (sort (prettytex-test-overlays)
+                               (lambda (a b) (< (overlay-start a) (overlay-start b)))))
+               (strings (mapcar (lambda (ov) (overlay-get ov 'display)) overlays))
+               (width (lambda (ov) (car (window-text-pixel-size
+                                         nil (overlay-start ov) (overlay-end ov))))))
+          (should (= (length strings) 3))
+          (dolist (text strings)
+            (should (get-text-property 1 'prettytex-pair text))
+            (should (get-text-property 1 'composition text)))
+          (should (equal (get-text-property 1 'composition (car strings))
+                         (get-text-property 1 'composition (cadr strings))))
+          (should (= (funcall width (car overlays)) (funcall width (cadr overlays))))
+          (let ((paired (funcall width (car overlays))))
+            (goto-char (+ (overlay-start (car overlays)) 4))
+            (prettytex--move)
+            (should-not (overlay-buffer (car overlays)))
+            (should (overlay-buffer (cadr overlays)))
+            (let ((prettytex-paired-scripts nil))
+              (goto-char (point-max))
+              (prettytex--move)
+              (redisplay t)
+              (should (< 0 paired (funcall width (cdr (get-char-property-and-overlay
+                                                       3 'prettytex-math)))))))
+          (should (= tick (buffer-chars-modified-tick)))
+          (should (equal source (buffer-string)))
+          (should (equal export (org-export-as 'latex nil nil t))))))))
+
 (ert-deftest prettytex-graphical-properties ()
   (cl-letf (((symbol-function 'char-displayable-p) (lambda (_) t)))
     (let ((text (prettytex-test-draw "x^{q^{m-1}}" t)))
