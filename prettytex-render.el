@@ -586,7 +586,9 @@ An unmatched delimiter makes the whole sequence unsuitable for reflow."
             (push (cdr (assoc glyph prettytex--brackets)) stack))
            ;; A condition after ",\quad" reads better as a whole than
            ;; with its variable stranded on the preceding line.
-           ((and (not stack) nodes (eq left 'punct) (member glyph '(" " "  ")))
+           ((and (not stack) nodes (memq left '(ord close punct inner))
+                 (eq class 'space) (member glyph '(" " "  "))
+                 (memq (prettytex--math-class (car nodes)) '(ord open op)))
             (push (cons priority (nreverse chunk)) terms)
             (setq chunk nil priority 4 node (list 'gap glyph 'custom)))
            ((and (not stack) nodes (memq class '(rel bin))
@@ -604,7 +606,18 @@ An unmatched delimiter makes the whole sequence unsuitable for reflow."
                                    (t 1))))))
           (unless (or (eq class 'space) (eq (car node) 'script))
             (setq left (if (eq (car node) 'fenced) 'close class)))
-          (push node chunk)))
+          (push node chunk)
+          ;; A top-level list can continue after punctuation.  The
+          ;; following automatic gap belongs to the new term.  Leave
+          ;; decimal commas, explicit spaces and tight joins alone.
+          (when (and (not stack) (eq class 'punct) (member glyph '("," ";"))
+                     (cdr chunk) nodes
+                     (let ((next (if (eq (caar nodes) 'gap) (cadr nodes) (car nodes))))
+                       (and next (memq (prettytex--math-class next) '(ord open op))
+                            (not (and (equal glyph ",") (eq (car next) 'literal)
+                                      (string-match-p (rx bos digit) (cadr next)))))))
+            (push (cons priority (nreverse chunk)) terms)
+            (setq chunk nil priority 4))))
       (when (and terms (not stack))
         (nreverse (cons (cons priority (nreverse chunk)) terms))))))
 
@@ -1365,21 +1378,46 @@ When AXES is a cons, record which visible lines carry equation numbers."
               (cl-loop for row in (visible-rows box (and axes (not (car axes))))
                        collect (if absolute row (prettytex--row-gaps row measure))))))))
 
-(cl-defun prettytex--line-break (boxes indent limit)
+(defun prettytex--balance-break (cuts limit continuation)
+  "Avoid a short final line among equally good CUTS, latest first.
+Each cut holds its used width and unused boxes.  Stop looking ahead
+once the last line already fills a third of LIMIT."
+  (let* ((cut (cdar cuts)) (rest cut)
+         (total (caar cuts)) (width 0))
+    (while (and rest (< (* 3 width) limit))
+      (pcase-let ((`(,_ ,gap (,size . ,_)) (car rest)))
+        (cl-incf total (+ size gap))
+        (cl-incf width (+ size (if (eq rest cut) 0 gap))))
+      (setq rest (cdr rest)))
+    (when (and (null rest) (< (* 3 width) limit))
+      (let ((best (abs (- (caar cuts) width continuation))))
+        (dolist (candidate (cdr cuts))
+          (let* ((first (car candidate)) (tail (cdr candidate))
+                 (second (- (+ total continuation) first (cadar tail)))
+                 (difference (abs (- first second))))
+            (when (and (<= second limit) (< difference best))
+              (setq cut tail best difference))))))
+    cut))
+
+(cl-defun prettytex--line-break (boxes indent limit continuation)
   "Return the tail of BOXES to carry to the next line, or nil if all fit.
-Prefer the last relation over a sum, then a product, in the second
-half of the line.  Before that point, take the furthest possible break."
-  (let ((used indent) (tail boxes) (rank 0) cut)
+Prefer a relation over a sum, then a product, in the second half of
+the line.  Balance the last two lines without changing this priority."
+  (let ((used indent) (tail boxes) (rank 0) cuts)
     (while tail
       (pcase-let ((`(,_ ,gap ,box) (car tail)))
         (cl-incf used (+ (if (eq tail boxes) 0 gap) (car box)))
         (when (> used limit)
-          (unless cut (throw 'unsupported nil))
-          (cl-return-from prettytex--line-break cut))
+          (unless cuts (throw 'unsupported nil))
+          (cl-return-from prettytex--line-break
+            (if (and (cdr cuts) (> rank 0))
+                (prettytex--balance-break cuts limit continuation)
+              (cdar cuts))))
         (setq tail (cdr tail))
         (when tail
           (let ((score (if (or (= (caar tail) 4) (>= (* 2 used) limit)) (caar tail) 0)))
-            (when (>= score rank) (setq cut tail rank score))))))
+            (when (> score rank) (setq cuts nil rank score))
+            (when (= score rank) (push (cons used tail) cuts))))))
     nil))
 
 (defun prettytex--flow-layout (terms measure unit limit)
@@ -1393,8 +1431,9 @@ Leave the original layout alone if an indivisible term cannot fit."
           (width 0) (count 0) axis rows)
       (while boxes
         (let* ((space (- limit (car (nth 2 (car boxes)))))
-               (indent (if rows (min (* 2 unit) (/ limit 5) (max 0 space)) 0))
-               (cut (prettytex--line-break boxes indent limit))
+               (continuation (min (* 2 unit) (/ limit 5)))
+               (indent (if rows (min continuation (max 0 space)) 0))
+               (cut (prettytex--line-break boxes indent limit continuation))
                parts)
           (while (not (eq boxes cut))
             (pcase-let ((`(,_ ,gap ,box) (pop boxes)))
