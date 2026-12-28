@@ -132,6 +132,34 @@
       (should (<= 0 (nth 1 box) (nth 2 box) x)))
     (nreverse boxes)))
 
+(ert-deftest prettytex-spacing-width-window ()
+  "Automatic intervals track the operator em and explicit spaces keep their size."
+  (skip-unless (display-graphic-p))
+  (require 'prettytex-typography)
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (org-mode)
+      (prettytex-setup)
+      (let ((prettytex-math-spacing 'tex))
+        (dolist (preset '(default latex))
+          (prettytex-select-font-preset preset)
+          (dolist (size '(14 18))
+            (prettytex-set-font-size size)
+            (redisplay t)
+            (let* ((font (font-at 0 nil (propertize "x" 'face 'prettytex-operator-face)))
+                   (em (font-get font :size)))
+              (dolist (scale '(1.0 0.75))
+                (let* ((prettytex-math-spacing-scale scale)
+                       (text (prettytex--render (prettytex--parse "a,b+c=d\\,e") t t)))
+                  (should (equal text "a, b + c = d e"))
+                  (pcase-dolist (`(,pos . ,mu) '((2 . 3) (4 . 4) (6 . 4) (8 . 5) (10 . 5) (12 . 3)))
+                    (let ((px (string-pixel-width (substring text pos (1+ pos))))
+                          (want (* em (/ mu 18.0) (if (= pos 12) 1 scale))))
+                      (ert-info ((format "%s %dpt %dmu, %spx vs %s" preset size mu px want))
+                        (should (<= (abs (- px want)) 1.1)))))))))))
+      (prettytex-disable))))
+
 (ert-deftest prettytex-matrix-axis-window ()
   (skip-unless (and (display-graphic-p) (char-displayable-p ?𝑥) (char-displayable-p ?⎛)))
   (save-window-excursion

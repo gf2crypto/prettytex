@@ -158,7 +158,7 @@
       (cl-some (lambda (sizes) (member name sizes)) prettytex--delimiter-sizes)
       (member name '("operatorname" "text" "sample" "binom" "tbinom" "dbinom" "sqrt"
                      "frac" "tfrac" "dfrac" "sfrac" "cfrac" "begin" "end" "\\" "hline" "vline" "cline" "multicolumn"
-                     "mathpunct" "mathord" "mathbin" "mathrel" "stackrel" "rm" "pmod" "pod" "alert" "ensuremath"
+                     "mathpunct" "mathord" "mathbin" "mathrel" "mathopen" "mathclose" "mathinner" "stackrel" "rm" "pmod" "pod" "alert" "ensuremath"
                      "limits" "nolimits" "displaylimits" "liminf" "limsup" "xrightarrow" "xleftarrow"
                      "big" "Big" "bigg" "Bigg" "not" "!"
                      "qed" "qedhere" "label" "pmb" "mathop" "boxed" "hskip" "hspace"
@@ -1059,6 +1059,8 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                 ((equal name "thicksim") (list 'symbol symbol 'bold))
                 ((member name '("lvert" "lVert")) (list 'symbol symbol nil 'open))
                 ((member name '("rvert" "rVert")) (list 'symbol symbol nil 'close))
+                ((member name '("bigtriangleup" "bigtriangledown" "dagger" "ddagger"))
+                 (list 'symbol symbol nil 'bin))
                 ((equal name "colon") '(symbol ":" nil punct))
                 ((equal name "bot") '(symbol "⊥" nil ord))
                 (symbol (list 'symbol symbol))
@@ -1082,7 +1084,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                        (append (if (equal name "pod") '((literal " (")) '((operator " (mod ")))
                                (argument (1+ depth))
                                '((literal ")")))))
-                ((member name '("mathpunct" "mathord" "mathbin" "mathrel"))
+                ((member name '("mathpunct" "mathord" "mathbin" "mathrel" "mathopen" "mathclose" "mathinner"))
                  (let ((arg (argument (1+ depth))))
                    (unless (and (= (length arg) 1)
                                 (memq (caar arg) '(literal symbol variable)))

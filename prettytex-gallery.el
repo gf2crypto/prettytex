@@ -45,7 +45,10 @@
     ("overline" "Черта в индексе" "1_{\\overline{T}}+1_T=1\\quad X^{\\overline{T}}\\quad 1_{\\overline{XY}}")
     ("determinant" "Матрица и определитель" "A=\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix},\\quad\\det A=\\begin{vmatrix}1&2\\\\3&4\\end{vmatrix}=-2" display)
     ("system" "Система уравнений" "\\left\\{\\begin{aligned}x+y&=1\\\\x-y&=2\\end{aligned}\\right." display)
-    ("branches" "Определение по случаям" "f(x)=\\begin{cases}-x,&x<0\\\\0,&x=0\\\\x^2,&x>0\\end{cases}" display))
+    ("branches" "Определение по случаям" "f(x)=\\begin{cases}-x,&x<0\\\\0,&x=0\\\\x^2,&x>0\\end{cases}" display)
+    ("spacing" "Запятая, операция и равенство" "f(x,y)=x+y")
+    ("spacing-signs" "Знаки и скобки" "-x+y=-z\\quad a-(-b)=a+b")
+    ("spacing-operators" "Оператор и индекс" "\\log_2 x+\\sin(x)=a_{i,j}"))
   "Reference names, captions, literal bodies and optional display context.")
 
 (defface prettytex-gallery-heading '((t :inherit font-lock-function-name-face :weight bold))
@@ -121,7 +124,8 @@
         (pos (point)))
     (when (buffer-live-p prettytex-gallery--source)
       (dolist (key '(face-remapping-alist prettytex--page-foreground prettytex-scale
-                     prettytex-math-spacing prettytex-script-scale prettytex-script-minimum
+                     prettytex-math-spacing prettytex-math-spacing-scale prettytex-relation-space
+                     prettytex-script-scale prettytex-script-minimum
                      prettytex-superscript-raise prettytex-subscript-lower
                      prettytex-paired-scripts prettytex-inline-stacks prettytex-wide-accents
                      prettytex-display-stacks prettytex-fraction-style))

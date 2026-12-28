@@ -66,7 +66,7 @@ Keep paragraph math compact.  This does not affect matrices or annotations."
 Use TeX-like intervals in graphical Emacs and compact spacing in a
 terminal with `auto'.  Select `tex' or `compact' to force either style."
   :type '(choice (const auto) (const tex) (const compact)))
-(defcustom prettytex-math-spacing-scale 0.75
+(defcustom prettytex-math-spacing-scale 1.0
   "Width multiplier for automatic TeX-like intervals in graphical Emacs.
 Explicit spaces and a custom `prettytex-relation-space' keep their width."
   :type 'float)
@@ -265,7 +265,7 @@ The first and last parentheses in (a+b)(c+d) do not enclose the product."
                      (bin "+" "-" "−" "±" "∓" "*" "×" "÷" "⋅" "·" "∗" "∘" "⋆"
                           "∩" "∪" "∖" "⊕" "⊗" "⊙" "⊖" "⊘" "⊞" "⊠" "⊔" "⊓"
                           "⊎" "∧" "∨" "⋄" "∙" "◁" "▷" "⊛" "⊚")
-                     (bar "|" "‖") (punct "," ";")
+                     (bar "|" "‖") (punct "," ";") (inner "…" "⋯")
                      (open "(" "[" "{" "⟨" "⌊" "⌈")
                      (close ")" "]" "}" "⟩" "⌋" "⌉")))
       (dolist (glyph (cdr entry)) (puthash glyph (car entry) classes)))
@@ -323,7 +323,8 @@ The first and last parentheses in (a+b)(c+d) do not enclose the product."
          (unless script (if (string-empty-p prettytex-relation-space) '(gap " ")
                           (list 'gap prettytex-relation-space 'custom))))
         ((or (eq left 'bin) (eq right 'bin)) (unless script '(gap " ")))
-        ((eq left 'punct) (unless script '(gap " ")))
+        ((or (eq left 'punct) (eq left 'inner) (eq right 'inner))
+         (unless script '(gap " ")))
         ((or (and (eq left 'op) (memq right '(ord op)))
              (and (eq right 'op) (memq left '(ord close)))) '(gap " "))))
 
@@ -1174,14 +1175,25 @@ Measure single cells first, then widen spans that need more room."
   (put-text-property 0 (length text) 'prettytex-bar t text)
   text)
 
-(defun prettytex--space-width (text)
-  "Approximate a run of identical math spaces in ordinary space widths."
-  ;; A display string cannot itself reliably replace a space with a stretch.
+(defun prettytex--space-mu (text)
+  "Width of a run of identical math spaces in eighteenths of an em."
   (when-let* ((char (and (> (length text) 0) (aref text 0)))
-              (width (cdr (assq char '((?  . 0.6) (?  . 0.8) (?  . 1.0)
-                                        (?  . 1.5) (?  . 3.0))))))
+              (width (cdr (assq char '((?  . 3) (?  . 4) (?  . 5) (?  . 9) (?  . 18))))))
     (when (cl-every (lambda (c) (= c char)) text)
       (* width (length text)))))
+
+(defun prettytex--space-unit ()
+  "Measure one mu in fixed-pitch spaces for the current operator font.
+Emacs cannot reliably nest a stretch space in a display string.  Use
+a wide blank so its scaled height stays within the surrounding line."
+  (or (when-let* (((display-graphic-p))
+                  (operator (font-at 0 nil (propertize "x" 'face 'prettytex-operator-face)))
+                  (em (font-get operator :size))
+                  (font (font-at 0 nil (propertize " " 'face 'fixed-pitch)))
+                  (space (aref (font-get-glyphs font 0 1 " ") 0))
+                  ((> em 0)) ((> (aref space 4) 0)))
+        (/ em (* 18.0 (aref space 4))))
+      (/ 1.0 6)))
 
 (defun prettytex--operand-rows (box width pad &optional align)
   "Position the lines of BOX within WIDTH, following PAD."
@@ -1756,13 +1768,13 @@ LOWER-FIRST means FIRST is the subscript.  Return nil for separate layout."
                     (t (throw 'unsupported nil))))))
         (if spaced (prettytex--space-list nodes nil) nodes))))))
 
-(defun prettytex--inline-advance (glyph)
+(defun prettytex--inline-advance (glyph em)
   "Measure GLYPH, scaling the automatically inserted binary operator gap."
   (if (= (aref glyph 2) ?\s)
-      (round (* (aref glyph 4) (prettytex--space-width " ") prettytex-math-spacing-scale))
+      (round (* (/ 4.0 18) (or em (* 3.6 (aref glyph 4))) prettytex-math-spacing-scale))
     (aref glyph 4)))
 
-(defun prettytex--inline-rule (stroke height above below &optional radical)
+(defun prettytex--inline-rule (stroke height above below &optional radical em)
   "Compose a fraction or radical using the metrics of one font.
 STROKE is a horizontal extender and HEIGHT the font height.  ABOVE
 and BELOW are vectors of measured glyphs.  With RADICAL, place BELOW
@@ -1772,7 +1784,7 @@ on the text baseline and join the bar to the top of RADICAL."
            (unit (aref stroke 4))
            (stem (if radical (aref radical 4) 0))
            (pad (if radical 0 gap))
-           (lengths (mapcar (lambda (row) (cl-loop for g across row sum (prettytex--inline-advance g)))
+           (lengths (mapcar (lambda (row) (cl-loop for g across row sum (prettytex--inline-advance g em)))
                             (list above below)))
            (span (max unit (+ (* 2 pad) (apply #'max lengths))))
            (width (+ stem span))
@@ -1814,7 +1826,7 @@ on the text baseline and join the bar to the top of RADICAL."
                                  (radical (place g x [Bl Bc Br] [Bl Bc Br] 0))
                                  (t (place g x edge (if extent edge opposite) (if upper dy (- dy)))))
                         (setq extent (if extent (max extent (aref g outer)) (aref g outer)))
-                        (cl-incf x (prettytex--inline-advance g))))))
+                        (cl-incf x (prettytex--inline-advance g em))))))
         ;; Overlap the last extender rather than overshooting the operand.
         (dotimes (_ (/ span unit))
           (when rules (push (if radical '(tr . tl) '(Br . Bl)) rules))
@@ -1836,7 +1848,8 @@ on the text baseline and join the bar to the top of RADICAL."
       (let* ((stroke (aref glyphs 0)) (gap (max 1 (round (* 0.075 height))))
              (above (if sign [] (substring glyphs 1 split)))
              (below (substring glyphs split))
-             (rules (prettytex--inline-rule stroke height above below (and sign (aref glyphs 1)))))
+             (rules (prettytex--inline-rule stroke height above below
+                                          (and sign (aref glyphs 1)) (font-get font :size))))
         (when rules
           (cons rules
                 (unless sign
@@ -1885,7 +1898,7 @@ CONTEXT is t inside paragraphs or `display' for standalone mathematics.
 Use `wrap' for the term models of an overwide standalone formula.
 With nil, preserve the native structure of TREE."
   (catch 'unsupported
-    (let ((remaining 8192) (prettytex--layout-budget 16384) in-fraction
+    (let ((remaining 8192) (prettytex--layout-budget 16384) in-fraction space-unit
           (inline (eq context t))
           (inline-bars (and graphical (eq context t) prettytex-inline-stacks
                             (display-graphic-p)))
@@ -2188,16 +2201,25 @@ With nil, preserve the native structure of TREE."
                      (let* ((roman (member alphabet '("mathrm" "symup")))
                             (italic (equal alphabet "mathit"))
                             ;; Avoid highlighting by nobreak-char-display in formulas.
-                            (gap (and graphical (prettytex--space-width value)))
+                            (mu (and graphical (prettytex--space-mu value)))
                             (auto (and (eq kind 'gap) (eq prettytex-math-spacing 'tex)
                                        (not (eq children 'custom))))
-                            (text (cond (gap (make-string (ceiling gap) ?\s))
+                            (gap (when mu
+                                   (unless space-unit
+                                     (setq space-unit (prettytex--space-unit))
+                                     (when (eq prettytex--metric-candidate 'check)
+                                       (setq prettytex--metric-candidate 'found)))
+                                   (* mu space-unit (if auto prettytex-math-spacing-scale 1))))
+                            ;; Use one blank per third of an em.  Splitting a
+                            ;; 5mu gap in two would round its width twice.
+                            (text (cond (gap (make-string (ceiling mu 6) ?\s))
                                         ((and alphabet (not roman) (not italic))
                                          (concat (mapcar (lambda (c)
                                                            (prettytex--styled c alphabet))
                                                          value)))
                                         (t (copy-sequence value))))
-                            (face (cond ((eq kind 'table-text) 'prettytex-table-face)
+                            (face (cond (gap 'fixed-pitch)
+                                        ((eq kind 'table-text) 'prettytex-table-face)
                                         ((and alphabet (not roman) (not italic))
                                          'prettytex-symbol-face)
                                         ((string-match-p "^[0-9]$" text)
@@ -2217,8 +2239,7 @@ With nil, preserve the native structure of TREE."
                                             prettytex-relation-space)))
                        (when graphical
                          (setq face (list (list :height (float (* size prettytex-scale
-                                                                  (if gap (/ gap (length text)) 1)
-                                                                  (if auto prettytex-math-spacing-scale 1))))
+                                                                  (if gap (/ gap (length text)) 1))))
                                           face))
                          (when (> depth 0)
                            (push 'prettytex-script-face (cdr face))
