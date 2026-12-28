@@ -1398,19 +1398,33 @@ with their mathematical Unicode characters and decline other styling."
             (aset chars i (prettytex--styled (aref text i) "symit")))))
       chars)))
 
-(defun prettytex--pair-rules (glyphs split height distance)
+(defun prettytex--pair-drop (glyphs split height shift space)
+  "Encode SHIFT for the lower row, or return nil to shift the whole pair.
+GLYPHS before SPLIT form the lower row.  Translating the composition
+also translates the font's minimum descent.  Instead, anchor it on the
+text baseline with a blank SPACE covered by the lower row.  Its width
+and ascent must not move any of the following glyphs."
+  (let* ((pixels (truncate (* height (- shift))))
+         (units (ceiling (* 256 pixels) height)))
+    (when (and space (<= 1 units 100)
+               (<= (aref space 4) (aref (aref glyphs 0) 4))
+               (cl-loop for i below split
+                        thereis (>= (aref (aref glyphs i) 7) (+ pixels (aref space 7)))))
+      (- units))))
+
+(defun prettytex--pair-rules (glyphs split height distance &optional drop)
   "Lay out GLYPHS with the upper row starting at SPLIT.
 HEIGHT is the font height in pixels.  DISTANCE is the requested baseline
-separation in pixels.  Keep at least a small gap between the ink boxes."
+separation in pixels.  DROP is the offset from `prettytex--pair-drop'."
   (let* ((lower-top 0) (width 0) (x 0) top
-         (rules (list (aref (aref glyphs 0) 2))))
+         (rules (when drop (list ?\s))))
     (dotimes (i split)
       (let ((glyph (aref glyphs i)))
         (cl-incf width (aref glyph 4))
         (setq lower-top (max lower-top (aref glyph 7)))
-        (when (> i 0)
-          (push '(Br . Bl) rules)
-          (push (aref glyph 2) rules))))
+        (cond (drop (push (list (if (zerop i) 'Bl 'Br) 'Bl 0 drop) rules))
+              ((> i 0) (push '(Br . Bl) rules)))
+        (push (aref glyph 2) rules)))
     (setq distance (max distance (+ lower-top (max 1 (round (* height 0.08)))
                                    (cl-loop for i from split below (length glyphs)
                                             maximize (aref (aref glyphs i) 8)))))
@@ -1456,15 +1470,17 @@ LOWER-FIRST means FIRST is the subscript.  Return nil for separate layout."
                   (glyphs (font-get-glyphs font 0 (length chars) chars))
                   ((cl-every (lambda (g) (and g (> (aref g 4) 0))) glyphs))
                   (shift (get-text-property 0 'display lower))
-                  (rise (get-text-property 0 'display upper))
-                  (rules (prettytex--pair-rules glyphs (length lo) pixels
-                                                (round (* pixels (- (cadr rise) (cadr shift)))))))
-        (let ((s (concat (substring-no-properties first) (substring-no-properties second))))
-          (add-text-properties 0 (length s)
-                               (list 'face (cons (list :family (format "%s" family)) face)
-                                     'display shift 'prettytex-pair t) s)
-          (compose-string s 0 (length s) rules)
-          s)))))
+                  (rise (get-text-property 0 'display upper)))
+        (let* ((drop (prettytex--pair-drop glyphs (length lo) pixels (cadr shift)
+                                          (aref (font-get-glyphs font 0 1 " ") 0)))
+               (distance (round (* pixels (- (cadr rise) (cadr shift)))))
+               (rules (prettytex--pair-rules glyphs (length lo) pixels distance drop)))
+          (when rules
+            (let ((s (concat (substring-no-properties first) (substring-no-properties second))))
+              (add-text-properties 0 (length s)
+                                   (list 'face (cons (list :family (format "%s" family)) face)
+                                         'display (unless drop shift) 'prettytex-pair t) s)
+              (compose-string s 0 (length s) rules))))))))
 
 (defun prettytex--render (tree &optional graphical context)
   "Render TREE with raised scripts when GRAPHICAL.
