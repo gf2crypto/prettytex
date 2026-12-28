@@ -58,8 +58,10 @@ With nil, leave the original reference until a current build is available."
   "Marker for a number taken from a previous build."
   :group 'prettytex)
 
-(defun prettytex--reference-help (text &optional citation)
+(defun prettytex--reference-help (text &optional citation key)
   (if (or prettytex--reference-previous
+          (and (not citation) prettytex--references
+               (gethash (cons 'previous (or key text)) prettytex--references))
           (and citation prettytex--references (gethash 'previous-cites prettytex--references)))
       (concat text (if citation " · ↺ Previous build, @key has no confirmed number"
                      " · ↺ Last successful build, number may have changed"))
@@ -148,14 +150,16 @@ Keep a confirmed label even if the author needs TeX to typeset it."
     version))
 
 (defun prettytex--aux-insert (file limit)
-  "Insert a small local data FILE without invoking format or coding hooks."
+  "Insert a small local data FILE without format or coding hooks.
+Return the version watched, or nil if FILE exceeds LIMIT or is unsafe."
   (when-let* ((version (prettytex--aux-watch file))
               ((not (bufferp (car version))))
               ((<= (cadr version) limit))
               ((not (file-symlink-p file))))
     (let ((format-alist nil) (after-insert-file-functions nil)
           (coding-system-for-read 'utf-8) (file-name-handler-alist nil))
-      (insert-file-contents file nil 0 limit))))
+      (insert-file-contents file nil 0 limit)
+      version)))
 
 (defun prettytex--aux-latexmk-dir (root)
   "Recognize a literal aux_dir assignment without evaluating Perl."
@@ -425,9 +429,15 @@ Keep the printed number, never the page or the Hyperref destination."
                     (push (match-string 1 warning) (gethash 'missing-cites table))
                     (puthash 'previous-cites t table))
                 (puthash 'stale-cites t table)))))
-        (when (save-excursion
-                (re-search-forward (rx (or "multiply defined" "undefined references")) nil t))
-          (puthash 'unresolved-labels t table))
+        ;; The final summary can also refer to a missing citation.  Only
+        ;; individual warnings identify which cross-references are unsafe.
+        (save-excursion
+          (while (re-search-forward
+                  (rx "Warning: " (or "Label" "Reference") blank (any "'`")
+                      (group (+ (not (any "'\r\n")))) "'" (* nonl)
+                      (or "multiply defined" "undefined"))
+                  nil t)
+            (push (match-string-no-properties 1) (gethash 'unresolved-labels table))))
         (when (or (re-search-forward
                    (rx (or (seq bol "!") "Rerun to get cross-references right" "Fatal error"))
                    nil t)
@@ -475,6 +485,85 @@ Keep the printed number, never the page or the Hyperref destination."
                        prettytex--aux-watches)))))
     prettytex--aux-watches))
 
+(defun prettytex--latexmk-records (master aux)
+  "Read file sizes and checksums from one successful latexmk rule.
+MASTER and AUX are lists of accepted spellings for the selected build."
+  (let ((case-fold-search nil))
+    (when-let* (((looking-at (rx "# Fdb version 4" eol)))
+                ((re-search-forward
+                  (rx bol "[\"" (? (or "pdf" "xe" "lua")) "latex\"] " (+ (in "0-9."))
+                      " \"" (group (+ (not (any "\"\n")))) "\" " (* nonl) " 0" eol)
+                  nil t))
+                ((member (match-string 1) master))
+                (end (save-excursion
+                       (when (re-search-forward (rx bol (or "[" "  (generated)")) nil t)
+                         (unless (eq (char-before) ?\[) (point)))))
+                ;; An AUX read by the engine might belong to another document.
+                ((save-excursion
+                   (goto-char end)
+                   (let (found)
+                     (while (and (not found) (zerop (forward-line 1))
+                                 (looking-at (rx "  \"" (group (+ (not (any "\"\n")))) "\"" eol)))
+                       (setq found (member (match-string 1) aux)))
+                     found))))
+      (let ((records (make-hash-table :test #'equal)))
+        (while (re-search-forward
+                (rx bol "  \"" (group (+ (not (any "\"\n")))) "\" " (+ (in "0-9."))
+                    " " (group (+ digit)) " " (group (= 32 xdigit)) " \"")
+                end t)
+          (let ((name (match-string 1)))
+            (puthash name (if (gethash name records) 'ambiguous
+                            (cons (string-to-number (match-string 2)) (match-string 3)))
+                     records)))
+        records))))
+
+(defun prettytex--latexmk-inputs-match-p (main newer)
+  "Check NEWER input versions against a successful latexmk run for MAIN.
+Only read paths already known to the build.  Match the AUX itself as
+well, so an unrelated or obsolete database cannot certify these inputs."
+  (let* ((dir (prettytex-build-directory prettytex-current-build))
+         (master (prettytex-build-master prettytex-current-build))
+         (root (prettytex-build-root prettytex-current-build))
+         (db (concat (file-name-sans-extension main) ".fdb_latexmk"))
+         (budget (* 8 1024 1024)))
+    (condition-case nil
+        (when-let* ((master)
+                    (aux (prettytex--version main))
+                    ((not (bufferp (car aux))))
+                    (records
+                     (with-temp-buffer
+                       (when-let* ((version (prettytex--aux-insert db (* 1024 1024)))
+                                   ((not (time-less-p (car version) (car aux)))))
+                         (prettytex--latexmk-records
+                          (list master (file-relative-name master dir))
+                          (list main (file-relative-name main dir)))))))
+          (cl-every
+           (lambda (entry)
+             (let* ((path (car entry)) (version (cdr entry))
+                    (record (or (gethash (file-relative-name path dir) records)
+                                (gethash path records))))
+               (and (consp record) (equal (car record) (cadr version))
+                    (>= (cl-decf budget (car record)) 0)
+                    (file-in-directory-p path root)
+                    (not (file-symlink-p path))
+                    (with-temp-buffer
+                      (set-buffer-multibyte nil)
+                      (insert-file-contents-literally path nil 0 (car record))
+                      (equal (cdr record) (md5 (current-buffer))))
+                    (equal version (prettytex--version path)))))
+           (cons (cons main aux) newer)))
+      (file-error nil))))
+
+(defun prettytex--aux-label-warnings (table old)
+  "Keep verified numbers in TABLE and consult OLD only for reported keys."
+  (dolist (name (delete-dups (gethash 'unresolved-labels table)))
+    (let ((reuse (and old (consp (gethash (cons 'ref name) old))
+                      (not (eq (gethash (cons 'ref name) table) 'ambiguous)))))
+      (dolist (kind '(ref cref title))
+        (let* ((id (cons kind name)) (value (and reuse (gethash id old))))
+          (if value (puthash id value table) (remhash id table))))
+      (when reuse (puthash (cons 'previous name) t table)))))
+
 (defun prettytex--aux-load (main inputs key)
   "Read MAIN and related outputs for INPUTS.  Retain old data only for KEY."
   (let* ((base (file-name-sans-extension main))
@@ -485,11 +574,7 @@ Keep the printed number, never the page or the Hyperref destination."
          (table (make-hash-table :test #'equal))
          (budget (* 8 1024 1024))
          (previous (buffer-modified-p))
-         latest stamp files result)
-    (dolist (entry inputs)
-      (when-let* ((time (cadr entry)))
-        (if (bufferp time) (setq previous t)
-          (when (or (not latest) (time-less-p latest time)) (setq latest time)))))
+         oldest stamp files result)
     ;; Watch both even when a failed run leaves an incomplete AUX.
     (let ((log-version (prettytex--version log)))
       (push (cons log log-version) files)
@@ -512,12 +597,21 @@ Keep the printed number, never the page or the Hyperref destination."
                   (if (equal file log)
                       (when (time-less-p time stamp) (throw 'stale 'failed))
                     (when (time-less-p stamp time) (throw 'stale nil)))
-                  (when (and latest (time-less-p time latest)) (setq previous t))
+                  (when (or (not oldest) (time-less-p time oldest)) (setq oldest time))
                   (dolist (child (prettytex--aux-read-file file table root))
                     (when (or (assoc child files) (member child queue)
                               (>= (length queue) 128))
                       (throw 'stale nil))
                     (push child queue))))
+              (unless previous
+                (let (newer)
+                  (dolist (entry inputs)
+                    (when-let* ((time (cadr entry)))
+                      (cond ((bufferp time) (setq previous t))
+                            ((time-less-p oldest time) (push entry newer)))))
+                  (when (and newer (not previous)
+                             (not (prettytex--latexmk-inputs-match-p main newer)))
+                    (setq previous t))))
               (setq files (nconc (prettytex--bibliography-versions table base stamp source-dir)
                                  files))
               (unless (or (prettytex--versions-changed-p files)
@@ -525,24 +619,11 @@ Keep the printed number, never the page or the Hyperref destination."
     (dolist (missing (gethash 'missing-cites table))
       (remhash (cons 'cite missing) table))
     (pcase result
-      ((and 'ok (guard (gethash 'unresolved-labels table)))
-       ;; Only take citation records from this completed build.  For
-       ;; cross-references keep the last good labels for this exact AUX.
-       (let ((old (cdr prettytex--last-good-references)))
-         (maphash (lambda (id _)
-                    (when (and (consp id) (not (eq (car id) 'cite)))
-                      (remhash id table)))
-                  table)
-         (when old
-           (maphash (lambda (id record)
-                      (when (and (consp id) (not (eq (car id) 'cite)))
-                        (puthash id record table)))
-                    old))
-         (setq prettytex--references table prettytex--reference-previous t)))
       ('ok
-       (setq prettytex--references table
-             prettytex--reference-previous previous
-             prettytex--last-good-references (cons key table)))
+       (if (gethash 'unresolved-labels table)
+           (prettytex--aux-label-warnings table (cdr prettytex--last-good-references))
+         (setq prettytex--last-good-references (cons key table)))
+       (setq prettytex--references table prettytex--reference-previous previous))
       ('failed
        ;; A failed TeX run can overwrite the AUX before reporting the error.
        (setq prettytex--references (cdr prettytex--last-good-references)
@@ -568,7 +649,9 @@ Keep the printed number, never the page or the Hyperref destination."
              (or citation (prettytex--make-citation :command "cite" :groups (list (cons nil names))))
              prettytex--references (and previous #'prettytex--previous-number)))))
        ((length= names 1)
-        (let ((target (and prettytex--master-labels (gethash keys prettytex--master-labels))))
+        (let ((target (and prettytex--master-labels (gethash keys prettytex--master-labels)))
+              (prettytex--reference-previous
+               (or prettytex--reference-previous (gethash (cons 'previous keys) prettytex--references))))
           (when-let* (((not (eq target 'ambiguous)))
                       ((or (not prettytex--reference-previous)
                            (and prettytex-show-previous-numbers (consp target))))

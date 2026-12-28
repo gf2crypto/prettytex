@@ -1126,29 +1126,105 @@
         (run-hooks 'post-command-hook)
         (should (equal (prettytex-test-markup 'cite) '("[1]")))))))
 
+(ert-deftest prettytex-reference-warnings-are-local ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\n\\newtheorem{lemma}{Lemma}\n\\begin{document}\n"
+              "\\begin{lemma}\\label{ok}A.\\end{lemma}\n"
+              "\\begin{lemma}\\label{dup}B.\\end{lemma}\n"
+              "\\begin{lemma}\\label{dup}C.\\end{lemma}\n"
+              "\\ref{ok} \\ref{dup} \\ref{missing} \\cite{ok} \\cite{dup}.\n\\end{document}\n"))
+    (prettytex-test--write "main.aux"
+      (concat "\\newlabel{ok}{{9.2}{55}{}{lemma.9.2}{}}\n"
+              "\\newlabel{dup}{{9.4}{60}}\n\\newlabel{dup}{{9.9}{68}}\n"
+              "\\newlabel{missing}{{42}{81}}\n\\bibcite{ok}{3}\n\\bibcite{dup}{4}\n"))
+    (prettytex-test--write "main.log"
+      (concat "LaTeX Warning: Label `dup' multiply defined.\n"
+              "LaTeX Warning: Reference `missing' on page 2 undefined on input line 8.\n"
+              "LaTeX Warning: There were undefined references.\n"
+              "LaTeX Warning: There were multiply-defined labels.\nOutput written on main.pdf\n"))
+    (with-current-buffer (prettytex-test--open "main.tex")
+      (prettytex-latex-appearance-mode 1)
+      (let ((prettytex-show-previous-numbers nil))
+        (should-not prettytex--reference-previous)
+        (should (equal (prettytex-test-markup "lemma")
+                       '("Lemma 9.2." "" "Lemma." "" "Lemma." "")))
+        (should (equal (prettytex-test-markup 'ref) '("9.2")))
+        (should (equal (prettytex-test-markup 'cite) '("[3]" "[4]")))
+        (should-not (string-search "↺" (overlay-get (car (prettytex-test-markers 'cite)) 'help-echo)))))))
+
+(ert-deftest prettytex-reference-latexmk-saved-input ()
+  (prettytex-test-project
+    (let* ((body (concat "\\documentclass{article}\n\\begin{document}\n"
+                         "Текст. \\label{x} \\ref{x} \\cite{k}\n\\end{document}\n"))
+           (aux "\\newlabel{x}{{4}{1}}\n\\bibcite{k}{9}\n")
+           (data (format (concat "# Fdb version 4\n"
+                                 "[\"pdflatex\"] 1.2 \"main.tex\" \"out/main.pdf\" \"main\" 3.4 0\n"
+                                 "  \"out/main.aux\" 2.5 %d %s \"pdflatex\"\n"
+                                 "  \"main.tex\" 1.0 %d %s \"\"\n"
+                                 "  (generated)\n  \"out/main.aux\"\n")
+                         (string-bytes aux) (md5 aux) (string-bytes body) (md5 body nil nil 'utf-8)))
+           (make-backup-files nil))
+      (prettytex-test--write "main.tex" body)
+      (prettytex-test--write "out/main.aux" aux)
+      (prettytex-test--write "out/main.fdb_latexmk" data)
+      (set-file-times "out/main.aux" (time-subtract (current-time) 60))
+      (with-current-buffer (prettytex-test--open "main.tex")
+        (prettytex-latex-appearance-mode 1)
+        (should (equal (prettytex-test-markup 'ref) '("4")))
+        (should (equal (prettytex-test-markup 'cite) '("[9]")))
+        (goto-char 1)
+        (search-forward "Текст")
+        (delete-char -1)
+        (insert "ы")
+        (should (equal (prettytex-test-markup 'cite) '("[↺9]")))
+        (save-buffer)
+        (should (equal (prettytex-test-markup 'ref) '("↺4")))
+        ;; Same file size, different bytes.  Restore the original and save
+        ;; without rerunning TeX or altering the output files.
+        (delete-char -1)
+        (insert "т")
+        (save-buffer)
+        (should (equal (prettytex-test-markup 'cite) '("[9]")))
+        (dolist (bad (list (string-replace "main.tex" "other.tex" data)
+                           (string-replace (md5 aux) (md5 "unrelated") data)
+                           (string-replace "(generated)\n  \"out/main.aux\""
+                                           "(generated)\n  \"out/other.aux\"" data)
+                           (string-replace "3.4 0" "3.4 1" data)
+                           "# Fdb version 4\n"))
+          (prettytex-test--write "out/main.fdb_latexmk" bad)
+          (prettytex--check-files (current-buffer))
+          (should (equal (prettytex-test-markup 'cite) '("[↺9]")))
+          (prettytex-test--write "out/main.fdb_latexmk" data)
+          (prettytex--check-files (current-buffer))
+          (should (equal (prettytex-test-markup 'cite) '("[9]"))))))))
+
 (ert-deftest prettytex-citation-partial-build ()
   (prettytex-test-project
     (prettytex-test--write "main.tex"
       (concat "\\documentclass{article}\n\\begin{document}\n"
-              "\\label{x}See \\ref{x} and \\cite{a,b}.\n\\end{document}"))
+              "\\label{x}\\label{y}See \\ref{x}, \\ref{y} and \\cite{a,b}.\n\\end{document}"))
     (prettytex-test--write "main.aux"
-      "\\newlabel{x}{{4}{1}}\n\\bibcite{a}{2}\n\\bibcite{b}{3}\n")
+      "\\newlabel{x}{{4}{1}}\n\\newlabel{y}{{5}{1}}\n\\bibcite{a}{2}\n\\bibcite{b}{3}\n")
     (prettytex-test--write "main.log" "Output written on main.pdf\n")
     (with-current-buffer (prettytex-test--open "main.tex")
       (prettytex-latex-appearance-mode 1)
       (should (equal (prettytex-test-markup 'cite) '("[2, 3]")))
       (prettytex-test--write "main.aux"
-        "\\newlabel{x}{{99}{1}}\n\\bibcite{a}{7}\n\\bibcite{b}{88}\n")
+        "\\newlabel{x}{{99}{1}}\n\\newlabel{y}{{6}{1}}\n\\bibcite{a}{7}\n\\bibcite{b}{88}\n")
       (prettytex-test--write "main.log"
         (concat "LaTeX Warning: Label 'x' multiply defined.\n"
                 "LaTeX Warning: Citation 'b' on page 2 undefined on input line 3.\n"
                 "LaTeX Warning: There were undefined references.\nOutput written on main.pdf\n"))
       (prettytex--check-files (current-buffer))
-      (should (equal (prettytex-test-markup 'ref) '("↺4")))
+      (should (equal (prettytex-test-markup 'ref) '("↺4" "6")))
+      (let ((prettytex-show-previous-numbers nil))
+        (should (equal (prettytex--reference-text 'ref "y") "6"))
+        (should-not (prettytex--reference-text 'ref "x")))
       (should (equal (prettytex-test-markup 'cite) '("[↺7, @b]")))
       (prettytex-test--write "main.log" "! Fatal error\n")
       (prettytex--check-files (current-buffer))
-      (should (equal (prettytex-test-markup 'ref) '("↺4")))
+      (should (equal (prettytex-test-markup 'ref) '("↺4" "↺5")))
       (should (equal (prettytex-test-markup 'cite) '("[↺2, ↺3]"))))))
 
 (ert-deftest prettytex-citation-natbib ()
@@ -1618,7 +1694,8 @@
         (should (buffer-modified-p))
         (should (equal (prettytex-test-markup 'ref) '("↺4")))
         ;; Undo also returned point to the end of the preceding edit.
-        (should (equal (prettytex-test-math) '("a" "x+1" "y")))
+        (should (equal (prettytex-test-math)
+                       (list "a" (if (display-graphic-p) "x + 1" "x+1") "y")))
         (let ((last-command 'undo)) (undo-only 1))
         (run-hooks 'post-command-hook)
         (should-not prettytex--master-timer)
@@ -1685,7 +1762,8 @@
         (should prettytex--current)
         (end-of-line)
         (prettytex--move)
-        (should (equal (prettytex-test-math) '("a_{i}" "x12" "y")))))))
+        (should (equal (prettytex-test-math)
+                       (list (if (display-graphic-p) "ai" "a_{i}") "x12" "y")))))))
 
 (ert-deftest prettytex-structure-save-keeps-pending-declaration ()
   (prettytex-test-project

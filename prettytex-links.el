@@ -313,7 +313,7 @@ CACHE shares rules for identical bindings during one completion request."
       (overlay-put owner 'help-echo
                    (prettytex--reference-help
                     (string-join (delq nil (list hint title (file-name-nondirectory (car target))))
-                                 " · ")))
+                                 " · ") nil key))
       (prettytex--init-link (or (car (overlay-get owner 'prettytex-parts)) owner)
                             'ref key (overlay-get owner 'help-echo)))))
 

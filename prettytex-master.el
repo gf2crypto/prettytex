@@ -466,7 +466,18 @@ Keep that request intact and check other files independently."
         (prettytex--master-queue))
        (t
         (when entry (setcdr entry (prettytex--version buffer-file-name)))
-        (prettytex--schedule-check))))))
+        ;; The current source is deliberately not watched.  Saving the
+        ;; exact bytes recorded by latexmk can restore current numbers
+        ;; even when none of the other files changed.
+        (if (and entry prettytex--build-files-function prettytex--reference-previous
+                 prettytex--aux-file
+                 (file-regular-p (concat (file-name-sans-extension prettytex--aux-file)
+                                         ".fdb_latexmk"))
+                 (not (prettytex--versions-changed-p (prettytex--master-watched-files))))
+            (let ((old prettytex--references))
+              (prettytex--master-watch)
+              (prettytex--master-refresh-annotations old prettytex--master-labels t))
+          (prettytex--schedule-check)))))))
 
 (defun prettytex--master-start ()
   (setq prettytex--environment-function #'prettytex--master-environment)
