@@ -42,14 +42,30 @@
              (cl-incf x (aref g 4)))
     (prettytex-inline--box x (nreverse entries))))
 
-(defun prettytex-inline--operand (nodes font height)
-  "Place an operand, keeping both scripts of an atom in the same column."
+(defun prettytex-inline--operand (nodes font height &optional stroke depth)
+  "Place an operand with its scripts and any inner fractions.
+STROKE is the extender shared by all bars.  DEPTH counts enclosing bars."
   (unless (<= 1 (length nodes) 12) (throw 'no-fit nil))
-  (let ((x 0) entries)
+  (let ((x 0) entries previous)
     (while nodes
       (let* ((atom (pop nodes))
-             (base (prettytex-inline--run font (prettytex--inline-chars (list atom))))
+             (base
+              (if (eq (car atom) 'fraction)
+                  (progn
+                    ;; Keep the linear renderer's grouping near a factor,
+                    ;; a power, or an explicitly slanted fraction.
+                    (unless (and stroke (< depth 3) (not (equal (cadr atom) "sfrac"))
+                                 (not (nth 4 atom))
+                                 (or (not previous) (member (cadr previous) '("+" "-" "±" "(")))
+                                 (or (not nodes) (member (cadar nodes) '("+" "-" "±" ")"))))
+                      (throw 'no-fit nil))
+                    (prettytex-inline--fraction
+                     (prettytex-inline--operand (nth 2 atom) font height stroke (1+ depth))
+                     (prettytex-inline--operand (nth 3 atom) font height stroke (1+ depth))
+                     stroke height t))
+                (prettytex-inline--run font (prettytex--inline-chars (list atom)))))
              lo hi)
+        (setq previous atom)
         (setq entries (nconc entries (prettytex-inline--move base x 0)))
         (cl-incf x (prettytex-inline--box-width base))
         (while (eq (caar nodes) 'script)
@@ -78,14 +94,22 @@
                      (dy (- rise (prettytex-inline--box-bottom box))))
                 (setq width (max width (prettytex-inline--box-width box))
                       entries (nconc entries (prettytex-inline--move box x dy)))))
-            (cl-incf x width)))))
+            (cl-incf x width)))
+        (when (> x (* 4 height)) (throw 'no-fit nil))))
     (prettytex-inline--box x entries)))
 
-(defun prettytex-inline--fraction (above below stroke height)
+(defun prettytex-inline--fraction (above below stroke height &optional inner)
   "Center ABOVE and BELOW around a bar made of overlapping STROKE glyphs."
   (let* ((gap (max 1 (round (* height 0.075))))
          (unit (aref stroke 4))
-         (width (max unit (+ (* 2 gap) (max (prettytex-inline--box-width above)
+         ;; A fraction over another fraction needs a visibly longer
+         ;; principal bar even when all four operands are single digits.
+         (pad (cond (inner (max 1 (/ gap 2)))
+                    ((and (cl-find stroke (prettytex-inline--box-entries above) :key #'car)
+                          (cl-find stroke (prettytex-inline--box-entries below) :key #'car))
+                     (* 2 gap))
+                    (t gap)))
+         (width (max unit (+ (* 2 pad) (max (prettytex-inline--box-width above)
                                            (prettytex-inline--box-width below)))))
          (top (- (+ (aref stroke 7) gap) (prettytex-inline--box-bottom above)))
          (bottom (- (+ (aref stroke 8) gap (prettytex-inline--box-top below)))))
@@ -143,15 +167,18 @@ Emacs truncates offsets in units of 1/256 of the font height."
     (vconcat (nreverse rules))))
 
 (defun prettytex-inline--ratio (upper lower font height)
-  "Measure a scripted ratio.  Return nil if the linear layout is needed."
+  "Measure a scripted or nested ratio, returning nil for a linear fallback."
   (catch 'no-fit
     (let ((stroke (aref (font-get-glyphs font 0 1 "⎯") 0)))
       (when stroke
-        (prettytex-inline--rules
-         (prettytex-inline--fraction (prettytex-inline--operand upper font height)
-                                     (prettytex-inline--operand lower font height)
-                                     stroke height)
-         height)))))
+        (let ((box (prettytex-inline--fraction
+                    (prettytex-inline--operand upper font height stroke 1)
+                    (prettytex-inline--operand lower font height stroke 1)
+                    stroke height)))
+          (when (and (<= (length (prettytex-inline--box-entries box)) 64)
+                     (<= (- (prettytex-inline--box-top box) (prettytex-inline--box-bottom box))
+                         (* 4 height)))
+            (prettytex-inline--rules box height)))))))
 
 (provide 'prettytex-inline)
 ;;; prettytex-inline.el ends here

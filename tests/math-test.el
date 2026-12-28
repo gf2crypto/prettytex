@@ -208,6 +208,22 @@
       (let ((prettytex-paired-scripts nil))
         (should-not (prettytex-inline--ratio (prettytex--parse "x_i^2") '((literal "2")) t 23))))))
 
+(ert-deftest prettytex-inline-levels-nested ()
+  (cl-letf (((symbol-function 'font-get-glyphs) #'prettytex-test-inline-glyphs))
+    (cl-flet ((bars (source)
+                (let* ((node (car (prettytex--parse source)))
+                       (rules (prettytex-inline--ratio (nth 2 node) (nth 3 node) t 23)))
+                  (and rules (cl-count ?⎯ rules)))))
+      (should (< (bars "\\frac12") (bars "\\frac{1}{1+\\frac{1}{n}}")))
+      (should (equal (bars "\\frac{1}{1+\\frac{1}{n}}")
+                     (bars "\\cfrac{1}{1+\\cfrac{1}{n}}")))
+      (should (bars "\\frac{\\frac12}{\\frac34}"))
+      (should (bars "\\frac{1}{\\frac{1}{\\frac{1}{n}}}"))
+      (dolist (body '("\\frac{1}{\\frac{1}{\\frac{1}{\\frac{1}{n}}}}"
+                      "\\frac{1}{\\sfrac12}" "\\frac{a}{2\\frac12}"
+                      "\\frac{1}{\\frac12^2}"))
+        (should-not (bars body))))))
+
 (ert-deftest prettytex-simple-fraction-styles ()
   (let ((prettytex-fraction-style 'linear))
     (dolist (pair '(("\\tfrac18" . "1/8") ("\\dfrac{25}{100}" . "25/100")

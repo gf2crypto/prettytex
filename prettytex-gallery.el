@@ -30,7 +30,8 @@
     ("inline-roots" "Границы корня" "\\sqrt{x}z+\\sqrt{xz}+\\sqrt{a+b}z")
     ("inline-nested" "Вложенные корни" "\\sqrt{1+\\sqrt{x}}z+\\sqrt{\\sqrt{x+y}}z")
     ("inline-mixed" "Дробь под корнем и в знаменателе" "\\sqrt{\\frac{a}{b}}z+\\frac{1}{1+\\frac{1}{n}}")
-    ("script-ratios" "Индексы в числителе и знаменателе" "\\frac{x_i^2}{2n}+\\frac{a}{b^2}+\\frac{x_i^2+y_i^2}{n-1}"))
+    ("script-ratios" "Индексы в числителе и знаменателе" "\\frac{x_i^2}{2n}+\\frac{a}{b^2}+\\frac{x_i^2+y_i^2}{n-1}")
+    ("nested-ratios" "Вложенные дроби" "\\frac{1}{1+\\frac{1}{n}}+\\frac{\\frac12}{\\frac34}"))
   "Reference names, captions, literal bodies and optional display context.")
 
 (defface prettytex-gallery-heading '((t :inherit font-lock-function-name-face :weight bold))

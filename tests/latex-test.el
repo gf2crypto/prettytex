@@ -63,7 +63,7 @@
                 (check nested 3 5)
                 (check mixed 1 4)
                 (check ratio 0 (length ratio))
-                (check inner 5 8))
+                (check inner 0 (length inner)))
               (dolist (s (list nested mixed))
                 (should (get-text-property 1 'prettytex-bar s))
                 (should-not (get-text-property (1- (length s)) 'prettytex-bar s)))

@@ -1599,10 +1599,12 @@ on the text baseline and join the bar to the top of RADICAL."
   "Fit a horizontal fraction or a simple radical into TEXT on one line.
 UPPER and LOWER are parsed operands.  SIGN is a single radical glyph.
 Return nil to keep the original rendering if the font cannot fit it."
-  (let* ((scripted (and (not sign) (or (assq 'script upper) (assq 'script lower))))
-         (top (unless (or scripted sign) (prettytex--inline-chars upper)))
-         (bottom (unless scripted (prettytex--inline-chars lower sign))))
-    (when (or scripted (and (or sign top) bottom))
+  (let* ((compound (and (not sign)
+                        (or (assq 'script upper) (assq 'script lower)
+                            (assq 'fraction upper) (assq 'fraction lower))))
+         (top (unless (or compound sign) (prettytex--inline-chars upper)))
+         (bottom (unless compound (prettytex--inline-chars lower sign))))
+    (when (or compound (and (or sign top) bottom))
       (when (eq prettytex--metric-candidate 'check)
         (setq prettytex--metric-candidate 'found))
       (let* ((scale (* prettytex-scale (if sign 1.0 (prettytex--script-size 1))))
@@ -1613,7 +1615,7 @@ Return nil to keep the original rendering if the font cannot fit it."
                     (family (font-get font :family))
                     (info (font-info font))
                     ((> (aref info 3) 0))
-                    (rules (if scripted
+                    (rules (if compound
                                (prettytex-inline--ratio upper lower font (aref info 3))
                              (prettytex--inline-flat-rules font (aref info 3) top bottom sign))))
           (let ((s (substring-no-properties text)))
