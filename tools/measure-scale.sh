@@ -1,5 +1,5 @@
 #!/bin/sh
-# Usage: sh tools/measure-scale.sh -L /path/to/auctex
+# Usage: [PRETTYTEX_PAIRED=1] sh tools/measure-scale.sh -L /path/to/auctex
 # Run in a new GUI, never in the current editing session.
 set -eu
 cd "$(dirname "$0")/.."
@@ -20,4 +20,5 @@ printf 'Results: %s/scale.tsv\n' "$run"
     -f batch-byte-compile prettytex*.el
 "$timer" -k 5s 300s emacs -Q -L "$run/compiled" -L "$PWD" "$@" -L "$PWD/tests" \
     --eval '(setq native-comp-jit-compilation nil)' -l scale-bench \
+    --eval '(setq prettytex-scale-paired (equal (getenv "PRETTYTEX_PAIRED") "1"))' \
     --eval '(prettytex-scale-run-and-exit (expand-file-name "scale.tsv" (getenv "PRETTYTEX_RUN")))'

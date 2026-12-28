@@ -14,6 +14,8 @@
 (require 'prettytex-org-appearance)
 
 (defconst prettytex-scale-sizes '(1000 5000 10000))
+(defvar prettytex-scale-paired nil
+  "Include a second script on every variable in the stress corpus.")
 
 (defun prettytex-scale-export (&optional body)
   (let ((org-export-use-babel nil)
@@ -43,7 +45,8 @@
               "#+latex_header: " header "\n#+latex_header: \\input{fields}\n"
               "* Codes\n:PROPERTIES:\n:CUSTOM_ID: codes\n:END:\n\n")
       (dotimes (i n)
-        (insert (format "Word \\(x_{%d}\\in\\Kbench\\) in the field.\n\n" i)))
+        (insert (format "Word \\(x_{%d}%s\\in\\Kbench\\) in the field.\n\n"
+                        i (if prettytex-scale-paired "^{(s)}" ""))))
       (insert "See section \\ref{codes} and [[https://example.org/codes][the table]].\n")
       (org-mode)
       (write-region nil nil "codes.org" nil 'silent)
