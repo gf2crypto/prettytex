@@ -236,12 +236,12 @@ jump directly to the proof.  Return with the usual xref history."
                       ((not (prettytex-latex--protected-p (car bounds)))))
             (goto-char (car bounds))
             (when (looking-at (rx "\\" (or "ref" "autoref" "cref" "eqref") (* space) "{"
-                                  (group (+ (or alnum (any ":._/, \t-")))) "}"))
+                                  (group (+ (or alnum (any ":._/', \t-")))) "}"))
               (let ((keys (match-string-no-properties 1)))
                 (if (not (string-search "," keys)) (string-trim keys)
                   (goto-char pos)
-                  (skip-chars-backward "[:alnum:]:._/-" (match-beginning 1))
-                  (when (looking-at (rx (+ (or alnum (any ":._/-")))))
+                  (skip-chars-backward "[:alnum:]:._/'-" (match-beginning 1))
+                  (when (looking-at (rx (+ (or alnum (any ":._/'-")))))
                     (match-string-no-properties 0))))))))))
 
 ;;;###autoload

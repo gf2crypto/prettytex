@@ -163,7 +163,7 @@
                   ((progn (goto-char (overlay-end owner))
                           (looking-at (rx (* (in " \t\n")) "\\caption{" (group (** 1 80
                                               (not (in "\\{}$%~#&_^\n")))) "}" (* (in " \t\n"))
-                                          (? "\\label{" (+ (or alnum (in ":._/-"))) "}" (* (in " \t\n")))))))
+                                          (? "\\label{" (+ (or alnum (in ":._/'-"))) "}" (* (in " \t\n")))))))
                   ((= close (match-end 0))))
         (list owner fraction (propertize (match-string-no-properties 1) 'face 'italic))))))
 

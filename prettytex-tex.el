@@ -42,7 +42,7 @@
     (or main last)))
 
 (defconst prettytex-tex-label-regexp
-  (rx "\\label" (* (any " \t\r\n")) "{" (group (+ (or alnum (any ":._/-")))) "}")
+  (rx "\\label" (* (any " \t\r\n")) "{" (group (+ (or alnum (any ":._/'-")))) "}")
   "A literal label whose key is captured in group 1.")
 
 (defconst prettytex--section-commands
@@ -56,7 +56,7 @@
       (unless (string-empty-p text) (list 'toc level text)))))
 
 (defconst prettytex-tex-line-label-regexp
-  (rx "\\nllabel" (* blank) "{" (group (+ (or alnum (any ":._/-")))) "}")
+  (rx "\\nllabel" (* blank) "{" (group (+ (or alnum (any ":._/'-")))) "}")
   "A literal algorithm2e line label with the same capture as a label.")
 
 (defconst prettytex-tex-declaration-regexp

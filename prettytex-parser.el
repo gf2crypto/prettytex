@@ -157,7 +157,8 @@
       (prettytex--vertical-annotation-p name)
       (cl-some (lambda (sizes) (member name sizes)) prettytex--delimiter-sizes)
       (member name '("operatorname" "text" "sample" "binom" "tbinom" "dbinom" "sqrt"
-                     "frac" "tfrac" "dfrac" "sfrac" "cfrac" "begin" "end" "\\" "hline" "vline" "cline" "multicolumn"
+                     "frac" "tfrac" "dfrac" "sfrac" "cfrac" "choose" "begin" "end" "\\" "hline" "vline" "cline" "multicolumn"
+                     "only" "uncover" "eqnmark" "eqnmarkbox" "tikzmarknode"
                      "mathpunct" "mathord" "mathbin" "mathrel" "mathopen" "mathclose" "mathinner" "stackrel" "rm" "pmod" "pod" "alert" "ensuremath"
                      "limits" "nolimits" "displaylimits" "liminf" "limsup" "xrightarrow" "xleftarrow"
                      "big" "Big" "bigg" "Bigg" "not" "!"
@@ -916,7 +917,10 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                                       (< (cl-decf (car prettytex--budget) columns) 0))
                               (fail))
                             (setq row (nconc row (make-list missing nil)))))
-                         (cases (when (or (not (car row)) (cddr row)) (fail 'cases-columns)))
+                         ;; A condition may continue below the previous
+                         ;; value.  Keep its empty first cell for alignment.
+                         (cases (when (or (cddr row) (not (or (car row) (and rows (cadr row)))))
+                                  (fail 'cases-columns)))
                          (grid
                           (unless columns (setq columns (length row)))
                           (unless (length= row columns) (fail)))
@@ -995,6 +999,36 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                      (setcar last (append (car last) '((symbol "□"))))))
                  (setq numbered-row-depth nil)
                  (list 'rows aligned (nreverse rows)))))
+           (marked (name depth)
+             ;; Without a current slide show all variants with visible
+             ;; boundaries.  Never evaluate a selector or a TikZ option.
+             (space)
+             (let (tag end)
+               (if (member name '("only" "uncover"))
+                   (progn
+                     (unless (eql i (string-match
+                                     (rx "<" (or "+" (seq (in "1-9") (* digit)))
+                                         (? "-" (? (seq (in "1-9") (* digit)))) ">") body i))
+                       (fail 'command name))
+                     (setq tag (match-string 0 body) i (match-end 0))
+                     ;; Pair conditional declarations within one sequence.
+                     (when (and (equal name "only") (at "{\\color{")
+                                (not (prettytex--lookup "color"))
+                                (not (prettytex--lookup "normalcolor")))
+                       (setq end (concat "\\only" tag "{\\normalcolor}"))
+                       (cl-incf i (length "{\\color"))
+                       (setq tag (concat tag "[" (color-name) "]"))
+                       (unless (eq (take) ?}) (fail))))
+                 (when (and (not (equal name "tikzmarknode")) (eq (peek) ?\[))
+                   (unless (eql i (string-match (rx "[" (+ (in "a-zA-Z0-9!-")) "]") body i))
+                     (fail 'command name))
+                   (setq tag (match-string 0 body) i (match-end 0)))
+                 (setq tag (concat tag "{" (literal-group (rx (+ (or alnum (in ":._/-"))))) "}")))
+               (space)
+               (unless (or end (eq (peek) ?{)) (fail 'command name))
+               (list 'marked (concat name tag)
+                     (if end (sequence-of (1+ depth) end) (argument (1+ depth))))))
+
            (command (depth)
              (let* ((start i)
                     (name (progn (if (letter (peek))
@@ -1039,7 +1073,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                    (list 'literal (make-string (max 1 (round (/ pt 2.0))) ? ))))
                 ((and (eql depth numbered-row-depth) (member name '("notag" "nonumber"))) '(metadata))
                 ((equal name "label")
-                 (literal-group (rx (+ (in "a-zA-Z0-9:._/-"))))
+                 (literal-group (rx (+ (in "a-zA-Z0-9:._/'-"))))
                  '(metadata))
                 ((equal name "mathop") (list 'mathop name (argument (1+ depth))))
                 ((member name '("pmb" "boxed"))
@@ -1051,6 +1085,8 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                                 "scriptscriptstyle" "small" "footnotesize" "scriptsize"
                                 "normalsize" "large" "Large"))
                  (list 'switch name))
+                ((member name '("only" "uncover" "eqnmark" "eqnmarkbox" "tikzmarknode"))
+                 (marked name depth))
                 ((equal name "alert")
                  ;; Beamer overlay specifications require a slide context.
                  (space)
@@ -1165,7 +1201,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                  (space)
                  (let ((node (atom-at (1+ depth))))
                    (unless (and (memq (car node) '(literal symbol))
-                                (member (cadr node) '("/" "|" "‖" "∣" "(" ")" "[" "]"
+                                (member (cadr node) '("/" "\\" "|" "‖" "∣" "(" ")" "[" "]"
                                                       "{" "}" "⟨" "⟩" "⌈" "⌉" "⌊" "⌋"))) (fail 'fence))
                    node))
                 ((equal name "not")
@@ -1186,7 +1222,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                      (list 'accent name base))))
                 ((and (equal name "left")
                       (eql i (string-match (rx (* blank) (or "\\{" "\\lbrace") (* blank)
-                                               "\\begin" (group "{aligned}")) body i)))
+                                               "\\begin" (group (or "{aligned}" "{split}"))) body i)))
                  ;; Treat the braced alignment as one atom, including after
                  ;; a prefix such as S=.  Preserve its alignment points.
                  (setq i (match-beginning 1))
@@ -1262,7 +1298,8 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                       ;; Dropping the braces of {a+b}^2 would change the base.
                       (let* ((outer (and (zerop depth)
                                          (string-blank-p (substring body 0 (1- i)))))
-                             (nodes (sequence-of (1+ depth) ?})))
+                             (nodes (sequence-of (1+ depth) ?}))
+                             (next (let ((j i)) (space) (prog1 (peek) (setq i j)))))
                         (cond ((null (cdr nodes)) (car nodes))
                               ((and (equal (car nodes) '(symbol "←"))
                                     (let ((rest (if (eq (caadr nodes) 'tight)
@@ -1271,6 +1308,16 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                                            (equal (nth 2 (car rest)) '((symbol "$")))))) '(sample "←$"))
                               ((and outer (string-blank-p (substring body i)))
                                (list 'group "" nodes))
+                              ;; A redundant group around a scripted atom
+                              ;; must not acquire another script by accident.
+                              ((and (not (memq next '(?^ ?_)))
+                                    (memq (caar nodes) '(variable literal symbol alphabet group))
+                                    (cl-every (lambda (item) (eq (car item) 'script)) (cdr nodes)))
+                               (list 'group "" nodes))
+                              ((and (memq next '(?^ ?_))
+                                    (cl-every (lambda (item) (eq (car item) 'variable)) nodes))
+                               ;; The power applies to the whole product.
+                               (list 'group "" (append '((literal "(")) nodes '((literal ")")))))
                               (t (fail 'compound-group)))))
                      ((and (= c ?#) parameters)
                       (let ((index (- (take) ?1)))
@@ -1282,7 +1329,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                      (t (list 'literal (string c))))))
            (sequence-of (depth grouped &optional allow-empty carry)
              (when (> depth 24) (fail))
-             (let ((pairs (car carry)) (switches 0) nodes scripts tight)
+             (let ((pairs (car carry)) (switches 0) nodes scripts tight numerator)
                (space)
                ;; The legacy font switch is scoped to a braced text label.
                (when (and (eq grouped ?}) (eq (peek) ?\\)
@@ -1291,6 +1338,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                  (push (list 'operator (match-string 1 body)) nodes)
                  (setq i (1- (match-end 0))))
                (while (and (peek) (not (eq (peek) grouped))
+                           (not (and (stringp grouped) (at grouped)))
                            (not (and (eq grouped 'tabular-math) (at "\\)")))
                            (not (and (eq grouped 'stack-line)
                                      (or (eq (peek) ?}) (at "\\\\") (at "\\end{"))))
@@ -1298,6 +1346,11 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                                      (or (eq (peek) ?&) (at "\\\\") (at "\\end{")
                                          (at "\\CodeAfter") (vline-p)))))
                  (cond
+                  ;; TeX's infix form splits this entire braced group.
+                  ((and (eq grouped ?}) (rule-p "\\choose"))
+                   (when (or numerator (not nodes) pairs (> switches 0)) (fail))
+                   (setq numerator (nreverse nodes) nodes nil scripts nil)
+                   (cl-incf i (length "\\choose")))
                   ((and (at "{}")
                         (or (and (eq grouped 'cell)
                                  (or (cl-every #'prettytex--spacing-node-p nodes)
@@ -1395,8 +1448,14 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                  (when pairs (fail 'fence)))
                (when (and (eq grouped 'tabular-math) (null nodes)) (fail))
                (unless (memq grouped '(cell stack-line tabular-math))
-                 (when grouped (unless (eq (take) grouped) (fail)))
+                 (cond ((stringp grouped)
+                        (unless (at grouped) (fail 'command "only"))
+                        (cl-incf i (length grouped)))
+                       (grouped (unless (eq (take) grouped) (fail))))
                  (unless (or nodes allow-empty) (fail)))
+               (when numerator
+                 (when (or (null nodes) (> switches 0)) (fail))
+                 (setq nodes (list (list 'binomial "binom" numerator (nreverse nodes)))))
                (if (zerop switches) (nreverse nodes)
                  ;; Declarations apply through the end of this group or cell.
                  (let (out)

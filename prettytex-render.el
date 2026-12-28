@@ -173,6 +173,7 @@ Nil preserves the source to distinguish mathscr from mathcal."
          (special (cl-position char (nth 4 spec))))
     (cond (special (aref (nth 3 spec) special))
           ((prettytex-inline--sign char))
+          ((eq char ?⋆) char)
           ;; Preserve the looped shape of \ell, distinct from bold italic l.
           ((and (eq char ?ℓ) (member alphabet '("boldsymbol" "symbfit"))) ?𝓵)
           ((and spec (<= ?A char ?Z)) (+ (nth 1 spec) (- char ?A)))
@@ -2067,6 +2068,14 @@ With nil, preserve the native structure of TREE."
                        (add-face-text-property 0 (length s) (prettytex--style-face value) nil s)
                        (if (and (not graphical) (equal value "boxed")) (concat "⟦" s "⟧") s)))
                     ('group (draw children depth offset alphabet))
+                    ('marked
+                     (let ((text (draw children depth offset alphabet t))
+                           (start (draw (list (list 'operator (concat value "⟦") 'text)) depth offset nil))
+                           (end (draw '((operator "⟧" text)) depth offset nil)))
+                       (prettytex--require-visible text)
+                       (add-face-text-property 0 (length start) 'shadow nil start)
+                       (add-face-text-property 0 (length end) 'shadow nil end)
+                       (concat start text end)))
                     ('alert
                      (let ((text (draw children depth offset alphabet)))
                        (add-face-text-property 0 (length text) 'prettytex-alert-face nil text)
@@ -2081,7 +2090,13 @@ With nil, preserve the native structure of TREE."
                          (draw seq (if label (1+ depth) depth) offset nil (not adjacent) spaced))
                        (and inline (not value)) display #'wide)
                       graphical))
-                    ('grid (throw 'unsupported nil))
+                    ('grid
+                     (let ((fences (assoc value prettytex--grid-fences)))
+                       (unless (and (> depth 0) fences (nth 3 fences)
+                                    (null (nth 3 node)) (null alphabet))
+                         (throw 'unsupported nil))
+                       (prettytex--compact-grid
+                        children fences (lambda (cell) (draw cell depth offset nil t)))))
                     ('rows
                      (prettytex--join-rows
                       (mapcar (lambda (row)

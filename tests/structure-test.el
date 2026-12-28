@@ -2042,6 +2042,19 @@
       (should-not (member "" (prettytex-test-markup 'label)))
       (should-not (prettytex-test-markup 'ref)))))
 
+(ert-deftest prettytex-stage51-apostrophe-in-equation-key ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\n\\begin{document}\n"
+              "\\begin{equation}x=1\\label{eq:x'}\\end{equation}\n"
+              "See \\eqref{eq:x'}.\n\\end{document}\n"))
+    (prettytex-test--write "main.aux" "\\newlabel{eq:x}{{1}{1}}\n\\newlabel{eq:x'}{{2}{1}}\n")
+    (with-current-buffer (prettytex-test--open "main.tex")
+      (jit-lock-fontify-now)
+      (prettytex-latex-appearance-mode 1)
+      (should (equal (prettytex-test-equation-tags) '("(2)")))
+      (should (equal (prettytex-test-markup 'eqref) '("(2)"))))))
+
 (ert-deftest prettytex-structure-equation-number-lifecycle ()
   (prettytex-test-project
     (prettytex-test--write "main.tex"
@@ -2678,6 +2691,25 @@
     (when ov
       (substring-no-properties
        (concat (overlay-get ov 'before-string) (overlay-get ov 'display))))))
+
+(ert-deftest prettytex-stage51-org-variants-and-then ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "Intro.\n\n\\[\\only<1>{\\alpha}\\only<2>{\\beta}\\]\n\n"
+            "\\begin{pchstack}\n\\procedure{A}{\\pcif x=1 \\pcthen \\text{stop} \\\\\n"
+            "\\pcif x=2 \\pcthen \\pcreturn 0}\n\\end{pchstack}\n")
+    (goto-char 1)
+    (setq-local prettytex-org-math-only nil)
+    (let* ((prettytex-time-budget nil) (org-export-use-babel nil)
+           (source (buffer-string)) (before (org-export-as 'latex nil nil t))
+           (prettytex-block-language 'en))
+      (prettytex-set-display 'pretty)
+      (let ((shown (prettytex-test-pseudocode "pchstack")))
+        (should (string-search "then stop" shown))
+        (should (string-search "then return 0" shown)))
+      (should (member "only<1>⟦α⟧only<2>⟦β⟧" (prettytex-test-math)))
+      (should (equal source (buffer-string)))
+      (should (equal before (org-export-as 'latex nil nil t))))))
 
 (ert-deftest prettytex-structure-algorithm-org ()
   (require 'ox-latex)

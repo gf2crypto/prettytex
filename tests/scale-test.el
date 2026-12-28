@@ -9,7 +9,7 @@
     (let ((prettytex--auto-rules (make-hash-table :test #'equal)))
       (puthash "privateName" '(macro 0 "\\undefinedInner" nil) prettytex--auto-rules)
       (dolist (item '(("\\privateName+\\uncover" macro-command)
-                      ("\\only<2>{x}" slide-overlay)
+                      ("\\only<handout:2>{x}" slide-overlay)
                       ("\\operatorname{\\unknown}" operator-body)
                       ("\\undefinedOuter" unknown-command)
                       ("\\left(x" fence)))

@@ -27,7 +27,7 @@ Leave custom local patterns and unfamiliar RefTeX versions alone."
       (setq prettytex--reftex-format
             (concat (string-remove-suffix tail reftex-find-reference-format)
                     (rx "{" (* space)
-                        (* (seq (+ (or alnum (any ":._/-"))) (* space) "," (* space))))
+                        (* (seq (+ (or alnum (any ":._/'-"))) (* space) "," (* space))))
                     "\\(%s\\)" (rx (* space) (any ",}"))))
       (setq-local reftex-find-reference-format prettytex--reftex-format)))))
 

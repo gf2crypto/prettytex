@@ -923,6 +923,44 @@
                  "\\not\\alpha" "\\not\\unknown" "\\!" "\\binom{\\bad}{k}"))
     (should-not (prettytex-test-draw bad))))
 
+(ert-deftest prettytex-stage51-math-groups ()
+  (dolist (pair '(("p+{x_i}" . "p+x_{i}")
+                  ("{xy}^2" . "(xy)^{2}")
+                  ("\\mathcal{A^\\star}" . "𝒜^{⋆}")
+                  ("A\\Big\\backslash B" . "A\\B")
+                  ("{{n}\\choose{k}}" . "binom(n, k)")
+                  ("x_{\\begin{pmatrix}a&b\\\\c&d\\end{pmatrix}}" . "x_{(a, b; c, d)}")))
+    (should (equal (prettytex-test-draw (car pair)) (cdr pair))))
+  (should (equal (prettytex-test-draw "{a+b\\choose k}")
+                 (prettytex-test-draw "\\binom{a+b}{k}")))
+  (dolist (body '("{a+b}^2" "{{a+b}}^2" "{x_i}^2" "{n\\choose}" "{\\choose k}"
+                  "{n\\choose k\\choose j}" "n\\choose k" "{a\\chooseMore b}"
+                  "\\left\\{x\\right)" "x%y" "\\mathbb(x)"))
+    (should-not (prettytex-test-draw body))))
+
+(ert-deftest prettytex-stage51-aligned-continuations ()
+  (let ((rows "x&=&1\\\\y&=&2"))
+    (should (equal (prettytex-test-draw (concat "\\left\\{\\begin{split}" rows "\\end{split}\\right."))
+                   (prettytex-test-draw (concat "\\left\\{\\begin{aligned}" rows "\\end{aligned}\\right.")))))
+  (let ((shown (prettytex-test-draw "\\begin{cases}a&x\\\\&y\\end{cases}")))
+    (should (string-match-p "a +x\n.*\n⎩ +y" shown)))
+  (dolist (bad '("&y" "a&x\\\\&y&z" "a&x\\\\&"))
+    (should-not (prettytex-test-draw (concat "\\begin{cases}" bad "\\end{cases}")))))
+
+(ert-deftest prettytex-stage51-math-variants ()
+  (dolist (pair '(("\\only<1>{x}\\only<2->{\\alpha}" . "only<1>⟦x⟧only<2->⟦α⟧")
+                  ("\\uncover<+->{\\beta}" . "uncover<+->⟦β⟧")
+                  ("\\only<2>{\\color{red}}x\\only<2>{\\normalcolor}y" . "only<2>[red]⟦x⟧y")
+                  ("\\only<2-4>{\\eqnmarkbox[red]{node-1}{x_i}}"
+                   . "only<2-4>⟦eqnmarkbox[red]{node-1}⟦x_{i}⟧⟧")
+                  ("\\eqnmark{a}{\\alpha}\\tikzmarknode{b}{y}" . "eqnmark{a}⟦α⟧tikzmarknode{b}⟦y⟧")))
+    (should (equal (prettytex-test-draw (car pair)) (cdr pair))))
+  (dolist (bad '("\\only<handout:2>{x}" "\\only<1>{}" "\\only<2>{\\unknown}"
+                 "\\only<2>{\\color{red}}x" "\\only<2>{\\color{red}}x\\only<3>{\\normalcolor}"
+                 "\\uncover<+->{x" "\\begin{aligned}x&=1\\\\\\only<2>{&=y}\\end{aligned}"
+                 "\\eqnmark[\\custom]{a}{x}" "\\tikzmarknode{\\name}{x}" "\\eqnmarkbox{x}"))
+    (should-not (prettytex-test-draw bad))))
+
 (ert-deftest prettytex-indexed-roots ()
   (dolist (entry '(("\\sqrt[3]{x}+\\sqrt[4]y" . "∛x+∜y")
                    ("\\sqrt[n]{x}+2\\sqrt[n]{x}" . "ⁿ√x+2√[n]x")
