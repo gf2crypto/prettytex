@@ -540,7 +540,10 @@ meets at an alignment point.  Missing trailing cells take no space."
            (if (and pair (not (and (length= result 1) (eq (caar result) 'grid)
                                     (not (string-search "." (car pair)))
                                     (member (cadar result) '("matrix" "array"))))
-                    (prettytex--needs-stack-p (reverse result) level))
+                    (if (eq level 'inline)
+                        (and (member (car pair) '("()" "[]" "||" "‖‖"))
+                             (or (assq 'fraction result) (assq 'fenced result)))
+                      (prettytex--needs-stack-p (reverse result) level)))
                (setq result (cons (list 'fenced pair (nreverse result)) (cdr outer)))
              (setq result (cons node (nconc result (cons open (cdr outer))))))))
         (_ (push node result))))
@@ -1591,9 +1594,18 @@ on the text baseline and join the bar to the top of RADICAL."
          (split (+ 1 (length sign) (length top)))
          (glyphs (font-get-glyphs font 0 (length chars) chars)))
     (when (cl-every (lambda (g) (and g (> (aref g 4) 0))) glyphs)
-      (prettytex--inline-rule
-       (aref glyphs 0) height (if sign [] (substring glyphs 1 split))
-       (substring glyphs split) (and sign (aref glyphs 1))))))
+      (let* ((stroke (aref glyphs 0)) (gap (max 1 (round (* 0.075 height))))
+             (above (if sign [] (substring glyphs 1 split)))
+             (below (substring glyphs split))
+             (rules (prettytex--inline-rule stroke height above below (and sign (aref glyphs 1)))))
+        (when rules
+          (cons rules
+                (unless sign
+                  (cl-flet ((extent (row)
+                              (+ gap (cl-loop for g across row maximize (aref g 7))
+                                 (cl-loop for g across row maximize (aref g 8)))))
+                    (cons (+ (aref stroke 7) (extent above))
+                          (- (+ (aref stroke 8) (extent below))))))))))))
 
 (defun prettytex--inline-stack (text upper lower &optional sign)
   "Fit a horizontal fraction or a simple radical into TEXT on one line.
@@ -1615,17 +1627,18 @@ Return nil to keep the original rendering if the font cannot fit it."
                     (family (font-get font :family))
                     (info (font-info font))
                     ((> (aref info 3) 0))
-                    (rules (if compound
-                               (prettytex-inline--ratio upper lower font (aref info 3))
-                             (prettytex--inline-flat-rules font (aref info 3) top bottom sign))))
+                    (layout (if compound
+                                (prettytex-inline--ratio upper lower font (aref info 3))
+                              (prettytex--inline-flat-rules font (aref info 3) top bottom sign))))
           (let ((s (substring-no-properties text)))
             (add-text-properties 0 (length s)
                                  (list 'face (cons (list :family (format "%s" family)) face)
-                                       'prettytex-inline-stack (if sign 'root 'fraction)) s)
+                                       'prettytex-inline-stack (if sign 'root 'fraction)
+                                       'prettytex-inline-bounds (cdr layout)) s)
             ;; Keep one property interval.  Concatenating a composition with
             ;; internal property changes can split it into invalid pieces.
             ;; Its own stroke leaves the row overline free for an outer root.
-            (compose-string s 0 (length s) rules)))))))
+            (compose-string s 0 (length s) (car layout))))))))
 
 (defun prettytex--render (tree &optional graphical context)
   "Render TREE with raised scripts when GRAPHICAL.
@@ -1645,9 +1658,14 @@ With nil, preserve the native structure of TREE."
                 (prettytex--needs-stack-p tree 0))
        (setq tree (list (list 'grid-expression nil tree))))
      (cl-labels
-        ((wrap (text depth offset)
-           (concat (draw '((literal "(")) depth offset nil) text
-                   (draw '((literal ")")) depth offset nil)))
+        ((enclose (spec text depth offset)
+           (or (and inline-bars (zerop depth)
+                    (prettytex-inline--enclose spec text prettytex-scale))
+               (concat (draw (list (list 'literal (substring (car spec) 0 1))) depth offset nil)
+                       text
+                       (draw (list (list 'literal (substring (car spec) 1))) depth offset nil))))
+         (wrap (text depth offset)
+           (enclose (assoc "()" prettytex--display-fences) text depth offset))
          (term (nodes depth offset)
            (let ((text (draw nodes depth offset nil (and (length= nodes 1) (eq (caar nodes) 'fraction)))))
              (if (prettytex--fraction-atomic-p nodes text) text
@@ -1680,21 +1698,30 @@ With nil, preserve the native structure of TREE."
            (draw (nth 2 node) (1+ depth)
                  (prettytex--script-offset (cadr node) depth size offset) alphabet t))
          (draw (nodes depth offset alphabet &optional independent spaced aligned)
-           (let* ((nodes (if (and (not spaced) (or aligned (cdr nodes)))
+           (let* ((nodes (if (and inline-bars (zerop depth) (not in-fraction)
+                                  (eq prettytex-fraction-style 'compact)
+                                  (cdr nodes) (assq 'fraction nodes))
+                             (prettytex--group-fences nodes 'inline)
+                           nodes))
+                  (nodes (if (and (not spaced) (or aligned (cdr nodes)))
                              (prettytex--space-list nodes (> depth 0) aligned)
                            nodes))
-                  (tail nodes) previous consumed
+                  (tail nodes) previous consumed fence-top
                   (size (prettytex--script-size depth)))
              (mapconcat
               (lambda (node)
                 (unless (memq (car node) '(gap tight))
                   (when (< (cl-decf remaining) 0) (throw 'unsupported nil)))
                 (let ((kind (car node)) (value (cadr node)) (children (nth 2 node))
-                      (before previous))
-                  (setq tail (cdr tail))
+                      (before previous) (previous-top fence-top))
+                  (setq tail (cdr tail) fence-top nil)
                   (unless (memq kind '(gap tight)) (setq previous node))
                   (pcase kind
                     ('tight "")
+                    ('fenced
+                     (let ((s (enclose value (draw children depth offset alphabet t) depth offset)))
+                       (setq fence-top (car (get-text-property 0 'prettytex-inline-bounds s)))
+                       s))
                     ('mathop (draw children depth offset alphabet))
                     ('style
                      (let ((s (draw children depth offset alphabet)))
@@ -1822,7 +1849,9 @@ With nil, preserve the native structure of TREE."
                                 (prettytex--fraction-boundary-p
                                  (if (memq (caar tail) '(gap tight)) (cadr tail) (car tail)) nil))
                            ratio
-                         (wrap ratio depth offset))))
+                         (let ((s (wrap ratio depth offset)))
+                           (setq fence-top (car (get-text-property 0 'prettytex-inline-bounds s)))
+                           s))))
                     ('binomial
                      ;; Use an explicit function name.  Protect commas inside
                      ;; either argument from becoming extra argument separators.
@@ -1890,6 +1919,8 @@ With nil, preserve the native structure of TREE."
                              (setq consumed t)
                              (or (prettytex--pair-scripts inner other (eq value ?_))
                                  (concat inner other))))
+                          ((and previous-top (eq value ?^))
+                           (prettytex-inline--raise-power inner previous-top))
                           (t inner)))))
                     (_
                      (let* ((roman (member alphabet '("mathrm" "symup")))

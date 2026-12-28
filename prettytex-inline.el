@@ -167,7 +167,7 @@ Emacs truncates offsets in units of 1/256 of the font height."
     (vconcat (nreverse rules))))
 
 (defun prettytex-inline--ratio (upper lower font height)
-  "Measure a scripted or nested ratio, returning nil for a linear fallback."
+  "Return (RULES TOP . BOTTOM) for a ratio, or nil for a linear fallback."
   (catch 'no-fit
     (let ((stroke (aref (font-get-glyphs font 0 1 "⎯") 0)))
       (when stroke
@@ -178,7 +178,88 @@ Emacs truncates offsets in units of 1/256 of the font height."
           (when (and (<= (length (prettytex-inline--box-entries box)) 64)
                      (<= (- (prettytex-inline--box-top box) (prettytex-inline--box-bottom box))
                          (* 4 height)))
-            (prettytex-inline--rules box height)))))))
+            (cons (prettytex-inline--rules box height)
+                  (cons (prettytex-inline--box-top box) (prettytex-inline--box-bottom box)))))))))
+
+(defun prettytex-inline--bounds (text)
+  "Return the highest and lowest measured edges of TEXT."
+  (let ((pos 0) top bottom)
+    (while (< pos (length text))
+      (when-let* ((bounds (get-text-property pos 'prettytex-inline-bounds text)))
+        (setq top (max (or top 0) (car bounds))
+              bottom (min (or bottom 0) (cdr bounds))))
+      (setq pos (next-single-property-change pos 'prettytex-inline-bounds text (length text))))
+    (when top (cons top bottom))))
+
+(defun prettytex-inline--side (char pieces face bounds)
+  "Fit the top and bottom of PIECES around BOUNDS for delimiter CHAR.
+Keep a blank at the text baseline.  Additional blank anchors let the
+joint move towards the numerator or denominator of an asymmetric ratio."
+  (let* ((chars (string ?\s (aref pieces 0) (aref pieces (1- (length pieces)))))
+         (span (- (car bounds) (cdr bounds))))
+    (cl-labels
+        ((measure (style)
+           (when-let* ((font (font-at 0 nil (propertize "𝑥" 'face style)))
+                       (family (font-get font :family))
+                       (info (font-info font))
+                       (glyphs (font-get-glyphs font 0 3 chars))
+                       ((cl-every (lambda (g) (and g (> (aref g 4) 0))) glyphs)))
+             (list (format "%s" family) (aref info 3) glyphs)))
+         (height (g) (+ (aref g 7) (aref g 8))))
+      (when-let* ((probe (measure face))
+                  (sample (nth 2 probe))
+                  (unit (+ (height (aref sample 1)) (height (aref sample 2))))
+                  ((> unit 0))
+                  (factor (/ (+ span 3.0) unit))
+                  (style (cons (list :height factor) face))
+                  (actual (measure style))
+                  (h (nth 1 actual))
+                  (glyphs (nth 2 actual))
+                  (space (aref glyphs 0)) (upper (aref glyphs 1)) (lower (aref glyphs 2))
+                  (width (aref upper 4))
+                  ((and (>= h 4) (= width (aref lower 4)) (>= width (aref space 4))
+                        (>= (+ (height upper) (height lower)) span))))
+        (let* ((y1 (- (car bounds) (aref upper 7)))
+               (y2 (+ (cdr bounds) (aref lower 8)))
+               (seam (- (car bounds) (height upper)))
+               (step (max 1 (/ h 3)))
+               (entries (list (list space 0 0))))
+          (cl-loop for distance from step below (abs seam) by step
+                   do (push (list space 0 (if (< seam 0) (- distance) distance)) entries))
+          (push (list upper 0 y1) entries)
+          (push (list lower 0 y2) entries)
+          (let ((rules (prettytex-inline--rules (prettytex-inline--box width (nreverse entries)) h))
+                (s (propertize (string char) 'face (cons (list :family (car actual)) style)
+                               'prettytex-inline-bounds bounds 'prettytex-inline-fence t)))
+            (compose-string s 0 1 rules)))))))
+
+(defun prettytex-inline--enclose (spec text scale)
+  "Return TEXT between two matching measured sides of SPEC, or nil."
+  (when-let* ((bounds (prettytex-inline--bounds text))
+              (pair (car spec))
+              ((member pair '("()" "[]" "||" "‖‖"))))
+    (catch 'no-fit
+      (let ((face (list (list :height (float scale)) 'prettytex-symbol-face))
+            (edges (cons (+ 2 (car bounds)) (- (cdr bounds) 2))))
+        (when-let* ((left (prettytex-inline--side (aref pair 0) (nth 1 spec) face edges))
+                    (right (prettytex-inline--side (aref pair 1) (nth 2 spec) face edges)))
+          (concat left text right))))))
+
+(defun prettytex-inline--raise-power (text top)
+  "Align a simple power TEXT with the upper end TOP of a tall fence."
+  (when-let* ((top) ((> (length text) 0))
+              (display (get-text-property 0 'display text))
+              ((eq (car-safe display) 'raise))
+              ;; Each atom of 1/2 has a separately allocated raise spec.
+              ((cl-loop for i from 1 below (length text)
+                        always (equal display (get-text-property i 'display text))))
+              (font (font-at 0 nil text))
+              (info (font-info font))
+              ((> (aref info 3) 0)))
+    (let ((rise (/ (- top (* 0.8 (aref info 8))) (aref info 3))))
+      (when (> rise (cadr display))
+        (put-text-property 0 (length text) 'display (list 'raise rise) text))))
+  text)
 
 (provide 'prettytex-inline)
 ;;; prettytex-inline.el ends here

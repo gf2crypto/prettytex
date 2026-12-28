@@ -212,7 +212,7 @@
   (cl-letf (((symbol-function 'font-get-glyphs) #'prettytex-test-inline-glyphs))
     (cl-flet ((bars (source)
                 (let* ((node (car (prettytex--parse source)))
-                       (rules (prettytex-inline--ratio (nth 2 node) (nth 3 node) t 23)))
+                       (rules (car (prettytex-inline--ratio (nth 2 node) (nth 3 node) t 23))))
                   (and rules (cl-count ?⎯ rules)))))
       (should (< (bars "\\frac12") (bars "\\frac{1}{1+\\frac{1}{n}}")))
       (should (equal (bars "\\frac{1}{1+\\frac{1}{n}}")
