@@ -2,6 +2,7 @@
 
 ;;; Code:
 (require 'prettytex-parser)
+(require 'prettytex-inline)
 (require 'prettytex-table)
 (require 'color)
 
@@ -1584,37 +1585,45 @@ on the text baseline and join the bar to the top of RADICAL."
         (row below (cadr lengths) nil)
         (vconcat (nreverse rules))))))
 
+(defun prettytex--inline-flat-rules (font height top bottom sign)
+  "Measure the two simple rows TOP and BOTTOM or the radical SIGN."
+  (let* ((chars (concat "⎯" sign top bottom))
+         (split (+ 1 (length sign) (length top)))
+         (glyphs (font-get-glyphs font 0 (length chars) chars)))
+    (when (cl-every (lambda (g) (and g (> (aref g 4) 0))) glyphs)
+      (prettytex--inline-rule
+       (aref glyphs 0) height (if sign [] (substring glyphs 1 split))
+       (substring glyphs split) (and sign (aref glyphs 1))))))
+
 (defun prettytex--inline-stack (text upper lower &optional sign)
   "Fit a horizontal fraction or a simple radical into TEXT on one line.
 UPPER and LOWER are parsed operands.  SIGN is a single radical glyph.
 Return nil to keep the original rendering if the font cannot fit it."
-  (when-let* ((top (if sign "" (prettytex--inline-chars upper)))
-              (bottom (prettytex--inline-chars lower sign)))
-    (when (eq prettytex--metric-candidate 'check)
-      (setq prettytex--metric-candidate 'found))
-    (let* ((scale (* prettytex-scale (if sign 1.0 (prettytex--script-size 1))))
-           (face (append (list (list :height (float scale)))
-                         (unless sign '(prettytex-script-face)) '(prettytex-symbol-face)))
-           (chars (concat "⎯" sign top bottom))
-           (split (+ 1 (length sign) (length top))))
-      ;; A code font may have the extender but lack mathematical italics.
-      (when-let* ((font (font-at 0 nil (propertize "𝑥" 'face face)))
-                  (family (font-get font :family))
-                  (info (font-info font))
-                  ((> (aref info 3) 0))
-                  (glyphs (font-get-glyphs font 0 (length chars) chars))
-                  ((cl-every (lambda (g) (and g (> (aref g 4) 0))) glyphs))
-                  (rules (prettytex--inline-rule
-                          (aref glyphs 0) (aref info 3) (if sign [] (substring glyphs 1 split))
-                          (substring glyphs split) (and sign (aref glyphs 1)))))
-        (let ((s (substring-no-properties text)))
-          (add-text-properties 0 (length s)
-                               (list 'face (cons (list :family (format "%s" family)) face)
-                                     'prettytex-inline-stack (if sign 'root 'fraction)) s)
-          ;; Keep one property interval.  Concatenating a composition with
-          ;; internal property changes can split it into invalid pieces.
-          ;; Its own stroke leaves the row overline free for an outer root.
-          (compose-string s 0 (length s) rules))))))
+  (let* ((scripted (and (not sign) (or (assq 'script upper) (assq 'script lower))))
+         (top (unless (or scripted sign) (prettytex--inline-chars upper)))
+         (bottom (unless scripted (prettytex--inline-chars lower sign))))
+    (when (or scripted (and (or sign top) bottom))
+      (when (eq prettytex--metric-candidate 'check)
+        (setq prettytex--metric-candidate 'found))
+      (let* ((scale (* prettytex-scale (if sign 1.0 (prettytex--script-size 1))))
+             (face (append (list (list :height (float scale)))
+                           (unless sign '(prettytex-script-face)) '(prettytex-symbol-face))))
+        ;; A code font may have the extender but lack mathematical italics.
+        (when-let* ((font (font-at 0 nil (propertize "𝑥" 'face face)))
+                    (family (font-get font :family))
+                    (info (font-info font))
+                    ((> (aref info 3) 0))
+                    (rules (if scripted
+                               (prettytex-inline--ratio upper lower font (aref info 3))
+                             (prettytex--inline-flat-rules font (aref info 3) top bottom sign))))
+          (let ((s (substring-no-properties text)))
+            (add-text-properties 0 (length s)
+                                 (list 'face (cons (list :family (format "%s" family)) face)
+                                       'prettytex-inline-stack (if sign 'root 'fraction)) s)
+            ;; Keep one property interval.  Concatenating a composition with
+            ;; internal property changes can split it into invalid pieces.
+            ;; Its own stroke leaves the row overline free for an outer root.
+            (compose-string s 0 (length s) rules)))))))
 
 (defun prettytex--render (tree &optional graphical context)
   "Render TREE with raised scripts when GRAPHICAL.

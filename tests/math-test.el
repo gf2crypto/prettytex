@@ -182,6 +182,32 @@
     (let ((prettytex-fraction-style nil))
       (should-not (prettytex--render tree t t)))))
 
+(defun prettytex-test-inline-glyphs (_font from to chars)
+  "Synthetic metrics with a descender, a small digit and an extender."
+  (vconcat
+   (cl-loop for c across (substring chars from to)
+            collect (pcase c
+                      (?⎯ [0 0 9135 1 6 -1 7 6 -4 nil])
+                      (?𝑗 [0 0 119895 2 8 -1 8 13 5 nil])
+                      (?² [0 0 178 3 7 0 8 15 -4 nil])
+                      (_ (vector 0 0 c 4 9 0 9 12 0 nil))))))
+
+(ert-deftest prettytex-inline-levels-script-order ()
+  (cl-letf (((symbol-function 'font-get-glyphs) #'prettytex-test-inline-glyphs))
+    (let* ((lo (prettytex-inline--operand (prettytex--parse "x_j^2") t 23))
+           (hi (prettytex-inline--operand (prettytex--parse "x^2_j") t 23))
+           (entries (prettytex-inline--box-entries lo)))
+      (should (equal lo hi))
+      (should (= (nth 1 (nth 1 entries)) (nth 1 (nth 2 entries))))
+      (should (< (nth 2 (nth 1 entries)) 0 (nth 2 (nth 2 entries))))
+      (should (< (+ 13 (nth 2 (nth 1 entries))) (+ 4 (nth 2 (nth 2 entries)))))
+      (dolist (body '("\\frac{x_i^2}{2n}" "\\frac{a}{b^2}" "\\frac{x_i^2+y_i^2}{n-1}"))
+        (let ((node (car (prettytex--parse body))))
+          (should (prettytex-inline--ratio (nth 2 node) (nth 3 node) t 23))))
+      (should-not (prettytex-inline--ratio (prettytex--parse "x^{2^m}") '((literal "2")) t 23))
+      (let ((prettytex-paired-scripts nil))
+        (should-not (prettytex-inline--ratio (prettytex--parse "x_i^2") '((literal "2")) t 23))))))
+
 (ert-deftest prettytex-simple-fraction-styles ()
   (let ((prettytex-fraction-style 'linear))
     (dolist (pair '(("\\tfrac18" . "1/8") ("\\dfrac{25}{100}" . "25/100")
