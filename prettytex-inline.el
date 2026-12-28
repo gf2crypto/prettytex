@@ -166,6 +166,43 @@ Emacs truncates offsets in units of 1/256 of the font height."
               bottom (min bottom (- y d)))))
     (vconcat (nreverse rules))))
 
+(defun prettytex-inline--overline (text)
+  "Attach a bar to the ink of a short uniform TEXT, including a shifted script."
+  (catch 'no-fit
+    (when-let* (((<= 1 (length text) 12))
+                ((string-match-p (rx bos (+ alnum) eos) text))
+                ((not (text-property-not-all 0 (length text) 'composition nil text)))
+                ((cl-loop for i from 1 below (length text)
+                          always (and (equal (get-text-property i 'face text)
+                                             (get-text-property 0 'face text))
+                                      (equal (get-text-property i 'display text)
+                                             (get-text-property 0 'display text)))))
+                (font (font-at 0 nil text))
+                (info (font-info font))
+                (height (aref info 3))
+                ((> height 0))
+                (base (prettytex-inline--run font text))
+                (width (prettytex-inline--box-width base))
+                (bar (cl-find-if (lambda (g) (and g (<= 2 (aref g 4) (+ width 3))))
+                                 (font-get-glyphs font 0 2 "‾¯")))
+                (advance (aref bar 4))
+                (span (- (aref bar 6) (aref bar 5)))
+                ((> span 1)))
+      (let* ((gap (max 1 (round (* 0.075 height))))
+             (top (+ (prettytex-inline--box-top base) gap))
+             (last (max 0 (- width advance)))
+             (step (min (1- span) advance))
+             (segments (cl-loop for x from 0 below last by step collect x))
+             (entries (mapcar (lambda (x) (list bar x (+ top (aref bar 8))))
+                              (append segments (list last))))
+             (box (prettytex-inline--box width (append (prettytex-inline--box-entries base)
+                                                       entries))))
+        ;; Distinct but equal raise lists interrupt a multi-letter composition.
+        (set-text-properties 0 (length text) (text-properties-at 0 text) text)
+        (compose-string text 0 (length text) (prettytex-inline--rules box height))
+        (put-text-property 0 (length text) 'prettytex-bar t text)
+        text))))
+
 (defun prettytex-inline--ratio (upper lower font height)
   "Return (RULES TOP . BOTTOM) for a ratio, or nil for a linear fallback."
   (catch 'no-fit

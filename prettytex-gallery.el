@@ -41,7 +41,8 @@
     ("operators" "Знак и имя оператора" "u\\operatorname{\\circ}v\\quad x\\operatorname{\\scriptstyle{\\mathsf{AND}}}y")
     ("inclusion" "Отрицание включения" "A\\nsubseteq B\\qquad C\\nsupseteq D")
     ("product" "Пределы произведения" "\\prod_{k=1}^{m} a_k" display)
-    ("integrals" "Пределы интеграла" "\\int_a^b f(x)\\,dx\\quad\\int\\limits_a^b f(x)\\,dx" display))
+    ("integrals" "Пределы интеграла" "\\int_a^b f(x)\\,dx\\quad\\int\\limits_a^b f(x)\\,dx" display)
+    ("overline" "Черта в индексе" "1_{\\overline{T}}+1_T=1\\quad X^{\\overline{T}}\\quad 1_{\\overline{XY}}"))
   "Reference names, captions, literal bodies and optional display context.")
 
 (defface prettytex-gallery-heading '((t :inherit font-lock-function-name-face :weight bold))

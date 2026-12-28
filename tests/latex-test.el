@@ -130,6 +130,33 @@
       (should (<= 0 (nth 1 box) (nth 2 box) x)))
     (nreverse boxes)))
 
+(ert-deftest prettytex-overline-script-window ()
+  (skip-unless (display-graphic-p))
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (dolist (zoom '(0 1))
+        (text-scale-set zoom)
+        (redisplay t)
+        (dolist (body '("1_{\\overline{T}}" "X^{\\overline{T}}" "1_{\\overline{XY}}"))
+          (let* ((prettytex--metric-candidate 'check)
+                 (text (prettytex--render (prettytex--parse body) t t))
+                 (plain (prettytex--render
+                         (prettytex--parse
+                          (replace-regexp-in-string "\\\\overline{\\([A-Z]+\\)}" "\\1" body)) t t))
+                 (part (find-composition 1 nil text t)))
+            (should (eq prettytex--metric-candidate 'found))
+            (should (equal text plain))
+            (should (equal (get-text-property 1 'display text)
+                           (get-text-property 1 'display plain)))
+            (should (get-text-property 1 'prettytex-bar text))
+            (should-not (member '(:overline t) (get-text-property 1 'face text)))
+            (should (equal (cadr part) (length text)))
+            (should (cl-find ?‾ (nth 2 part))))))
+      (cl-letf (((symbol-function 'font-at) #'ignore))
+        (let ((text (prettytex--render (prettytex--parse "1_{\\overline{T}}") t t)))
+          (should (member '(:overline t) (get-text-property 1 'face text))))))))
+
 (ert-deftest prettytex-limits-window ()
   (skip-unless (and (display-graphic-p) (char-displayable-p ?𝑖)))
   (save-window-excursion
