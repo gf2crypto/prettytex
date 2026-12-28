@@ -309,8 +309,8 @@ alignment rows, paragraph math and indivisible terms alone."
                 (overlay-put ov 'display natural)
                 (overlay-put ov 'before-string (when center (prettytex--formula-space ov size)))))))))))
 
-(defun prettytex--refit-pair (ov tree)
-  "Recalculate paired script offsets in OV from TREE after a font change."
+(defun prettytex--refit-math (ov tree)
+  "Recalculate glyph positions in OV from TREE after a font change."
   (when-let* ((text (prettytex--render tree t
                                        (if (overlay-get ov 'prettytex-standalone) 'display t))))
     (overlay-put ov 'display text)
@@ -330,9 +330,9 @@ alignment rows, paragraph math and indivisible terms alone."
     (widen)
     (dolist (ov (overlays-in (point-min) (point-max)))
       (when (overlay-get ov 'prettytex-math)
-        (when-let* ((tree (overlay-get ov 'prettytex-pair-tree))
+        (when-let* ((tree (overlay-get ov 'prettytex-metric-tree))
                     ((display-graphic-p)))
-          (prettytex--refit-pair ov tree))
+          (prettytex--refit-math ov tree))
         (if-let* ((fit (overlay-get ov 'prettytex-fit)))
             (funcall fit ov)
           (when (or (overlay-get ov 'before-string) (overlay-get ov 'prettytex-flow-tree)
@@ -368,7 +368,7 @@ alignment rows, paragraph math and indivisible terms alone."
 Unless LOCAL-ONLY, offer unsupported syntax to the preview adapter."
   (let ((beg (prettytex-fragment-beg fragment))
         (end (prettytex-fragment-end fragment))
-        (prettytex--pair-candidate 'check)
+        (prettytex--metric-candidate 'check)
         (standalone (prettytex--standalone-p fragment)))
     (unless (or (invisible-p beg)
                 (when-let* ((conflict (prettytex-adapter-conflict prettytex--adapter)))
@@ -382,8 +382,8 @@ Unless LOCAL-ONLY, offer unsupported syntax to the preview adapter."
           (let ((ov (make-overlay beg end nil t nil))
                 (vertical (and (eq (caar tree) 'grid-expression) (cadar tree))))
             (overlay-put ov 'prettytex-math t)
-            (when (eq prettytex--pair-candidate 'found)
-              (overlay-put ov 'prettytex-pair-tree tree))
+            (when (eq prettytex--metric-candidate 'found)
+              (overlay-put ov 'prettytex-metric-tree tree))
             (overlay-put ov 'prettytex-source-length (- end beg))
             (overlay-put ov 'prettytex-standalone standalone)
             (when (string-match prettytex--algorithm-opener body)

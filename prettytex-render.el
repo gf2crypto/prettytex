@@ -34,6 +34,11 @@ For powers within powers, each further rise uses the parent exponent's height."
   "Place simple subscripts and superscripts in one column in graphical Emacs.
 Keep separate shifts for nested or decorated scripts and missing glyphs."
   :type 'boolean)
+(defcustom prettytex-inline-stacks t
+  "Use measured horizontal bars for short fractions and roots in paragraphs.
+Requires a graphical display and a font with a horizontal extender.
+Fractions also require the compact fraction style."
+  :type 'boolean)
 (defcustom prettytex-scale 1.0
   "Scale formula text and Hybrid math previews relative to the body font."
   :type 'float)
@@ -42,8 +47,8 @@ Keep separate shifts for nested or decorated scripts and missing glyphs."
 Nil leaves them to LaTeX in Hybrid and shows source in Pretty.
 Linear always uses a slash at the surrounding size.  Compact uses a
 horizontal bar in standalone formulas with `prettytex-display-stacks'.
-In graphical Emacs it also raises short inline numerators and lowers
-short denominators outside scripts."
+With `prettytex-inline-stacks' it also stacks short fractions in a
+graphical paragraph.  Otherwise simple operands flank a diagonal slash."
   :type '(choice (const compact) (const linear) (const :tag "Source or LaTeX" nil)))
 (defcustom prettytex-display-stacks t
   "Stack fractions, binomials and operator limits in standalone formulas.
@@ -211,10 +216,17 @@ The first and last parentheses in (a+b)(c+d) do not enclose the product."
     (when stack (throw 'unsupported nil))
     end))
 
+(defun prettytex--inline-fraction-p (text)
+  "Whether the whole TEXT is one stacked fraction, not a ratio of stacks."
+  (and (> (length text) 0)
+       (not (text-property-not-all 0 (length text) 'prettytex-inline-stack 'fraction text))))
+
 (defun prettytex--fraction-atomic-p (nodes text)
   "Can TEXT for NODES stand beside a slash without extra parentheses?"
   (let ((end (prettytex--check-operand text)))
     (or (and (string-prefix-p "(" text) (eq end (length text)))
+        (and (eq (caar nodes) 'fraction) (null (cdr nodes))
+             (prettytex--inline-fraction-p text))
         (string-match-p (rx string-start alnum string-end) text)
         (and (cl-every (lambda (node) (eq (car node) 'literal)) nodes)
              (string-match-p (rx string-start (+ digit) string-end) text))
@@ -1372,8 +1384,8 @@ each raise relative to the font of the glyph being displayed."
       (unless (> child 0) (throw 'unsupported nil))
       (* (+ offset prettytex-superscript-raise) (/ (float size) child))))))
 
-(defvar prettytex--pair-candidate nil
-  "Bound to `check' by the overlay owner to detect font-dependent pairs.")
+(defvar prettytex--metric-candidate nil
+  "Bound to `check' by the overlay owner to detect font-dependent math.")
 
 (defun prettytex--script-glyphs (text height)
   "Return glyph characters for a flat script TEXT of uniform HEIGHT.
@@ -1482,6 +1494,128 @@ LOWER-FIRST means FIRST is the subscript.  Return nil for separate layout."
                                          'display (unless drop shift) 'prettytex-pair t) s)
               (compose-string s 0 (length s) rules))))))))
 
+(defun prettytex--inline-chars (nodes &optional spaced)
+  "Return the single-font glyphs of a short flat operand, or nil."
+  (when (<= 1 (length nodes) 6)
+    (catch 'unsupported
+      (concat
+       (mapcar
+        (lambda (node)
+          (pcase-let ((`(,kind ,s . ,rest) node))
+            (unless (and (memq kind '(variable literal symbol gap))
+                         (null rest) (length= s 1))
+              (throw 'unsupported nil))
+            (let ((c (aref s 0)))
+              (cond ((eq kind 'variable) (prettytex--styled c "symit"))
+                    ((and (eq kind 'gap) spaced (eq c ? )) ?\s)
+                    ((eq c ?-) ?−)
+                    ((or (memq c '(?+ ?− ?± ?\( ?\))) (string-match-p "[[:alnum:]]" s)) c)
+                    (t (throw 'unsupported nil))))))
+        (if spaced (prettytex--space-list nodes nil) nodes))))))
+
+(defun prettytex--inline-advance (glyph)
+  "Measure GLYPH, scaling the automatically inserted binary operator gap."
+  (if (= (aref glyph 2) ?\s)
+      (round (* (aref glyph 4) (prettytex--space-width " ") prettytex-math-spacing-scale))
+    (aref glyph 4)))
+
+(defun prettytex--inline-rule (stroke height above below &optional radical)
+  "Compose a fraction or radical using the metrics of one font.
+STROKE is a horizontal extender and HEIGHT the font height.  ABOVE
+and BELOW are vectors of measured glyphs.  With RADICAL, place BELOW
+on the text baseline and join the bar to the top of RADICAL."
+  (catch 'too-far
+    (let* ((gap (max 1 (round (* 0.075 height))))
+           (unit (aref stroke 4))
+           (stem (if radical (aref radical 4) 0))
+           (pad (if radical 0 gap))
+           (lengths (mapcar (lambda (row) (cl-loop for g across row sum (prettytex--inline-advance g)))
+                            (list above below)))
+           (span (max unit (+ (* 2 pad) (apply #'max lengths))))
+           (width (+ stem span))
+           (rules (when radical (list (aref radical 2)))))
+      ;; Require a continuous stroke, and room below the radical's hook.
+      (unless (and (> unit 0) (<= (aref stroke 5) 0) (>= (aref stroke 6) unit)
+                   (or (not radical)
+                       (>= (aref radical 7)
+                           (+ (aref stroke 7) (aref stroke 8) gap
+                              (cl-loop for g across below maximize (aref g 7))))))
+        (throw 'too-far nil))
+      (cl-labels
+          ((units (pixels)
+             (let ((n (ceiling (* 256 (abs pixels)) height)))
+               (when (> n 100) (throw 'too-far nil))
+               (if (< pixels 0) (- n) n)))
+           (place (glyph x from to dy)
+             ;; Choose the closest pair of left, centre or right anchors.
+             (let (global local delta)
+               (dotimes (a 3)
+                 (dotimes (b 3)
+                   (let ((dx (- (+ x (/ (* b (aref glyph 4)) 2)) (/ (* a width) 2))))
+                     (when (or (null delta) (< (abs dx) (abs delta)))
+                       (setq global (aref from a) local (aref to b) delta dx)))))
+               (push (list global local (units delta) (units dy)) rules)
+               (push (aref glyph 2) rules)))
+           (row (glyphs size upper)
+             ;; First anchor against the bar.  Each later glyph references
+             ;; the current outside edge, keeping all baselines identical.
+             (let* ((outer (if upper 7 8)) (inner (if upper 8 7))
+                    (edge (if upper [tl tc tr] [bl bc br]))
+                    (opposite (if upper [bl bc br] [tl tc tr]))
+                    (clearance (+ gap (cl-loop for g across glyphs maximize (aref g inner))))
+                    (x (+ stem (/ (- span size) 2))) extent)
+               (cl-loop for g across glyphs
+                        for dy = (if extent (- (aref g outer) extent)
+                                   (- clearance (aref g inner)))
+                        do (cond ((eq (aref g 2) ?\s))
+                                 (radical (place g x [Bl Bc Br] [Bl Bc Br] 0))
+                                 (t (place g x edge (if extent edge opposite) (if upper dy (- dy)))))
+                        (setq extent (if extent (max extent (aref g outer)) (aref g outer)))
+                        (cl-incf x (prettytex--inline-advance g))))))
+        ;; Overlap the last extender rather than overshooting the operand.
+        (dotimes (_ (/ span unit))
+          (when rules (push (if radical '(tr . tl) '(Br . Bl)) rules))
+          (push (aref stroke 2) rules))
+        (unless (zerop (% span unit))
+          (let ((right (if radical 'tr 'Br)))
+            (push (list right right (units (% span unit)) 0) rules)
+            (push (aref stroke 2) rules)))
+        (unless radical (row above (car lengths) t))
+        (row below (cadr lengths) nil)
+        (vconcat (nreverse rules))))))
+
+(defun prettytex--inline-stack (text upper lower &optional sign)
+  "Fit a horizontal fraction or a simple radical into TEXT on one line.
+UPPER and LOWER are parsed operands.  SIGN is a single radical glyph.
+Return nil to keep the original rendering if the font cannot fit it."
+  (when-let* ((top (if sign "" (prettytex--inline-chars upper)))
+              (bottom (prettytex--inline-chars lower sign)))
+    (when (eq prettytex--metric-candidate 'check)
+      (setq prettytex--metric-candidate 'found))
+    (let* ((scale (* prettytex-scale (if sign 1.0 (prettytex--script-size 1))))
+           (face (append (list (list :height (float scale)))
+                         (unless sign '(prettytex-script-face)) '(prettytex-symbol-face)))
+           (chars (concat "⎯" sign top bottom))
+           (split (+ 1 (length sign) (length top))))
+      ;; A code font may have the extender but lack mathematical italics.
+      (when-let* ((font (font-at 0 nil (propertize "𝑥" 'face face)))
+                  (family (font-get font :family))
+                  (info (font-info font))
+                  ((> (aref info 3) 0))
+                  (glyphs (font-get-glyphs font 0 (length chars) chars))
+                  ((cl-every (lambda (g) (and g (> (aref g 4) 0))) glyphs))
+                  (rules (prettytex--inline-rule
+                          (aref glyphs 0) (aref info 3) (if sign [] (substring glyphs 1 split))
+                          (substring glyphs split) (and sign (aref glyphs 1)))))
+        (let ((s (substring-no-properties text)))
+          (add-text-properties 0 (length s)
+                               (list 'face (cons (list :family (format "%s" family)) face)
+                                     'prettytex-inline-stack (if sign 'root 'fraction)) s)
+          ;; Keep one property interval.  Concatenating a composition with
+          ;; internal property changes can split it into invalid pieces.
+          ;; Its own stroke leaves the row overline free for an outer root.
+          (compose-string s 0 (length s) rules))))))
+
 (defun prettytex--render (tree &optional graphical context)
   "Render TREE with raised scripts when GRAPHICAL.
 CONTEXT is t inside paragraphs or `display' for standalone mathematics.
@@ -1490,6 +1624,8 @@ With nil, preserve the native structure of TREE."
   (catch 'unsupported
     (let ((remaining 8192) (prettytex--layout-budget 16384) in-fraction
           (inline (eq context t))
+          (inline-bars (and graphical (eq context t) prettytex-inline-stacks
+                            (display-graphic-p)))
           (display (and (eq context 'display) prettytex-display-stacks))
           (prettytex-math-spacing (if (eq prettytex-math-spacing 'auto)
                                       (if graphical 'tex 'compact)
@@ -1632,18 +1768,18 @@ With nil, preserve the native structure of TREE."
                             (sign (radical degree depth offset before))
                             (base (draw children depth offset alphabet t)))
                        (prettytex--require-visible base)
-                       (concat sign
-                               (cond
-                                ;; Emacs draws the overline at the top of the
-                                ;; row, even across raised and lowered glyphs.
-                                ;; Don't merge it with an existing inner bar.
-                                ((and graphical
-                                      (not (text-property-not-all
-                                            0 (length base) 'prettytex-bar nil base)))
-                                 (prettytex--overline base))
-                                ((and degree (not graphical) (length= base 1)
-                                      (string-match-p (rx alnum) base)) base)
-                                (t (wrap base depth offset))))))
+                       (or (and inline-bars (zerop depth) (null alphabet) (length= sign 1)
+                                (prettytex--inline-stack (concat sign base) nil children sign))
+                           (concat sign
+                                   (cond
+                                    ;; Only one row overline is available.
+                                    ((and graphical
+                                          (not (text-property-not-all
+                                                0 (length base) 'prettytex-bar nil base)))
+                                     (prettytex--overline base))
+                                    ((and degree (not graphical) (length= base 1)
+                                          (string-match-p (rx alnum) base)) base)
+                                    (t (wrap base depth offset)))))))
                     ('fraction
                      (unless (and prettytex-fraction-style (null alphabet))
                        (throw 'unsupported nil))
@@ -1663,9 +1799,14 @@ With nil, preserve the native structure of TREE."
                                                (draw '((literal "/")) depth offset nil)
                                                (term lower depth offset))))))
                        (setq in-fraction outer)
+                       (when (and inline-bars (zerop depth)
+                                  (eq prettytex-fraction-style 'compact)
+                                  (not (equal value "sfrac")))
+                         (setq ratio (or (prettytex--inline-stack ratio children lower) ratio)))
                        ;; A following power or adjacent factor must not look
                        ;; like part of the denominator or a mixed number.
-                       (if (and independent
+                       (if (and (or independent
+                                    (and outer (prettytex--inline-fraction-p ratio)))
                                 (prettytex--fraction-boundary-p before t)
                                 (prettytex--fraction-boundary-p
                                  (if (memq (caar tail) '(gap tight)) (cadr tail) (car tail)) nil))
@@ -1732,8 +1873,8 @@ With nil, preserve the native structure of TREE."
                           ((and prettytex-paired-scripts (zerop depth)
                                 (eq (caar tail) 'script) (not (eq value (cadar tail)))
                                 (display-graphic-p))
-                           (when (eq prettytex--pair-candidate 'check)
-                             (setq prettytex--pair-candidate 'found))
+                           (when (eq prettytex--metric-candidate 'check)
+                             (setq prettytex--metric-candidate 'found))
                            (let ((other (script (car tail) depth size offset alphabet)))
                              (setq consumed t)
                              (or (prettytex--pair-scripts inner other (eq value ?_))

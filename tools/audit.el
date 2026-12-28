@@ -41,7 +41,7 @@
           (prettytex-org-preview-template-function nil)
           (prettytex-kpsewhich-roots nil)
           (show (symbol-function 'prettytex--show))
-          (row (make-vector 14 0)))
+          (row (make-vector 17 0)))
       (if orgp (org-mode) (LaTeX-mode))
       (prettytex--insert-version path (prettytex--version path))
       (set-buffer-modified-p nil)
@@ -69,9 +69,18 @@
                              (cl-incf (aref row 5))
                              (when ov (cl-incf (aref row 6))))
                            (when ov
-                             (let ((s (overlay-get ov 'display)))
+                             (let ((s (overlay-get ov 'display))
+                                   (prefix (overlay-get ov 'before-string)))
+                               (cl-flet ((has (kind)
+                                           (or (text-property-any 0 (length s) 'prettytex-inline-stack kind s)
+                                               (and prefix (text-property-any 0 (length prefix)
+                                                                              'prettytex-inline-stack kind prefix)))))
+                                 (let ((fraction (has 'fraction)) (root (has 'root)))
+                                   (when fraction (cl-incf (aref row 14)))
+                                   (when root (cl-incf (aref row 15)))
+                                   (when (or fraction root) (cl-incf (aref row 16)))))
                                (when (or (text-property-not-all 0 (length s) 'prettytex-pair nil s)
-                                         (when-let* ((prefix (overlay-get ov 'before-string)))
+                                         (when prefix
                                            (text-property-not-all 0 (length prefix) 'prettytex-pair nil prefix)))
                                  (cl-incf (aref row 7)))))
                            ov)
@@ -95,7 +104,7 @@
 (defun prettytex-audit (paths output)
   "Write aggregate counts and elapsed milliseconds by format to OUTPUT."
   (let ((gc-cons-threshold (* 64 1024 1024)) (inhibit-message t)
-        (org (make-list 14 0)) (tex (make-list 14 0)) (failed 0))
+        (org (make-list 17 0)) (tex (make-list 17 0)) (failed 0))
     (prettytex-reload-commands (locate-library "prettytex-user.el"))
     (dolist (file (delete-dups (mapcar #'expand-file-name paths)))
       (when (and (not (file-remote-p file)) (file-regular-p file)
@@ -109,7 +118,8 @@
           (error (cl-incf failed)))))
     (with-temp-file output
       (insert "format files fragments shown parse-fallback render-fallback paired shown-paired "
-              "stacked errors ms commands commands-in-shown sub-first sup-first\n")
+              "stacked errors ms commands commands-in-shown sub-first sup-first "
+              "inline-fraction inline-root inline-any\n")
       (dolist (row (list (cons "org" org) (cons "tex" tex)))
         (insert (mapconcat (lambda (v) (format "%s" v)) row " ") "\n"))
       (insert (format "file-errors %d\n" failed)))

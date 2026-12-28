@@ -25,7 +25,11 @@
     ("sum" "Пределы суммы" "\\sum_{i=1}^{n} x_i^2" display)
     ("fraction" "Дробь и корень" "\\frac{a+b}{\\sqrt{x^2+y^2}}" display)
     ("fences" "Высокие скобки" "\\left(1+\\sqrt{\\frac{a}{b}}\\right)^2" display)
-    ("matrix" "Матрица" "\\begin{pmatrix}a_{11}&a_{12}\\\\a_{21}&a_{22}\\end{pmatrix}" display))
+    ("matrix" "Матрица" "\\begin{pmatrix}a_{11}&a_{12}\\\\a_{21}&a_{22}\\end{pmatrix}" display)
+    ("inline-fraction" "Дроби в абзаце" "\\frac{1}{2}+\\frac{n+1}{n-1}")
+    ("inline-roots" "Границы корня" "\\sqrt{x}z+\\sqrt{xz}+\\sqrt{a+b}z")
+    ("inline-nested" "Вложенные корни" "\\sqrt{1+\\sqrt{x}}z+\\sqrt{\\sqrt{x+y}}z")
+    ("inline-mixed" "Дробь под корнем и в знаменателе" "\\sqrt{\\frac{a}{b}}z+\\frac{1}{1+\\frac{1}{n}}"))
   "Reference names, captions, literal bodies and optional display context.")
 
 (defface prettytex-gallery-heading '((t :inherit font-lock-function-name-face :weight bold))
@@ -102,7 +106,8 @@
       (dolist (key '(face-remapping-alist prettytex--page-foreground prettytex-scale
                      prettytex-math-spacing prettytex-script-scale prettytex-script-minimum
                      prettytex-superscript-raise prettytex-subscript-lower
-                     prettytex-paired-scripts prettytex-display-stacks prettytex-fraction-style))
+                     prettytex-paired-scripts prettytex-inline-stacks
+                     prettytex-display-stacks prettytex-fraction-style))
         (set (make-local-variable key) (buffer-local-value key prettytex-gallery--source))))
     (erase-buffer)
     (setq prettytex-gallery--starts nil)
