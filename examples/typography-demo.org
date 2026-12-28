@@ -104,6 +104,10 @@
 
 Сравните \(A\cong B\), \(A\simeq B\), \(a\sim b\) и \(a\thicksim b\).
 
+В \(A\nsubseteq B\) и \(A\nsupseteq B\) проверьте направление знака.
+Сравните \(u\operatorname{\circ}v\) и \(x\operatorname{\scriptstyle{\mathsf{AND}}}y\)
+с примерами 25 и 26 в галерее.
+
 \(A\sqsubseteq B\implies A\sqcup B=B\), \(f\colon X\hookrightarrow Y\),
 \(\bigsqcup\limits_{i=1}^{n} A_i\), \(\oint\limits_C f(z)\,dz\).
 

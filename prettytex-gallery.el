@@ -37,7 +37,9 @@
     ("wide-hats" "Ширина шляпки" "\\widehat{AB}+\\widehat{ABC}+\\widehat{xy}")
     ("wide-tildes" "Тильда и внешний индекс" "\\widetilde{xy}+\\widetilde{xyz}+\\widetilde{XYZ}_i")
     ("wide-arrows" "Направление стрелок" "\\overrightarrow{AB}+\\overleftarrow{XYZ}+\\overleftrightarrow{AB}")
-    ("nested-pairs" "Вложенные индексы" "a_{i_j}^{k^2}+x_{i+1}^{q^{m-1}}"))
+    ("nested-pairs" "Вложенные индексы" "a_{i_j}^{k^2}+x_{i+1}^{q^{m-1}}")
+    ("operators" "Знак и имя оператора" "u\\operatorname{\\circ}v\\quad x\\operatorname{\\scriptstyle{\\mathsf{AND}}}y")
+    ("inclusion" "Отрицание включения" "A\\nsubseteq B\\qquad C\\nsupseteq D"))
   "Reference names, captions, literal bodies and optional display context.")
 
 (defface prettytex-gallery-heading '((t :inherit font-lock-function-name-face :weight bold))
