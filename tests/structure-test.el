@@ -1307,6 +1307,51 @@
         (should-not (prettytex-test-markup 'cite))
         (should (equal (prettytex-test-markup 'ref) '("4")))))))
 
+(ert-deftest prettytex-dependency-idle-edit ()
+  "Recheck the latest unsaved definition only where it is displayed."
+  (save-window-excursion
+    (prettytex-test-project
+      (prettytex-test--write "main.tex"
+        "\\documentclass{article}\\begin{document}\\input{left}\\input{right}\\end{document}")
+      (prettytex-test--write "left.tex" "\\newcommand{\\foo}{A}\nText.\n")
+      (prettytex-test--write "right.tex" "Value $\\foo$.\n")
+      (let ((left (prettytex-test--open "left.tex"))
+            (right (prettytex-test--open "right.tex")))
+        (delete-other-windows)
+        (switch-to-buffer left)
+        (should (equal (prettytex-test--strings right) '("A")))
+        (goto-char 1)
+        (search-forward "{A")
+        (delete-char -1)
+        (let ((timer (buffer-local-value 'prettytex--watch-timer right)))
+          (should (memq timer timer-idle-list))
+          (insert "B")
+          (should (eq timer (buffer-local-value 'prettytex--watch-timer right)))
+          (should (memq prettytex--master-timer timer-idle-list))
+          (timer-event-handler timer))
+        (with-current-buffer right
+          (should-not prettytex--watch-timer)
+          (should (prettytex--versions-changed-p prettytex--watched-files)))
+        ;; The window hook can run while the other window is selected.
+        (let ((window (split-window-right)))
+          (set-window-buffer window right)
+          (prettytex--schedule-check window)
+          (timer-event-handler (buffer-local-value 'prettytex--watch-timer right))
+          (should (equal (prettytex-test--strings right) '("B")))
+          (delete-char -1)
+          (insert "C")
+          (timer-event-handler (buffer-local-value 'prettytex--watch-timer right))
+          (should (equal (prettytex-test--strings right) '("C")))
+          ;; A build notification must not get lost behind an idle check.
+          (insert "D")
+          (with-current-buffer right
+            (should prettytex--watch-edit-only)
+            (prettytex--schedule-check)
+            (should-not prettytex--watch-edit-only)
+            (should-not (memq prettytex--watch-timer timer-idle-list))
+            (timer-event-handler prettytex--watch-timer)
+            (should-not (prettytex--versions-changed-p prettytex--watched-files))))))))
+
 (ert-deftest prettytex-math-in-neighboring-section ()
   (dolist (structure '(nil t))
     (prettytex-test-project

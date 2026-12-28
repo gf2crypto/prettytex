@@ -360,6 +360,8 @@ Return (RULES SOURCES PROFILE).  A profile may replace a TeX convention."
 (defvar-local prettytex--watch-callback nil)
 (defvar-local prettytex--watch-handles nil)
 (defvar-local prettytex--watch-timer nil)
+(defvar-local prettytex--watch-edit-only nil
+  "Non-nil if the pending check only concerns unsaved edits in another buffer.")
 (defvar prettytex--consumers (make-hash-table :test #'equal))
 
 (defun prettytex--versions-changed-p (files)
@@ -371,20 +373,44 @@ Return (RULES SOURCES PROFILE).  A profile may replace a TeX convention."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
       (when prettytex--watch-timer (cancel-timer prettytex--watch-timer))
-      (setq prettytex--watch-timer nil)
+      (setq prettytex--watch-timer nil prettytex--watch-edit-only nil)
       (when (and prettytex--watch-callback
                  (prettytex--versions-changed-p prettytex--watched-files))
         (funcall prettytex--watch-callback)))))
 
-(defun prettytex--schedule-check (&rest _)
-  (when (and prettytex--watch-callback (not prettytex--watch-timer))
-    (setq prettytex--watch-timer
-          (run-at-time 0.15 nil #'prettytex--check-files (current-buffer)))))
+(defun prettytex--schedule-check (&optional window)
+  ;; A save, a new build, or showing the buffer takes precedence over
+  ;; a pending idle check, even for an output with no visible window.
+  (with-current-buffer (if window (window-buffer window) (current-buffer))
+    (when prettytex--watch-edit-only
+      (cancel-timer prettytex--watch-timer)
+      (setq prettytex--watch-timer nil prettytex--watch-edit-only nil))
+    (when (and prettytex--watch-callback (not prettytex--watch-timer))
+      (setq prettytex--watch-timer
+            (run-at-time 0.15 nil #'prettytex--check-files (current-buffer))))))
 
-(defun prettytex--notify-consumers (&rest _)
+(defun prettytex--check-visible-dependencies (buffer)
+  "Update a displayed BUFFER after typing stops in a dependency.
+For hidden buffers the window change hook checks the latest versions
+when the buffer is shown again."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (when prettytex--watch-edit-only
+        (if (get-buffer-window buffer 'visible)
+            (prettytex--check-files buffer)
+          (setq prettytex--watch-timer nil prettytex--watch-edit-only nil))))))
+
+(defun prettytex--notify-consumers (&optional beg &rest _)
+  "Coalesce edits to a shared file.  Only after-change supplies BEG."
   (dolist (buffer (gethash buffer-file-name prettytex--consumers))
     (when (buffer-live-p buffer)
-      (with-current-buffer buffer (prettytex--schedule-check)))))
+      (with-current-buffer buffer
+        (if (not beg)
+            (prettytex--schedule-check)
+          (when (and prettytex--watch-callback (not prettytex--watch-timer))
+            (setq prettytex--watch-edit-only t
+                  prettytex--watch-timer
+                  (run-with-idle-timer 0.3 nil #'prettytex--check-visible-dependencies buffer))))))))
 
 (defun prettytex--track-open-file ()
   (when (gethash buffer-file-name prettytex--consumers)
@@ -407,7 +433,7 @@ Return (RULES SOURCES PROFILE).  A profile may replace a TeX convention."
               (remove-hook hook #'prettytex--notify-consumers t)))))))
   (when (zerop (hash-table-count prettytex--consumers))
     (remove-hook 'find-file-hook #'prettytex--track-open-file))
-  (setq prettytex--watch-timer nil prettytex--watch-handles nil
+  (setq prettytex--watch-timer nil prettytex--watch-edit-only nil prettytex--watch-handles nil
         prettytex--watched-files nil prettytex--watch-callback nil))
 
 (defun prettytex--watch (files callback)

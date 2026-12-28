@@ -390,17 +390,19 @@ A pending full refresh takes precedence."
               (prettytex--reset-notation))))))))
 
 (defun prettytex--master-queue (&optional reuse)
+  "Recheck the project after typing stops, merging pending requests."
   (setq prettytex--master-reuse (and reuse (or (not prettytex--master-timer)
                                               prettytex--master-reuse)))
-  (when prettytex--master-timer (cancel-timer prettytex--master-timer))
-  (setq prettytex--master-timer
-        (run-at-time 0.15 nil
-                     (lambda (buffer)
-                       (when (buffer-live-p buffer)
-                         (with-current-buffer buffer
-                           (when (eq prettytex--environment-function #'prettytex--master-environment)
-                             (prettytex--master-rebuild)))))
-                     (current-buffer))))
+  (unless prettytex--master-timer
+    (setq prettytex--master-timer
+          (run-with-idle-timer
+           0.3 nil
+           (lambda (buffer)
+             (when (buffer-live-p buffer)
+               (with-current-buffer buffer
+                 (when (eq prettytex--environment-function #'prettytex--master-environment)
+                   (prettytex--master-rebuild)))))
+           (current-buffer)))))
 
 (defun prettytex--master-check-choice ()
   (unless (equal prettytex--last-master-input (prettytex--master-input))
