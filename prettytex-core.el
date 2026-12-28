@@ -39,6 +39,7 @@ CONFLICT checks for incompatible display properties on BEG through END."
 (defvar-local prettytex-display 'pretty)
 (defvar-local prettytex--cache nil)
 (defvar-local prettytex--current nil)
+(defvar-local prettytex--edit-space nil)
 (defvar-local prettytex--idle-timer nil)
 (defvar-local prettytex--idle-overlay nil)
 (defvar-local prettytex--pending nil)
@@ -82,6 +83,11 @@ Consume at most one newline, so a separate paragraph stays separate."
   :group 'prettytex :type 'boolean)
 (defcustom prettytex-center-display t
   "Center display equations rendered as text on their own lines."
+  :group 'prettytex :type 'boolean)
+(defcustom prettytex-stable-editing t
+  "Keep neighboring lines steady when revealing short formulas in a GUI.
+Allow up to two extra lines around a compact standalone equation.
+Wrapping or adding source lines can still move the following text."
   :group 'prettytex :type 'boolean)
 (defcustom prettytex-idle-delay 1.0
   "Seconds of inactivity before showing the formula at point.
@@ -273,9 +279,51 @@ alignment rows, paragraph math and indivisible terms alone."
                  (apply #'concat (car (overlay-get ov 'prettytex-breaks))
                         (nreverse parts)))))
 
+(defun prettytex--strut (height above)
+  "Reserve HEIGHT pixels above or below the baseline without adding width."
+  (propertize " " 'face 'default
+              'display (list 'space :width '(0) :height (list height)
+                             :ascent (if above 100 '(0)))))
+
+(defun prettytex--pad-equation (ov source)
+  "In the measuring buffer, center OV vertically in the space of SOURCE.
+Use the first ascent and last descent, leaving the space between rows alone."
+  (cl-labels ((height (&rest parts)
+                (erase-buffer)
+                (apply #'insert parts)
+                (cdr (buffer-text-pixel-size nil nil t))))
+    (let* ((prefix (or (overlay-get ov 'before-string) ""))
+           (tail (concat (overlay-get ov 'display) (overlay-get ov 'after-string)))
+           (full (height source))
+           (natural (height prefix tail))
+           (extra (min (- full natural) (* 2 (height "M")))))
+      (when (> extra 0)
+        ;; An oversized strut replaces just one extreme of the line.
+        ;; Its contribution to total height reveals the original extreme.
+        (let* ((sum (+ full natural))
+               (top (- sum (height (prettytex--strut full t) prefix tail)))
+               (bottom (- sum (height prefix (prettytex--strut full nil) tail)))
+               (above (/ extra 2)))
+          (overlay-put ov 'before-string
+                       (concat (prettytex--strut (+ top above) t) prefix
+                               (prettytex--strut (+ bottom (- extra above)) nil))))))))
+
+(defun prettytex--equation-source (ov)
+  "Return short multiline source eligible for vertical centering."
+  (when (and prettytex-stable-editing (display-graphic-p)
+             (overlay-get ov 'prettytex-standalone)
+             (not (or (overlay-get ov 'prettytex-table-flow)
+                      (overlay-get ov 'prettytex-pseudocode))))
+    (let ((beg (overlay-start ov)) (end (overlay-end ov)))
+      (when (and (<= (point-min) beg end (point-max)) (<= (- end beg) 4096)
+                 (save-excursion (goto-char beg) (search-forward "\n" end t)))
+        (buffer-substring-no-properties beg end)))))
+
 (defun prettytex--center (ov &optional width)
   "Align OV relative to each window, reusing its original unwrapped display."
   (let ((faces face-remapping-alist)
+        (source (prettytex--equation-source ov))
+        (spacing line-spacing)
         (composition-table composition-function-table)
         (center prettytex-center-display)
         (limit (and (or (overlay-get ov 'prettytex-table-flow)
@@ -287,6 +335,7 @@ alignment rows, paragraph math and indivisible terms alone."
     (with-temp-buffer
       (setq-local face-remapping-alist faces
                   composition-function-table composition-table
+                  line-spacing spacing
                   display-line-numbers nil line-prefix nil wrap-prefix nil)
       ;; The grid reuses each run when converting cell offsets to spacers.
       ;; Cache by identity so equal text with different faces stays distinct.
@@ -309,7 +358,9 @@ alignment rows, paragraph math and indivisible terms alone."
                   (prettytex--layout-rows ov nil center #'measure limit flow)
                 (overlay-put ov 'prettytex-wrapped nil)
                 (overlay-put ov 'display natural)
-                (overlay-put ov 'before-string (when center (prettytex--formula-space ov size)))))))))))
+                (overlay-put ov 'before-string (when center (prettytex--formula-space ov size))))))))
+      (when (and source (not (overlay-get ov 'prettytex-wrapped)))
+        (prettytex--pad-equation ov source)))))
 
 (defun prettytex--refit-math (ov tree)
   "Recalculate glyph positions in OV from TREE after a font change."
@@ -413,7 +464,8 @@ Unless LOCAL-ONLY, offer unsupported syntax to the preview adapter."
                 (overlay-put ov 'prettytex-lines (split-string text "\n")))
               (when standalone (prettytex--remember-flow ov tree text))
               (when (or prettytex-center-display (overlay-get ov 'prettytex-lines)
-                        (overlay-get ov 'prettytex-flow-tree))
+                        (overlay-get ov 'prettytex-flow-tree)
+                        (and standalone prettytex-stable-editing (string-search "\n" body)))
                 (prettytex--center ov)))
             (when (eq (prettytex-fragment-kind fragment) 'environment)
               (run-hook-with-args 'prettytex--environment-shown-hook ov))
@@ -523,7 +575,8 @@ the display while waiting for that pass or rerendering unchanged math."
                           (invisible-p (point)) prettytex--idle-overlay)))
         (save-excursion
           (save-match-data
-            (setq prettytex--idle-overlay (prettytex--idle-display))))))))
+            (when (setq prettytex--idle-overlay (prettytex--idle-display))
+              (prettytex--clear-edit-space))))))))
 
 (defun prettytex--cancel-idle ()
   (when prettytex--idle-timer
@@ -542,13 +595,61 @@ the display while waiting for that pass or rerendering unchanged math."
                prettytex-idle-delay)
              nil #'prettytex--show-at-rest (current-buffer))))))
 
-(defun prettytex--resume-editing ()
-  "Expose the source before the command operates on the original point."
+(defun prettytex--clear-edit-space ()
+  "Remove the temporary line spacing belonging to the open fragment."
+  (when prettytex--edit-space
+    (delete-overlay prettytex--edit-space)
+    (setq prettytex--edit-space nil)))
+
+(defun prettytex--edit-lines (ov)
+  "Return the local range to measure for OV, ending on its last newline."
+  (let ((beg (overlay-start ov)) (end (overlay-end ov)))
+    (when (and prettytex-stable-editing (display-graphic-p)
+               (eq (current-buffer) (window-buffer))
+               (<= (point-min) (window-start) beg end (point-max))
+               (<= end (or (window-end) 0)) (<= (- end beg) 4096))
+      (save-excursion
+        (goto-char beg)
+        (let ((start (line-beginning-position))
+              (stop (progn (goto-char end) (line-end-position))))
+          (when (and (< stop (point-max)) (<= (- stop start) 4096)
+                     (not (get-char-property stop 'line-spacing (selected-window)))
+                     (not (get-char-property stop 'line-height (selected-window))))
+            (cons start stop)))))))
+
+(defun prettytex--reveal (ov)
+  "Reveal OV, retaining its height only in the selected window.
+Measure the local lines on entry, never during typing or JIT fontification."
+  (prettytex--clear-edit-space)
+  (if-let* ((lines (prettytex--edit-lines ov)))
+      (save-excursion
+        (save-match-data
+          (let ((stop (cdr lines)) (limit (window-body-height nil t)))
+            (cl-flet ((height ()
+                        (cdr (window-text-pixel-size nil (car lines) (1+ stop)
+                                                     nil limit nil t))))
+              (let* ((old (unwind-protect (height) (delete-overlay ov)))
+                     (delta (and (< old limit) (- old (height)))))
+                (when (and delta (> delta 0))
+                  (setq prettytex--edit-space (make-overlay stop (1+ stop) nil t nil))
+                  (overlay-put prettytex--edit-space 'window (selected-window))
+                  (overlay-put prettytex--edit-space 'evaporate t)
+                  (overlay-put prettytex--edit-space 'line-spacing delta)
+                  ;; A property replaces the buffer's spacing, which can be
+                  ;; relative to the font.  Recover the difference in pixels.
+                  (when line-spacing
+                    (overlay-put prettytex--edit-space 'line-spacing
+                                 (max 0 (+ delta (- old (height))))))))))))
+    (delete-overlay ov)))
+
+(defun prettytex--resume-editing (&optional discard)
+  "Expose source before the command operates on the original point.
+DISCARD skips measurement during cleanup or a programmatic edit."
   (when-let* ((ov prettytex--idle-overlay))
     (setq prettytex--idle-overlay nil)
     (when (overlay-buffer ov)
       (if (overlay-get ov 'prettytex-math)
-          (delete-overlay ov)
+          (if discard (delete-overlay ov) (prettytex--reveal ov))
         (overlay-put ov 'display nil)))))
 
 (defun prettytex--fontify (start end &optional continuing)
@@ -654,6 +755,7 @@ the display while waiting for that pass or rerendering unchanged math."
   (when (memq prettytex-display '(pretty hybrid))
     (let ((old prettytex--current))
       (when (and old (not (and (<= (car old) (point)) (< (point) (cdr old)))))
+        (prettytex--clear-edit-space)
         (setq prettytex--current nil)
         (when (<= (point-min) (car old) (point-max))
           (save-match-data
@@ -663,7 +765,7 @@ the display while waiting for that pass or rerendering unchanged math."
     (dolist (ov (overlays-at (point)))
       (when (and (overlay-get ov 'prettytex-math) (not (eq ov prettytex--idle-overlay)))
         (setq prettytex--current (cons (overlay-start ov) (overlay-end ov)))
-        (delete-overlay ov)))
+        (prettytex--reveal ov)))
     (if (or prettytex--current
             (and (eq prettytex-display 'hybrid)
                  (eq (get-char-property (point) 'prettytex-preview) 'ready)))
@@ -737,18 +839,20 @@ For a spanning cell, enter the first column of its span."
 (defun prettytex--change (beg end old-length)
   (when (memq prettytex-display '(pretty hybrid))
     ;; Programmatic edits need not go through the command loop.
-    (prettytex--resume-editing)
+    (prettytex--resume-editing t)
     (let ((old prettytex--current))
       (if (and old (< (car old) beg) (< (+ beg old-length) (cdr old)))
           ;; The fragment is already open for editing.  Keep it open
           ;; and let `prettytex--move' check its new bounds on exit.
           (setq prettytex--current (cons (car old) (+ (cdr old) (- end beg old-length))))
+        (prettytex--clear-edit-space)
         (setq prettytex--current nil)
         (prettytex--invalidate-edit beg end)))))
 
 (defun prettytex--clear (&optional keep-previews)
   (prettytex--cancel-idle)
-  (prettytex--resume-editing)
+  (prettytex--resume-editing t)
+  (prettytex--clear-edit-space)
   (when-let* (((not keep-previews))
               (clear (prettytex-adapter-clear prettytex--adapter)))
     (funcall clear))
