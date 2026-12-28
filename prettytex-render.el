@@ -1207,6 +1207,13 @@ a wide blank so its scaled height stays within the surrounding line."
         (/ em (* 18.0 (aref space 4))))
       (/ 1.0 6)))
 
+(defun prettytex--pass-space-unit ()
+  "Share the unscaled spacing unit across formulas in one pass."
+  (let ((cache (prettytex--pass-cache)))
+    (if cache
+        (or (gethash 'space cache) (puthash 'space (prettytex--space-unit) cache))
+      (prettytex--space-unit))))
+
 (defun prettytex--operand-rows (box width pad &optional align)
   "Position the lines of BOX within WIDTH, following PAD."
   (let* ((space (- width (car box)))
@@ -1571,7 +1578,7 @@ separation in pixels.  DROP is the offset from `prettytex--pair-drop'."
               (chars (prettytex--script-glyphs text size))
               ((not (string-match-p "[⁽₍⁾‍]" chars)))
               (face (list size 'prettytex-script-face 'prettytex-symbol-face))
-              (font (font-at 0 nil (propertize "𝑥" 'face face)))
+              (font (prettytex--math-font face))
               (family (font-get font :family))
               (info (font-info font))
               ((> (aref info 3) 0))
@@ -1586,6 +1593,15 @@ separation in pixels.  DROP is the offset from `prettytex--pair-drop'."
      :ascent (cl-loop for g across glyphs maximize (aref g 7))
      :descent (cl-loop for g across glyphs maximize (aref g 8))
      :shift (cadr (get-text-property 0 'display text)))))
+
+(defun prettytex--pass-operator (char)
+  "Reuse the measured sign of an operator, never its individual limits."
+  (let* ((cache (prettytex--pass-cache))
+         (key (and cache (cons char prettytex-scale))))
+    (or (and cache (gethash key cache))
+        (let ((run (prettytex--operator-run char)))
+          (when (and run cache) (puthash key run cache))
+          run))))
 
 (defun prettytex--operator-run (char)
   "Size CHAR relative to the surrounding font and center its ink on the math axis."
@@ -1641,7 +1657,7 @@ when limits need more than one baseline or font."
     (setq prettytex--metric-candidate 'found))
   (when (eq auto-composition-function #'auto-compose-chars)
     (catch 'grid
-      (let ((op (or (prettytex--operator-run (cadr atom)) (throw 'grid nil)))
+      (let ((op (or (prettytex--pass-operator (cadr atom)) (throw 'grid nil)))
             (vertical (prettytex--stack-limits-p atom 0))
             upper lower)
         (unless (eq (caar tail) 'script)
@@ -1924,7 +1940,7 @@ Return nil to keep the original rendering if the font cannot fit it."
              (face (append (list (list :height (float scale)))
                            (unless sign '(prettytex-script-face)) '(prettytex-symbol-face))))
         ;; A code font may have the extender but lack mathematical italics.
-        (when-let* ((font (font-at 0 nil (propertize "𝑥" 'face face)))
+        (when-let* ((font (prettytex--math-font face))
                     (family (font-get font :family))
                     (info (font-info font))
                     ((> (aref info 3) 0))
@@ -2270,7 +2286,7 @@ With nil, preserve the native structure of TREE."
                                        (not (eq children 'custom))))
                             (gap (when mu
                                    (unless space-unit
-                                     (setq space-unit (prettytex--space-unit))
+                                     (setq space-unit (prettytex--pass-space-unit))
                                      (when (eq prettytex--metric-candidate 'check)
                                        (setq prettytex--metric-candidate 'found)))
                                    (* mu space-unit (if auto prettytex-math-spacing-scale 1))))

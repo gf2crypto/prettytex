@@ -179,7 +179,8 @@ alignment rows, paragraph math and indivisible terms alone."
   (with-current-buffer (if window (window-buffer window) (current-buffer))
     (when prettytex--flow-overlays
       (when-let* ((width (prettytex--math-width))
-                  ((not (equal width prettytex--flow-width))))
+                  ((not (equal width prettytex--flow-width)))
+                  (prettytex--pass-metrics (list (current-buffer))))
         (setq prettytex--flow-width width)
         (maphash
          (lambda (ov _)
@@ -380,17 +381,18 @@ Use the first ascent and last descent, leaving the space between rows alone."
     (funcall resize win))
   (save-restriction
     (widen)
-    (dolist (ov (overlays-in (point-min) (point-max)))
-      (when (overlay-get ov 'prettytex-math)
-        (when-let* ((tree (overlay-get ov 'prettytex-metric-tree))
-                    ((display-graphic-p)))
-          (prettytex--refit-math ov tree))
-        (if-let* ((fit (overlay-get ov 'prettytex-fit)))
-            (funcall fit ov)
-          (when (or (overlay-get ov 'before-string) (overlay-get ov 'prettytex-flow-tree)
-                    (overlay-get ov 'prettytex-lines)
-                    (overlay-get ov 'prettytex-table-flow))
-            (prettytex--center ov)))))))
+    (let ((prettytex--pass-metrics (list (current-buffer))))
+      (dolist (ov (overlays-in (point-min) (point-max)))
+        (when (overlay-get ov 'prettytex-math)
+          (when-let* ((tree (overlay-get ov 'prettytex-metric-tree))
+                      ((display-graphic-p)))
+            (prettytex--refit-math ov tree))
+          (if-let* ((fit (overlay-get ov 'prettytex-fit)))
+              (funcall fit ov)
+            (when (or (overlay-get ov 'before-string) (overlay-get ov 'prettytex-flow-tree)
+                      (overlay-get ov 'prettytex-lines)
+                      (overlay-get ov 'prettytex-table-flow))
+              (prettytex--center ov))))))))
 
 (defun prettytex--standalone-p (fragment)
   "Whether FRAGMENT is a display formula on its own lines."
@@ -655,6 +657,7 @@ DISCARD skips measurement during cleanup or a programmatic edit."
   "Process lines from START to END, or resume at START if CONTINUING."
   (when (and prettytex--adapter (memq prettytex-display '(pretty hybrid)))
     (let ((cursor (point))
+          (prettytex--pass-metrics (list (current-buffer)))
           (preview (prettytex-adapter-preview-property prettytex--adapter))
           (deadline (and prettytex-time-budget
                          (+ (float-time) prettytex-time-budget))))

@@ -12,6 +12,24 @@
 (defvar prettytex-subscript-lower)
 (defvar prettytex-superscript-raise)
 
+(defvar prettytex--pass-metrics nil
+  "Temporary metrics for one fontification or refit pass in one buffer.
+The car identifies the buffer.  Allocate the table only on first use.")
+
+(defun prettytex--pass-cache ()
+  (when (eq (car prettytex--pass-metrics) (current-buffer))
+    (or (cdr prettytex--pass-metrics)
+        (setcdr prettytex--pass-metrics (make-hash-table :test #'equal)))))
+
+(defun prettytex--math-font (face)
+  "Resolve the math italic probe for FACE once per pass.
+The full face includes the current size and any nested scaling."
+  (let ((cache (prettytex--pass-cache)))
+    (or (and cache (gethash face cache))
+        (let ((font (font-at 0 nil (propertize "𝑥" 'face face))))
+          (when (and font cache) (puthash face font cache))
+          font))))
+
 ;; Each entry is (GLYPH X Y).  Y is measured upwards from the baseline.
 ;; TOP and BOTTOM are signed coordinates of the ink, not line heights.
 (cl-defstruct (prettytex-inline--box (:constructor prettytex-inline--make))
@@ -238,7 +256,7 @@ joint move towards the numerator or denominator of an asymmetric ratio."
          (span (- (car bounds) (cdr bounds))))
     (cl-labels
         ((measure (style)
-           (when-let* ((font (font-at 0 nil (propertize "𝑥" 'face style)))
+           (when-let* ((font (prettytex--math-font style))
                        (family (font-get font :family))
                        (info (font-info font))
                        (glyphs (font-get-glyphs font 0 (length chars) chars))
@@ -353,7 +371,7 @@ joint move towards the numerator or denominator of an asymmetric ratio."
                 (n (length (car rows)))
                 ((and (<= 1 n 6) (cl-every (lambda (r) (length= r n)) rows)))
                 (face (list (list :height (float scale)) 'prettytex-symbol-face))
-                (font (font-at 0 nil (propertize "𝑥" 'face face)))
+                (font (prettytex--math-font face))
                 (family (font-get font :family))
                 (info (font-info font))
                 (height (aref info 3))

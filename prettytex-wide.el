@@ -8,6 +8,7 @@
 ;;; Code:
 (require 'cl-lib)
 (require 'composite)
+(require 'prettytex-inline)
 (require 'subr-x)
 (declare-function prettytex--styled "prettytex-render" (char alphabet))
 
@@ -273,7 +274,7 @@ the horizontal metrics in the private display sequence."
             (when (eq (cadr face) 'prettytex-variable-face)
               (aset body i (prettytex--styled (aref base i) "symit")))))
         (let* ((face (list (list :height (float scale)) 'prettytex-symbol-face))
-               (font (font-at 0 nil (propertize "𝑥" 'face face))))
+               (font (prettytex--math-font face)))
           (when font
             (when (memq mark '(?ˆ ?˜)) (prettytex-wide--prepare font))
             (when (prettytex-wide--layout font mark body)
