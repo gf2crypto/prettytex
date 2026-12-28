@@ -34,7 +34,8 @@ For powers within powers, each further rise uses the parent exponent's height."
   :type 'float)
 (defcustom prettytex-paired-scripts t
   "Place simple subscripts and superscripts in one column in graphical Emacs.
-Keep separate shifts for nested or decorated scripts and missing glyphs."
+Allow one trailing nested script per row.  Keep separate shifts for
+more complex scripts and missing glyphs."
   :type 'boolean)
 (defcustom prettytex-inline-stacks t
   "Use measured horizontal bars for short fractions and roots in paragraphs.
@@ -1472,6 +1473,97 @@ separation in pixels.  DROP is the offset from `prettytex--pair-drop'."
                        x (+ x (aref glyph 4)) width (max width x)))
         (vconcat (nreverse rules))))))
 
+(cl-defstruct prettytex--run text width height ascent descent shift)
+
+(defun prettytex--nested-run (text)
+  "Measure one flat TEXT run in its actual script size."
+  (when-let* ((size (car-safe (get-text-property 0 'face text)))
+              ((consp size))
+              (chars (prettytex--script-glyphs text size))
+              ((not (string-match-p "[⁽₍⁾‍]" chars)))
+              (face (list size 'prettytex-script-face 'prettytex-symbol-face))
+              (font (font-at 0 nil (propertize "𝑥" 'face face)))
+              (family (font-get font :family))
+              (info (font-info font))
+              ((> (aref info 3) 0))
+              ((cl-every #'identity (font-get-glyphs font 0 3 "⁽₍⁾")))
+              (glyphs (font-get-glyphs font 0 (length chars) chars))
+              ((cl-every (lambda (g) (and g (> (aref g 4) 0))) glyphs))
+              (width (cl-loop for g across glyphs sum (aref g 4)))
+              ((> width 1)))
+    (make-prettytex--run
+     :text (propertize chars 'face (cons (list :family (format "%s" family)) face))
+     :width width :height (aref info 3)
+     :ascent (cl-loop for g across glyphs maximize (aref g 7))
+     :descent (cl-loop for g across glyphs maximize (aref g 8))
+     :shift (cadr (get-text-property 0 'display text)))))
+
+(defun prettytex--nested-row (text split opposite)
+  "Measure TEXT up to SPLIT and its optional trailing script.
+Split a flat row opposite a nested one at OPPOSITE to align both tails."
+  (let* ((cut (or split (min opposite (length text))))
+         (head (prettytex--nested-run (substring text 0 cut)))
+         (tail (and (< cut (length text)) (prettytex--nested-run (substring text cut)))))
+    (when (and head (or tail (= cut (length text)))
+               (or (not split) (< (prettytex--run-height tail) (prettytex--run-height head))))
+      (cons head tail))))
+
+(defun prettytex--nested-place (run y &optional marker)
+  "Raise RUN by Y pixels.  MARKER selects its advance in a shared column."
+  (when run
+    (let* ((s (prettytex--run-text run))
+           (text (if marker (concat (string marker #x200d) s "⁾") s)))
+      (add-text-properties 0 (length text)
+                           (list 'face (get-text-property 0 'face s)
+                                 'display (list 'raise (/ (float y) (prettytex--run-height run)))
+                                 'prettytex-pair t 'prettytex-nested t)
+                           text)
+      text)))
+
+(defun prettytex--nested-column (lower upper low high)
+  "Place LOWER and UPPER at LOW and HIGH with the wider run last."
+  (cond ((null lower) (prettytex--nested-place upper high))
+        ((null upper) (prettytex--nested-place lower low))
+        ((<= (prettytex--run-width lower) (prettytex--run-width upper))
+         (concat (prettytex--nested-place lower low ?⁽) (prettytex--nested-place upper high ?₍)))
+        (t (concat (prettytex--nested-place upper high ?⁽) (prettytex--nested-place lower low ?₍)))))
+
+(defun prettytex--run-y (run)
+  "Return the baseline shift of RUN in pixels."
+  (round (* (prettytex--run-height run) (prettytex--run-shift run))))
+
+(defun prettytex--nested-cut (text)
+  "Return the first change of baseline in TEXT, ignoring equal raise lists."
+  (let ((shift (get-text-property 0 'display text)))
+    (cl-loop for i from 1 below (length text)
+             unless (equal shift (get-text-property i 'display text)) return i)))
+
+(defun prettytex--nested-pair (lower upper)
+  "Place LOWER and UPPER together, retaining a smaller trailing script.
+Adjust the entire upper row to clear the ink in both columns."
+  (when-let* (((eq auto-composition-function #'auto-compose-chars))
+              ((and (<= 1 (length lower) 12) (<= 1 (length upper) 12)))
+              (cuts (cons (prettytex--nested-cut lower) (prettytex--nested-cut upper)))
+              ((or (car cuts) (cdr cuts)))
+              (lo (prettytex--nested-row lower (car cuts) (cdr cuts)))
+              (hi (prettytex--nested-row upper (cdr cuts) (car cuts))))
+    (let* ((base (car lo)) (sub (cdr lo)) (power (car hi)) (sup (cdr hi))
+           (h (prettytex--run-height base)) (gap (max 1 (round (* 0.08 h))))
+           (low (prettytex--run-y base)) (high (prettytex--run-y power))
+           (low2 (and sub (if (< (prettytex--run-shift sub) (prettytex--run-shift base))
+                              (- low (round (* h prettytex-subscript-lower)))
+                            (prettytex--run-y sub))))
+           (high2 (and sup (prettytex--run-y sup)))
+           (lift (max 0 (- (+ low (prettytex--run-ascent base) gap
+                              (prettytex--run-descent power)) high)
+                      (if (and sub sup)
+                          (- (+ low2 (prettytex--run-ascent sub) gap
+                                (prettytex--run-descent sup)) high2)
+                        0))))
+      (prettytex-wide--enable)
+      (concat (prettytex--nested-column base power low (+ high lift))
+              (prettytex--nested-column sub sup low2 (and high2 (+ high2 lift)))))))
+
 (defun prettytex--pair-scripts (first second lower-first)
   "Compose FIRST and SECOND, preserving the original order in the string.
 LOWER-FIRST means FIRST is the subscript.  Return nil for separate layout."
@@ -1935,6 +2027,11 @@ With nil, preserve the native structure of TREE."
                            (let ((other (script (car tail) depth size offset alphabet)))
                              (setq consumed t)
                              (or (prettytex--pair-scripts inner other (eq value ?_))
+                                 (when (or (assq 'script children)
+                                           (assq 'script (nth 2 (car tail))))
+                                   (if (eq value ?_)
+                                       (prettytex--nested-pair inner other)
+                                     (prettytex--nested-pair other inner)))
                                  (concat inner other))))
                           ((and previous-top (eq value ?^))
                            (prettytex-inline--raise-power inner previous-top))

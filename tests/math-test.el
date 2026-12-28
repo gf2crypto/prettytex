@@ -799,7 +799,7 @@
 (ert-deftest prettytex-pair-preserve ()
   (should (equal (prettytex-test-draw "x^2_i") "x^{2}_{i}"))
   (cl-letf (((symbol-function 'char-displayable-p) (lambda (_) t)))
-    (dolist (body '("x_{q^m}^n" "F^{2^m}" "x_i+y^2" "x_{a\\,b}^c" "x_{\\underline{i}}^2"))
+    (dolist (body '("x_{q^{m^2}}^n" "x_{i_j+1}^k" "F^{2^m}" "x_i+y^2" "x_{a\\,b}^c" "x_{\\underline{i}}^2"))
       (let ((text (prettytex-test-draw body t))
             (prettytex-paired-scripts nil))
         (should text)

@@ -188,11 +188,33 @@ collections and variants without an independent horizontal advance."
           (aset (aref (car glyphs) 9) 2 width)
           (vconcat (list header nil) (nreverse glyphs)))))))
 
+(defun prettytex-wide--script-run (gs &rest _)
+  "Shape one of two overlapping script runs in glyph string GS.
+Emacs needs a positive advance.  The shorter run takes one pixel,
+then the longer run starts one pixel back and sets the column width.
+Shape both as units so redisplay cannot erase part of the first."
+  (let* ((header (aref gs 0)) (end (- (length header) 2))
+         (chars (substring header 3 (1+ end)))
+         (glyphs (font-get-glyphs (aref header 0) 0 (length chars) chars))
+         (first (= (aref header 1) ?⁽))
+         (x (if first 0 -1)))
+    (when (cl-every #'identity glyphs)
+      (cl-loop for g across glyphs do
+               (aset g 0 0) (aset g 1 end)
+               (aset g 9 (vector x 0 0))
+               (cl-incf x (aref g 4)))
+      (aset (aref (aref glyphs (1- (length glyphs))) 9) 2 (if first 1 x))
+      (vconcat (list header nil) glyphs))))
+
 (defun prettytex-wide--enable ()
   "Add narrowly matched rules to a child of the buffer's composition table."
   (unless (eq composition-function-table prettytex-wide--table)
     (let ((table (make-char-table nil)))
       (set-char-table-parent table composition-function-table)
+      (dolist (marker '(?⁽ ?₍))
+        (aset table marker (cons (vector (concat (string marker #x200d) "[^⁾\n]\\{1,12\\}⁾")
+                                         0 #'prettytex-wide--script-run)
+                                 (aref composition-function-table marker))))
       (dolist (pair prettytex-wide--marks)
         (let* ((mark (cdr pair))
                (pattern (concat (string mark #x200d) "([^()\n]\\{2,12\\})")))

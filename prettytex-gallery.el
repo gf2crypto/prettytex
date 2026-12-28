@@ -36,7 +36,8 @@
     ("inline-brackets" "Высота скобок и знака модуля" "\\left[1+\\frac{a}{b}\\right]^2+\\left|\\frac{x}{y}\\right|")
     ("wide-hats" "Ширина шляпки" "\\widehat{AB}+\\widehat{ABC}+\\widehat{xy}")
     ("wide-tildes" "Тильда и внешний индекс" "\\widetilde{xy}+\\widetilde{xyz}+\\widetilde{XYZ}_i")
-    ("wide-arrows" "Направление стрелок" "\\overrightarrow{AB}+\\overleftarrow{XYZ}+\\overleftrightarrow{AB}"))
+    ("wide-arrows" "Направление стрелок" "\\overrightarrow{AB}+\\overleftarrow{XYZ}+\\overleftrightarrow{AB}")
+    ("nested-pairs" "Вложенные индексы" "a_{i_j}^{k^2}+x_{i+1}^{q^{m-1}}"))
   "Reference names, captions, literal bodies and optional display context.")
 
 (defface prettytex-gallery-heading '((t :inherit font-lock-function-name-face :weight bold))
