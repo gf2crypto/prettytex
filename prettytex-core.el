@@ -40,6 +40,10 @@ CONFLICT checks for incompatible display properties on BEG through END."
 (defvar-local prettytex--cache nil)
 (defvar-local prettytex--current nil)
 (defvar-local prettytex--edit-space nil)
+(defvar-local prettytex--cell-edit nil
+  "While editing a grid, (LEFT RIGHT LENGTH) or cell bounds on markup.
+LEFT and RIGHT cover the source outside the editable cell.  LENGTH
+is the original grid length used by click targets in the display.")
 (defvar-local prettytex--idle-timer nil)
 (defvar-local prettytex--idle-overlay nil)
 (defvar-local prettytex--pending nil)
@@ -441,6 +445,10 @@ Unless LOCAL-ONLY, offer unsupported syntax to the preview adapter."
           (let ((ov (make-overlay beg end nil t nil))
                 (vertical (and (eq (caar tree) 'grid-expression) (cadar tree))))
             (overlay-put ov 'prettytex-math t)
+            (when (eq (caar tree) 'grid-expression)
+              (let ((spec (nth 3 (car (nth 2 (car tree))))))
+                (when (and (prettytex--array-p spec) (prettytex--array-cell-ends spec))
+                  (overlay-put ov 'prettytex-cell-ends (prettytex--array-cell-ends spec)))))
             (when (eq prettytex--metric-candidate 'found)
               (overlay-put ov 'prettytex-metric-tree tree))
             (overlay-put ov 'prettytex-source-length (- end beg))
@@ -555,6 +563,7 @@ the display while waiting for that pass or rerendering unchanged math."
 
 (defun prettytex--idle-display ()
   "Render only the formula at point, without starting a preview job."
+  (prettytex--clear-cell-edit)
   (if-let* ((bounds prettytex--current)
             ((<= (point-min) (car bounds) (point)))
             ((< (point) (cdr bounds)))
@@ -601,8 +610,97 @@ the display while waiting for that pass or rerendering unchanged math."
                prettytex-idle-delay)
              nil #'prettytex--show-at-rest (current-buffer))))))
 
+(defun prettytex--clear-cell-edit ()
+  (when (consp prettytex--cell-edit)
+    (delete-overlay (car prettytex--cell-edit))
+    (delete-overlay (cadr prettytex--cell-edit)))
+  (setq prettytex--cell-edit nil))
+
+(defun prettytex--cell-display-parts (text offset)
+  "Split TEXT around the runs of the cell at source OFFSET.
+A step number and its body share a target.  Keep intervening rows
+and other cells intact when a paragraph wraps onto several lines."
+  (when-let* ((start (text-property-any 0 (length text) 'prettytex-cell offset text)))
+    (let ((pos start) (tail start) parts)
+      (while pos
+        (when (< tail pos)
+          (let ((gap (substring text tail pos)))
+            (when (or (string-search "\n" gap)
+                      (text-property-not-all 0 (length gap) 'prettytex-cell nil gap))
+              (push gap parts))))
+        (setq tail (next-single-property-change pos 'prettytex-cell text (length text))
+              pos (text-property-any tail (length text) 'prettytex-cell offset text)))
+      (push (substring text tail) parts)
+      (cons (substring text 0 start) (apply #'concat (nreverse parts))))))
+
+(defun prettytex--cell-cover (start end text right)
+  ;; Insertion at either edge of the editable range belongs to its source.
+  ;; Align-to spacers work in a before-string, not in replacement text.
+  (let ((part (make-overlay start end nil right nil)))
+    (overlay-put part 'prettytex-cell-part (- end start))
+    (overlay-put part 'before-string text)
+    (overlay-put part 'display "")
+    part))
+
+(defun prettytex--cell-at (ends position)
+  "Return the nearest cell start enclosing relative POSITION."
+  (let (offset)
+    (maphash (lambda (start finish)
+               (when (and (< start finish) (<= start position finish)
+                          (or (null offset) (> start offset)))
+                 (setq offset start)))
+             ends)
+    offset))
+
+(defun prettytex--reveal-cell (ov)
+  "Replace OV by two covers, leaving only the cell at point editable."
+  (when-let* ((ends (overlay-get ov 'prettytex-cell-ends)))
+    (let ((beg (overlay-start ov)) (end (overlay-end ov)))
+      (setq prettytex--cell-edit ends)
+      (when-let* ((offset (prettytex--cell-at ends (- (point) beg)))
+                  (stop (+ beg (gethash offset ends)))
+                  ((<= (point-min) beg (point) stop end (point-max)))
+                  ((not (or (use-region-p) (bound-and-true-p isearch-mode))))
+                  (text (concat (overlay-get ov 'before-string) (overlay-get ov 'display)
+                                (overlay-get ov 'after-string)))
+                  (parts (prettytex--cell-display-parts text offset)))
+        (setq stop (max (point) (save-excursion
+                                  (goto-char stop)
+                                  (skip-chars-backward " \t\r\n" (+ beg offset))
+                                  (point))))
+        (delete-overlay ov)
+        (setq prettytex--cell-edit
+              (list (prettytex--cell-cover beg (+ beg offset) (car parts) nil)
+                    (prettytex--cell-cover stop end (cdr parts) t)
+                    (- end beg)))))))
+
+(defun prettytex--cell-contains-p (start end)
+  (and (consp prettytex--cell-edit)
+       (<= (overlay-end (car prettytex--cell-edit)) start end
+           (overlay-start (cadr prettytex--cell-edit)))
+       ;; A deletion across an edge can leave both ends at point.
+       (cl-loop for part in (list (car prettytex--cell-edit) (cadr prettytex--cell-edit))
+                always (= (- (overlay-end part) (overlay-start part))
+                          (overlay-get part 'prettytex-cell-part)))))
+
+(defun prettytex--move-cell ()
+  "Recompute the display on a change of cell, never per keystroke."
+  (unless (or (and (not (use-region-p)) (not (bound-and-true-p isearch-mode))
+                   (prettytex--cell-contains-p (point) (point)))
+              (and (hash-table-p prettytex--cell-edit) prettytex--current
+                   (not (prettytex--cell-at prettytex--cell-edit (- (point) (car prettytex--current))))))
+    (prettytex--clear-cell-edit)
+    (when-let* ((bounds prettytex--current)
+                ((<= (point-min) (car bounds) (point)))
+                ((< (point) (cdr bounds)))
+                ((<= (cdr bounds) (point-max)))
+                (fragment (prettytex--matching-fragment (car bounds) (cdr bounds)))
+                (ov (prettytex--show fragment t)))
+      (unless (prettytex--reveal-cell ov) (delete-overlay ov)))))
+
 (defun prettytex--clear-edit-space ()
-  "Remove the temporary line spacing belonging to the open fragment."
+  "Remove the temporary presentation belonging to the open fragment."
+  (prettytex--clear-cell-edit)
   (when prettytex--edit-space
     (delete-overlay prettytex--edit-space)
     (setq prettytex--edit-space nil)))
@@ -627,6 +725,10 @@ the display while waiting for that pass or rerendering unchanged math."
   "Reveal OV, retaining its height only in the selected window.
 Measure the local lines on entry, never during typing or JIT fontification."
   (prettytex--clear-edit-space)
+  (unless (prettytex--reveal-cell ov)
+    (prettytex--reveal-source ov)))
+
+(defun prettytex--reveal-source (ov)
   (if-let* ((lines (prettytex--edit-lines ov)))
       (save-excursion
         (save-match-data
@@ -660,7 +762,13 @@ DISCARD skips measurement during cleanup or a programmatic edit."
 
 (defun prettytex--fontify (start end &optional continuing)
   "Process lines from START to END, or resume at START if CONTINUING."
-  (when (and prettytex--adapter (memq prettytex-display '(pretty hybrid)))
+  ;; AUCTeX's rewind would otherwise parse the whole table before the
+  ;; normal current-fragment check.  These cells already have a display.
+  (when (and prettytex--adapter (memq prettytex-display '(pretty hybrid))
+             (not (and (consp prettytex--cell-edit) prettytex--current
+                       (<= (car prettytex--current) start end (cdr prettytex--current))
+                       (<= (car prettytex--current) (point))
+                       (< (point) (cdr prettytex--current)))))
     (let ((cursor (point))
           (prettytex--pass-metrics (list (current-buffer)))
           (preview (prettytex-adapter-preview-property prettytex--adapter))
@@ -718,6 +826,12 @@ DISCARD skips measurement during cleanup or a programmatic edit."
                   (if (and (<= beg cursor) (< cursor finish))
                       (progn
                         (setq prettytex--current (cons beg finish))
+                        (when (and (eq (prettytex-fragment-kind fragment) 'environment)
+                                   (or (string-match-p prettytex--table-opener (prettytex-fragment-body fragment))
+                                       (string-match-p prettytex--algorithm-opener (prettytex-fragment-body fragment))))
+                          (save-excursion
+                            (goto-char cursor)
+                            (prettytex--move-cell)))
                         (prettytex--schedule-idle))
                     (prettytex--show fragment))
                   (goto-char finish))))
@@ -769,6 +883,7 @@ DISCARD skips measurement during cleanup or a programmatic edit."
             (if-let* ((frag (prettytex--matching-fragment (car old) (cdr old))))
                 (prettytex--show frag)
               (prettytex--invalidate-edit (car old) (min (point-max) (cdr old))))))))
+    (when prettytex--cell-edit (prettytex--move-cell))
     (dolist (ov (overlays-at (point)))
       (when (and (overlay-get ov 'prettytex-math) (not (eq ov prettytex--idle-overlay)))
         (setq prettytex--current (cons (overlay-start ov) (overlay-end ov)))
@@ -782,7 +897,8 @@ DISCARD skips measurement during cleanup or a programmatic edit."
 ;;;###autoload
 (defun prettytex-edit-table-cell (&optional event)
   "Reveal the table cell or algorithm step clicked in EVENT.
-From the keyboard, ask for a row and a column starting at one.
+From the keyboard, ask for a row and, for tables or parallel procedures,
+a column starting at one.  Headers count as rows.
 For a spanning cell, enter the first column of its span."
   (interactive (list (when (mouse-event-p last-input-event) last-input-event)))
   (when event (mouse-set-point event))
@@ -793,17 +909,24 @@ For a spanning cell, enter the first column of its span."
          (body (and beg (<= (point-min) beg (point)) (< (point) end) (<= end (point-max))
                     (buffer-substring-no-properties beg end)))
          (tree (and body (or (string-match-p prettytex--table-opener body)
-                             (and event (string-match-p prettytex--algorithm-opener body)))
+                             (string-match-p prettytex--algorithm-opener body))
                     (prettytex--parse-cached body beg)))
          (spec (nth 3 (car (nth 2 (car tree)))))
          (cells (and (prettytex--array-p spec) (prettytex--array-cell-starts spec))))
-    (unless cells (user-error "No supported tabular at point"))
+    (unless cells (user-error "No supported table or algorithm at point"))
     (let ((offset
            (if event
                (when-let* ((hit (posn-string (event-start event))))
                  (get-text-property (cdr hit) 'prettytex-cell (car hit)))
-             (gethash (cons (1- (read-number "Row: ")) (1- (read-number "Column: "))) cells))))
+             (let* ((row (1- (read-number "Row: ")))
+                    (column (if (and (string-match prettytex--algorithm-opener body)
+                                     (not (equal (match-string 1 body) "pchstack")))
+                                1 (1- (read-number "Column: ")))))
+               (gethash (cons row column) cells)))))
       (unless offset (user-error "No cell starts here"))
+      (when (and event (consp prettytex--cell-edit)
+                 (> (+ beg offset) (overlay-end (car prettytex--cell-edit))))
+        (cl-incf offset (- end beg (nth 2 prettytex--cell-edit))))
       (goto-char (+ beg offset))
       (prettytex--move))))
 
@@ -851,7 +974,10 @@ For a spanning cell, enter the first column of its span."
       (if (and old (< (car old) beg) (< (+ beg old-length) (cdr old)))
           ;; The fragment is already open for editing.  Keep it open
           ;; and let `prettytex--move' check its new bounds on exit.
-          (setq prettytex--current (cons (car old) (+ (cdr old) (- end beg old-length))))
+          (progn
+            (when (and prettytex--cell-edit (not (prettytex--cell-contains-p beg end)))
+              (prettytex--clear-cell-edit))
+            (setq prettytex--current (cons (car old) (+ (cdr old) (- end beg old-length)))))
         (prettytex--clear-edit-space)
         (setq prettytex--current nil)
         (prettytex--invalidate-edit beg end)))))

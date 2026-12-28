@@ -2731,10 +2731,11 @@
             (pair (prettytex-test-pseudocode "pchstack")))
         (should (string-search "Алгоритм: Count ones" shown))
         (should (string-search "│  если" shown))
-        (should (string-search "│  │  s←s+1" shown))
+        (should (string-search (if (display-graphic-p) "│  │  s ← s + 1" "│  │  s←s+1") shown))
         (should (string-search "вернуть s" shown))
         (should (string-match-p "First(x) +Second(x)" pair))
-        (should (string-match-p "y←x\\+1 +вернуть x" pair))
+        (should (string-match-p (if (display-graphic-p) "y ← x \\+ 1 +вернуть x"
+                                "y←x\\+1 +вернуть x") pair))
         (should (equal before (org-export-as 'latex nil nil t))))
       (search-forward "s+1")
       (prettytex--move)
@@ -2744,7 +2745,8 @@
       (undo-boundary)
       (goto-char 1)
       (prettytex--move)
-      (should (string-search "s←s+10" (prettytex-test-pseudocode "algorithm")))
+      (should (string-search (if (display-graphic-p) "s ← s + 10" "s←s+10")
+                             (prettytex-test-pseudocode "algorithm")))
       (undo-only 1)
       (should (equal source (buffer-string)))
       (should (equal before (org-export-as 'latex nil nil t)))
@@ -2767,7 +2769,8 @@
       (prettytex-latex-appearance-mode 1)
       (let ((shown (prettytex-test-pseudocode "algorithm")))
         (should (string-search "Algorithm 1.2: Count ones" shown))
-        (should (string-match-p "7 +│  │  s←s\\+1" shown))
+        (should (string-match-p (if (display-graphic-p) "7 +│  │  s ← s \\+ 1"
+                                "7 +│  │  s←s\\+1") shown))
         (should (equal (prettytex-test-markup 'ref) '("1.2" "7")))
         (should (string-search "First(x)" (prettytex-test-pseudocode "pchstack"))))
       (prettytex-test--write "main.aux"

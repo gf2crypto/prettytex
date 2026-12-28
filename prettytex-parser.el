@@ -227,7 +227,7 @@
 
 (cl-defstruct (prettytex--array (:constructor prettytex--make-array))
   columns bars rules spacing overrides stretch sides braces min-width cell-starts vlines
-  table-width row-spans)
+  table-width row-spans cell-ends)
 
 (cl-defstruct (prettytex--array-row (:constructor prettytex--make-array-row))
   columns bars sizes)
@@ -862,7 +862,8 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                             512)
                      (fail))
                    (setf (prettytex--array-table-width spec) width
-                         (prettytex--array-cell-starts spec) (make-hash-table :test #'equal))))
+                         (prettytex--array-cell-starts spec) (make-hash-table :test #'equal)
+                         (prettytex--array-cell-ends spec) (make-hash-table :test #'eql))))
                (space)
                (cond (spec (array-rules spec index columns tabular))
                      ((and grid (not cases)) (setq hlines (matrix-rules index nil))))
@@ -873,7 +874,8 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                      (space)
                      (when tabular
                        (puthash (cons index col) i (prettytex--array-cell-starts spec)))
-                     (let* ((left (and grid (not cases) (take-vline)))
+                     (let* ((start i)
+                            (left (and grid (not cases) (take-vline)))
                             (standalone (and left (or (eq (peek) ?&) (at "\\\\") (at close)
                                                       (and nice (at "\\CodeAfter")))))
                             (cell
@@ -887,6 +889,8 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                               (t (array-cell (1+ depth) spec index col columns carry tabular))))
                             (size (car cell))
                             (right (and grid (not cases) (take-vline))))
+                       (when tabular
+                         (puthash start i (prettytex--array-cell-ends spec)))
                        ;; A rule in its own cell retains the column, including
                        ;; when the same column contains data in another row.
                        (cond (standalone
