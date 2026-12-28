@@ -296,6 +296,25 @@
         (should-not prettytex--auto-rules)
         (should-not prettytex-org--preamble-timer)))))
 
+(ert-deftest prettytex-auto-initial-watch-preserves-edit ()
+  (prettytex-test-with-registry
+    (insert "A \\(x\\) B \\(y\\).\n")
+    (prettytex-org-mode 1)
+    (jit-lock-fontify-now)
+    (goto-char 5)
+    (prettytex--move)
+    (let ((neighbor (cdr (get-char-property-and-overlay 13 'prettytex-math)))
+          (bounds prettytex--current)
+          (rules (make-hash-table :test #'equal)))
+      (should (and bounds neighbor))
+      ;; Complete the initial scan during an edit, without relying on timers.
+      (prettytex--update-notation nil rules t)
+      (should (eq bounds prettytex--current))
+      (should (eq neighbor (cdr (get-char-property-and-overlay 13 'prettytex-math))))
+      (let ((prettytex-display 'hybrid))
+        (prettytex--update-notation nil rules t)
+        (should-not (overlay-buffer neighbor))))))
+
 (ert-deftest prettytex-auto-reparse-only-dependent-formulas ()
   (prettytex-test-with-registry
     ;; Compare complete passes.  Idle continuation is tested separately.

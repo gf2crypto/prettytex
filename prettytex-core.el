@@ -84,11 +84,6 @@ Consume at most one newline, so a separate paragraph stays separate."
 (defcustom prettytex-center-display t
   "Center display equations rendered as text on their own lines."
   :group 'prettytex :type 'boolean)
-(defcustom prettytex-stable-editing t
-  "Keep neighboring lines steady when revealing short formulas in a GUI.
-Allow up to two extra lines around a compact standalone equation.
-Wrapping or adding source lines can still move the following text."
-  :group 'prettytex :type 'boolean)
 (defcustom prettytex-idle-delay 1.0
   "Seconds of inactivity before showing the formula at point.
 The next command sees the source at the original position.  Set this
@@ -131,7 +126,11 @@ to nil to keep the source visible until point leaves the formula."
                  (when (cl-some (lambda (name) (gethash name changes)) (cdr entry))
                    (remhash body prettytex--cache)))
                prettytex--cache))
-    (when (or files-changed (> (hash-table-count changes) 0))
+    ;; The first asynchronous Org scan can merely register paths to watch
+    ;; (even a missing article.cls).  Keep an active edit and its neighbors
+    ;; intact in Pretty.  Hybrid previews still depend on the input files.
+    (when (or (> (hash-table-count changes) 0)
+              (and files-changed (or old (not (eq prettytex-display 'pretty)))))
       (prettytex--refresh))))
 
 (defun prettytex--center-space (half)
@@ -310,7 +309,7 @@ Use the first ascent and last descent, leaving the space between rows alone."
 
 (defun prettytex--equation-source (ov)
   "Return short multiline source eligible for vertical centering."
-  (when (and prettytex-stable-editing (display-graphic-p)
+  (when (and (display-graphic-p)
              (overlay-get ov 'prettytex-standalone)
              (not (or (overlay-get ov 'prettytex-table-flow)
                       (overlay-get ov 'prettytex-pseudocode))))
@@ -465,7 +464,7 @@ Unless LOCAL-ONLY, offer unsupported syntax to the preview adapter."
               (when standalone (prettytex--remember-flow ov tree text))
               (when (or prettytex-center-display (overlay-get ov 'prettytex-lines)
                         (overlay-get ov 'prettytex-flow-tree)
-                        (and standalone prettytex-stable-editing (string-search "\n" body)))
+                        (and standalone (string-search "\n" body)))
                 (prettytex--center ov)))
             (when (eq (prettytex-fragment-kind fragment) 'environment)
               (run-hook-with-args 'prettytex--environment-shown-hook ov))
@@ -604,7 +603,7 @@ the display while waiting for that pass or rerendering unchanged math."
 (defun prettytex--edit-lines (ov)
   "Return the local range to measure for OV, ending on its last newline."
   (let ((beg (overlay-start ov)) (end (overlay-end ov)))
-    (when (and prettytex-stable-editing (display-graphic-p)
+    (when (and (display-graphic-p)
                (eq (current-buffer) (window-buffer))
                (<= (point-min) (window-start) beg end (point-max))
                (<= end (or (window-end) 0)) (<= (- end beg) 4096))

@@ -35,7 +35,7 @@
   (require 'prettytex-org)
   (require 'prettytex-typography)
   (let ((prettytex-time-budget nil) (prettytex-auto-preview nil)
-        (prettytex-idle-delay nil) (prettytex-stable-editing t))
+        (prettytex-idle-delay nil))
     (save-window-excursion
       (dolist (orgp '(t nil))
         (dolist (body '("A \\(a_{i_j}^{k^2}\\) end." "A \\(\\frac{\\frac12}{\\frac34}\\) end."
@@ -101,13 +101,6 @@
                   (check 'exit)
                   (should (get-char-property inside 'prettytex-math))
                   (should (equal (buffer-substring-no-properties b (1- e)) body))
-                  (goto-char inside)
-                  (let ((prettytex-stable-editing nil))
-                    (prettytex--move)
-                    (should-not prettytex--edit-space))
-                  (goto-char 1)
-                  (prettytex--move)
-                  (redisplay t)
                   (goto-char inside)
                   (prettytex--move)
                   (when (string-prefix-p "A " body)
