@@ -276,6 +276,7 @@ alignment rows, paragraph math and indivisible terms alone."
 (defun prettytex--center (ov &optional width)
   "Align OV relative to each window, reusing its original unwrapped display."
   (let ((faces face-remapping-alist)
+        (composition-table composition-function-table)
         (center prettytex-center-display)
         (limit (and (or (overlay-get ov 'prettytex-table-flow)
                         (and prettytex-wrap-display (overlay-get ov 'prettytex-flow-tree)))
@@ -285,6 +286,7 @@ alignment rows, paragraph math and indivisible terms alone."
                    (unless (memq tag (overlay-get ov 'prettytex-row-suffixes)) tag)))
     (with-temp-buffer
       (setq-local face-remapping-alist faces
+                  composition-function-table composition-table
                   display-line-numbers nil line-prefix nil wrap-prefix nil)
       ;; The grid reuses each run when converting cell offsets to spacers.
       ;; Cache by identity so equal text with different faces stays distinct.
@@ -869,6 +871,7 @@ functions, including advice pending on an unloaded AUCTeX library."
 (defun prettytex-core-stop ()
   "Detach the current adapter and discard only this buffer's display state."
   (when prettytex--adapter
+    (prettytex-wide--disable)
     (prettytex--release-handlers 'prettytex--core-handlers)
     (remove-hook 'text-scale-mode-hook #'prettytex--recenter t)
     (remove-hook 'window-size-change-functions #'prettytex--resize-math t)

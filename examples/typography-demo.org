@@ -59,8 +59,18 @@
 \(\ddot{x}\), \(\dddot{y}\), \(\check{u}\), \(\breve{v}\), \(\acute{e}\),
 \(\grave{a}\), \(\mathring{A}\).
 
-Сравните стрелку в строке \(\overrightarrow{AB}\) и над буквами в
-отдельной формуле.
+** Длинные знаки над буквами
+:PROPERTIES:
+:CUSTOM_ID: wide-accents
+:END:
+
+Сравните \(\widehat{AB}\) и \(\widehat{ABC}\), затем
+\(\widetilde{xy}\) и \(\widetilde{xyz}\). В \(\widehat{ABC}_i\)
+индекс \(i\) стоит за правым краем шляпки.
+
+В \(\overrightarrow{AB}+\overrightarrow{BC}=\overrightarrow{AC}\)
+каждая стрелка относится к своей паре букв. Сравните с записью
+на отдельной строке и проверьте направление двух последних стрелок.
 
 \[
   \overrightarrow{AB}+\overrightarrow{BC}=\overrightarrow{AC}

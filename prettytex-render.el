@@ -3,6 +3,7 @@
 ;;; Code:
 (require 'prettytex-parser)
 (require 'prettytex-inline)
+(require 'prettytex-wide)
 (require 'prettytex-table)
 (require 'color)
 
@@ -39,6 +40,10 @@ Keep separate shifts for nested or decorated scripts and missing glyphs."
   "Use measured horizontal bars for short fractions and roots in paragraphs.
 Requires a graphical display and a font with a horizontal extender.
 Fractions also require the compact fraction style."
+  :type 'boolean)
+(defcustom prettytex-wide-accents t
+  "Use the math font's wide accents and arrows above short expressions.
+If a suitable glyph is missing, keep the ordinary annotation layout."
   :type 'boolean)
 (defcustom prettytex-scale 1.0
   "Scale formula text and Hybrid math previews relative to the body font."
@@ -594,7 +599,7 @@ An unmatched delimiter makes the whole sequence unsuitable for reflow."
   "Return the relative font size at DEPTH, including the configured floor."
   (max prettytex-script-minimum (expt prettytex-script-scale depth)))
 
-(defun prettytex--grid-model (nodes draw inline &optional display)
+(defun prettytex--grid-model (nodes draw inline &optional display wide)
   "Render leaves of NODES once with DRAW, retaining the table structure."
   (cl-labels
       ((label-lines (arg)
@@ -666,9 +671,10 @@ An unmatched delimiter makes the whole sequence unsuitable for reflow."
               ((and (not inline) (eq (caar seq) 'annotation))
                (when run (push (funcall draw (nreverse run) t nil t) parts) (setq run nil))
                (pcase-let ((`(annotation ,name ,base ,above ,below) (pop seq)))
-                 (push (list 'annotation name (sequence-model base nil level base-scale)
-                             (label-lines above) (label-lines below)
-                             prettytex-scale) parts)))
+                 (push (or (and wide (not above) (not below) (funcall wide name base))
+                           (list 'annotation name (sequence-model base nil level base-scale)
+                                 (label-lines above) (label-lines below)
+                                 prettytex-scale)) parts)))
               ((and (not inline) (eq (caar seq) 'script)
                     (or (prettytex--stack-limits-p (car run) level)
                         (and (not (eq (caar run) 'script))
@@ -1658,7 +1664,16 @@ With nil, preserve the native structure of TREE."
                 (prettytex--needs-stack-p tree 0))
        (setq tree (list (list 'grid-expression nil tree))))
      (cl-labels
-        ((enclose (spec text depth offset)
+        ((wide (name nodes &optional text)
+           (when (and graphical prettytex-wide-accents (display-graphic-p)
+                      (assoc name prettytex-wide--marks)
+                      (cl-every (lambda (item)
+                                  (memq (car item) '(variable literal symbol alphabet)))
+                                nodes))
+             (when (eq prettytex--metric-candidate 'check)
+               (setq prettytex--metric-candidate 'found))
+             (prettytex-wide--render name (or text (draw nodes 0 0.0 nil)) prettytex-scale)))
+         (enclose (spec text depth offset)
            (or (and inline-bars (zerop depth)
                     (prettytex-inline--enclose spec text prettytex-scale))
                (concat (draw (list (list 'literal (substring (car spec) 0 1))) depth offset nil)
@@ -1746,7 +1761,7 @@ With nil, preserve the native structure of TREE."
                       (prettytex--grid-model children
                        (lambda (seq &optional adjacent label spaced)
                          (draw seq (if label (1+ depth) depth) offset nil (not adjacent) spaced))
-                       (and inline (not value)) display)
+                       (and inline (not value)) display #'wide)
                       graphical))
                     ('grid (throw 'unsupported nil))
                     ('rows
@@ -1773,8 +1788,10 @@ With nil, preserve the native structure of TREE."
                         ;; never move a horizontal bracket beside its base.
                         ((prettytex--vertical-annotation-p value)
                          (throw 'unsupported nil))
-                        (accent (concat (draw (list (list 'symbol accent)) depth offset nil)
-                                        (wrap base depth offset)))
+                        (accent
+                         (or (and (zerop depth) (null alphabet) (wide value children base))
+                             (concat (draw (list (list 'symbol accent)) depth offset nil)
+                                     (wrap base depth offset))))
                         (t
                          (concat (if (cdr children) (wrap base depth offset) base)
                                  (when above (draw (list (list 'script ?^ above)) depth offset nil))
@@ -1971,7 +1988,7 @@ With nil, preserve the native structure of TREE."
              (if (eq (caar tree) 'grid-expression) (nth 2 (car tree)) tree)
              (lambda (seq &optional adjacent label spaced)
                (draw seq (if label 1 0) 0.0 nil (not adjacent) spaced))
-             nil 'wrap)
+             nil 'wrap #'wide)
           (draw tree 0 0.0 nil t)))))))
 
 (provide 'prettytex-render)

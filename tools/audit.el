@@ -41,7 +41,7 @@
           (prettytex-org-preview-template-function nil)
           (prettytex-kpsewhich-roots nil)
           (show (symbol-function 'prettytex--show))
-          (row (make-vector 17 0)))
+          (row (make-vector 18 0)))
       (if orgp (org-mode) (LaTeX-mode))
       (prettytex--insert-version path (prettytex--version path))
       (set-buffer-modified-p nil)
@@ -82,7 +82,11 @@
                                (when (or (text-property-not-all 0 (length s) 'prettytex-pair nil s)
                                          (when prefix
                                            (text-property-not-all 0 (length prefix) 'prettytex-pair nil prefix)))
-                                 (cl-incf (aref row 7)))))
+                                 (cl-incf (aref row 7)))
+                               (when (or (text-property-not-all 0 (length s) 'prettytex-wide nil s)
+                                         (and prefix
+                                              (text-property-not-all 0 (length prefix) 'prettytex-wide nil prefix)))
+                                 (cl-incf (aref row 17)))))
                            ov)
                        (error (cl-incf (aref row 8)) nil)))))
           (setq prettytex--cache (make-hash-table :test #'equal)
@@ -104,7 +108,7 @@
 (defun prettytex-audit (paths output)
   "Write aggregate counts and elapsed milliseconds by format to OUTPUT."
   (let ((gc-cons-threshold (* 64 1024 1024)) (inhibit-message t)
-        (org (make-list 17 0)) (tex (make-list 17 0)) (failed 0))
+        (org (make-list 18 0)) (tex (make-list 18 0)) (failed 0))
     (prettytex-reload-commands (locate-library "prettytex-user.el"))
     (dolist (file (delete-dups (mapcar #'expand-file-name paths)))
       (when (and (not (file-remote-p file)) (file-regular-p file)
@@ -119,7 +123,7 @@
     (with-temp-file output
       (insert "format files fragments shown parse-fallback render-fallback paired shown-paired "
               "stacked errors ms commands commands-in-shown sub-first sup-first "
-              "inline-fraction inline-root inline-any\n")
+              "inline-fraction inline-root inline-any wide-accents\n")
       (dolist (row (list (cons "org" org) (cons "tex" tex)))
         (insert (mapconcat (lambda (v) (format "%s" v)) row " ") "\n"))
       (insert (format "file-errors %d\n" failed)))

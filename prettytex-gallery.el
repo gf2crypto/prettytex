@@ -33,7 +33,10 @@
     ("script-ratios" "Индексы в числителе и знаменателе" "\\frac{x_i^2}{2n}+\\frac{a}{b^2}+\\frac{x_i^2+y_i^2}{n-1}")
     ("nested-ratios" "Вложенные дроби" "\\frac{1}{1+\\frac{1}{n}}+\\frac{\\frac12}{\\frac34}")
     ("inline-fences" "Скобки и степень всей дроби" "\\left(\\frac{x_i^2+y_i^2}{n-1}\\right)^{1/2}")
-    ("inline-brackets" "Высота скобок и знака модуля" "\\left[1+\\frac{a}{b}\\right]^2+\\left|\\frac{x}{y}\\right|"))
+    ("inline-brackets" "Высота скобок и знака модуля" "\\left[1+\\frac{a}{b}\\right]^2+\\left|\\frac{x}{y}\\right|")
+    ("wide-hats" "Ширина шляпки" "\\widehat{AB}+\\widehat{ABC}+\\widehat{xy}")
+    ("wide-tildes" "Тильда и внешний индекс" "\\widetilde{xy}+\\widetilde{xyz}+\\widetilde{XYZ}_i")
+    ("wide-arrows" "Направление стрелок" "\\overrightarrow{AB}+\\overleftarrow{XYZ}+\\overleftrightarrow{AB}"))
   "Reference names, captions, literal bodies and optional display context.")
 
 (defface prettytex-gallery-heading '((t :inherit font-lock-function-name-face :weight bold))
@@ -68,9 +71,10 @@
     (cond
      ((not text) (propertize body 'face 'warning))
      ((and (display-graphic-p) (get-text-property 0 'prettytex-grid text))
-      (let ((faces face-remapping-alist) (prettytex-center-display nil))
+      (let ((faces face-remapping-alist) (table composition-function-table)
+            (prettytex-center-display nil))
         (with-temp-buffer
-          (setq-local face-remapping-alist faces)
+          (setq-local face-remapping-alist faces composition-function-table table)
           (insert " ")
           (let ((ov (make-overlay 1 2)))
             (overlay-put ov 'prettytex-lines (split-string text "\n"))
@@ -110,7 +114,7 @@
       (dolist (key '(face-remapping-alist prettytex--page-foreground prettytex-scale
                      prettytex-math-spacing prettytex-script-scale prettytex-script-minimum
                      prettytex-superscript-raise prettytex-subscript-lower
-                     prettytex-paired-scripts prettytex-inline-stacks
+                     prettytex-paired-scripts prettytex-inline-stacks prettytex-wide-accents
                      prettytex-display-stacks prettytex-fraction-style))
         (set (make-local-variable key) (buffer-local-value key prettytex-gallery--source))))
     (erase-buffer)

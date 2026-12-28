@@ -131,10 +131,11 @@ HIDE and SPEC are the visibility flag and folding spec used by Org."
   (let* ((source (buffer-substring-no-properties (overlay-start ov) (overlay-end ov)))
          (text (overlay-get ov 'display))
          (faces face-remapping-alist)
+         (table composition-function-table)
          (graphic (display-graphic-p))
          (gap (if graphic
                   (with-temp-buffer
-                    (setq-local face-remapping-alist faces)
+                    (setq-local face-remapping-alist faces composition-function-table table)
                     (insert (propertize source 'face 'org-table))
                     (let ((width (car (buffer-text-pixel-size nil nil t))))
                       (erase-buffer)
