@@ -34,6 +34,8 @@
 (defvar-local prettytex--master-dirty nil)
 (defvar-local prettytex--master-files nil
   "Input versions used to compute the current notation, including this file.")
+(defvar-local prettytex--section-events nil
+  "Last verified events of ordinary sections in this buffer's build.")
 (defvar-local prettytex--master-labels nil
   "Unique positions of labels and literal TOC titles in the selected build.")
 (defvar-local prettytex--label-contexts nil
@@ -266,28 +268,86 @@ Searching for an AUX also watches directories where Emacs creates
 lock files and backups."
   (cl-remove-if (lambda (entry) (directory-name-p (car entry))) prettytex--watched-files))
 
+(defun prettytex--section-snapshots ()
+  "Keep shared event lists for sections whose positions affect only labels.
+Definitions and aliases carry source locations into the notation registry.
+Always revisit the graph for those files and for generated inputs."
+  (when (and prettytex-current-master (length= prettytex--master-paths 1)
+             (not (cl-remove 'not-local prettytex-build-diagnostics :key #'car)))
+    (cl-loop for (file . version) in prettytex--master-files
+             for cached = (and version (string-suffix-p ".tex" file)
+                               (not (equal file buffer-file-name))
+                               (not (equal file prettytex-current-master))
+                               (gethash (cons file nil) prettytex--file-cache))
+             when (and cached (equal version (car cached))
+                       (cl-every (lambda (ev) (memq (cadr ev) '(enter leave label file)))
+                                 (cdr cached)))
+             collect (cons file (cdr cached)))))
+
+(defun prettytex--changed-section ()
+  "Return (ENTRY . VERSION) if only one unsaved section has changed.
+Check all watched versions, including outputs.  ENTRY must be shared
+by the input graph and the list watched for changes."
+  (catch 'changed
+    (let (found)
+      (dolist (entry prettytex--watched-files)
+        (let ((version (prettytex--version (car entry))))
+          (unless (equal version (cdr entry))
+            (unless (and (not found) (bufferp (car version))
+                         (<= (cadr version) (* 4 1024 1024))
+                         (eq entry (assoc (car entry) prettytex--master-files)))
+              (throw 'changed nil))
+            (setq found (cons entry version)))))
+      found)))
+
+(defun prettytex--advance-section ()
+  "Accept an unsaved section edit if all events still occur in order."
+  (when-let* ((prettytex--section-events)
+              (change (prettytex--changed-section))
+              (entry (car change))
+              (file (car entry))
+              (snapshot (assoc file prettytex--section-events)))
+    (let ((events (prettytex--read-events file (cdr change))))
+      (when (equal (mapcar #'cdr (cdr snapshot)) (mapcar #'cdr events))
+        ;; Links look up their position by key.  Keep duplicates ambiguous.
+        (dolist (event events)
+          (when (eq (cadr event) 'label)
+            (let ((target (gethash (nth 2 event) prettytex--master-labels)))
+              (when (equal (car-safe target) file) (setcdr target (car event))))))
+        (setcdr snapshot events)
+        (setcdr entry (cdr change))
+        (let ((previous (bound-and-true-p prettytex--reference-previous))
+              (refs (bound-and-true-p prettytex--references)))
+          (when refs (setq prettytex--reference-previous t))
+          (prettytex--master-refresh-annotations refs prettytex--master-labels previous))
+        t))))
+
 (defun prettytex--master-update-outputs (&optional notified)
   "Refresh references without discarding math when only outputs changed.
 When NOTIFIED by a watch, ignore directory changes that leave the same files."
-  (if (or prettytex--master-timer
-          (not (equal prettytex--last-master-input (prettytex--master-input)))
-          (prettytex--versions-changed-p (plist-get prettytex--build-presentation :recorder))
-          (and (or (plist-get prettytex--build-presentation :templates)
-                   (plist-get prettytex--build-presentation :recorder)
-                   (plist-get prettytex--build-presentation :template-aux))
-               (not (equal (cdr prettytex--aux-choice)
-                           (plist-get prettytex--build-presentation :template-aux))))
-          ;; Typing may already have resumed since the file was saved.
-          (prettytex--versions-changed-p
-           (if (and notified (buffer-modified-p))
-               (prettytex--master-dependencies)
-             prettytex--master-files)))
-      (prettytex--master-rebuild notified)
+  (cond
+   ((or prettytex--master-timer
+        (not (equal prettytex--last-master-input (prettytex--master-input)))
+        (prettytex--versions-changed-p (plist-get prettytex--build-presentation :recorder))
+        (and (or (plist-get prettytex--build-presentation :templates)
+                 (plist-get prettytex--build-presentation :recorder)
+                 (plist-get prettytex--build-presentation :template-aux))
+             (not (equal (cdr prettytex--aux-choice)
+                         (plist-get prettytex--build-presentation :template-aux)))))
+    (prettytex--master-rebuild notified))
+   ;; Typing may already have resumed since the file was saved.
+   ((prettytex--versions-changed-p
+     (if (and notified (buffer-modified-p))
+         (prettytex--master-dependencies)
+       prettytex--master-files))
+    (unless (and notified (prettytex--advance-section))
+      (prettytex--master-rebuild notified)))
+   (t
     (let ((old (and notified (prettytex--master-watched-files))))
       (prettytex--master-watch)
       (unless (and notified (equal old (prettytex--master-watched-files)))
         (run-hooks 'prettytex--before-refresh-hook)
-        (save-restriction (widen) (jit-lock-refontify))))))
+        (save-restriction (widen) (jit-lock-refontify)))))))
 
 (defun prettytex--master-notation-key ()
   "Return the build and the ordered notation checkpoints of this buffer.
@@ -361,7 +421,8 @@ A pending full refresh takes precedence."
                 prettytex--label-contexts (and prettytex-current-master
                                                (prettytex--graph-label-contexts graph))
                 prettytex--master-paths (prettytex--graph-paths graph)
-                prettytex-build-diagnostics (prettytex--graph-problems graph))
+                prettytex-build-diagnostics (prettytex--graph-problems graph)
+                prettytex--section-events (prettytex--section-snapshots))
           ;; Ordinary edits move later checkpoints without rescanning the file.
           (when prettytex--master-labels
             (maphash (lambda (_ target)
@@ -424,18 +485,22 @@ A pending full refresh takes precedence."
                "NewDocumentEnvironment" "RenewDocumentEnvironment" "DeclareDocumentEnvironment")))
 
 (defun prettytex--untouched-directive-p (start beg end)
-  "Whether a complete environment delimiter or label at START is outside BEG..END.
+  "Whether the delimiter, label or heading at START is outside BEG..END.
 Check both sides of a change.  A comment or escape before the command
 can change its meaning even when its spelling stays the same."
   (save-excursion
     (save-match-data
       (goto-char start)
-      (and (looking-at (rx "\\" (or "begin" "end" "label" "nllabel")
-                           (* blank) "{" (+ (not (any "{}\\%\n"))) "}"))
-           (or (<= (match-end 0) beg)
-               (and (<= end start)
-                    (not (eq (char-before) ?\\))
-                    (not (search-backward "%" (line-beginning-position) t))))))))
+      (let ((simple (looking-at (rx "\\" (or "begin" "end" "label" "nllabel")
+                                    (* blank) "{" (+ (not (any "{}\\%\n"))) "}"))))
+        (or (and simple (<= (match-end 0) beg))
+            ;; The heading's position is a marker, even for a TOC title.
+            ;; Only skip edits before it, never edits to its arguments.
+            (and (<= end start)
+                 (or simple (looking-at-p (rx "\\" (regexp (regexp-opt prettytex--section-commands))
+                                               (or eol (not (in "a-zA-Z@"))))))
+                 (not (eq (char-before) ?\\))
+                 (not (search-backward "%" (line-beginning-position) t))))))))
 
 (defun prettytex--master-directive-p (beg end)
   (save-excursion
@@ -504,7 +569,7 @@ Keep that request intact and check other files independently."
   (prettytex--unwatch)
   (when prettytex--master-timer (cancel-timer prettytex--master-timer))
   (setq prettytex--master-timer nil prettytex--master-reuse nil
-        prettytex--master-paths nil prettytex--master-files nil
+        prettytex--master-paths nil prettytex--master-files nil prettytex--section-events nil
         prettytex--master-labels nil prettytex--label-contexts nil prettytex--build-presentation nil
         prettytex--environment-function nil prettytex--environments nil
         prettytex-current-master nil prettytex-current-build nil prettytex-master-candidates nil

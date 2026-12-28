@@ -1352,6 +1352,48 @@
             (timer-event-handler prettytex--watch-timer)
             (should-not (prettytex--versions-changed-p prettytex--watched-files))))))))
 
+(ert-deftest prettytex-section-update-keeps-build ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      "\\documentclass{article}\\begin{document}\\input{left}\\input{right}\\end{document}")
+    (prettytex-test--write "left.tex" "\\section{Start}\nText.\\label{first}\n")
+    (prettytex-test--write "right.tex" "See \\ref{first}. $a+b$.\n")
+    (prettytex-test--write "main.aux" "\\newlabel{first}{{7}{1}}\n")
+    (let ((left (prettytex-test--open "left.tex"))
+          (right (prettytex-test--open "right.tex")))
+      (with-current-buffer right
+        (prettytex-latex-appearance-mode 1)
+        (should (equal (prettytex-test-markup 'ref) '("7")))
+        (let ((old (cdr (gethash "first" prettytex--master-labels))))
+          (cl-letf (((symbol-function 'prettytex--master-resolve)
+                     (lambda (&rest _) (ert-fail "Unexpected graph traversal")))
+                    ((symbol-function 'prettytex--aux-load)
+                     (lambda (&rest _) (ert-fail "Unexpected AUX read"))))
+            (dotimes (i 2)
+              (with-current-buffer left
+                (goto-char 1)
+                (insert " ")
+                (should-not prettytex--master-timer))
+              (prettytex--check-files right)
+              (should-not (prettytex--versions-changed-p prettytex--watched-files))
+              (should (= (cdr (gethash "first" prettytex--master-labels)) (+ old i 1)))
+              (should (equal (prettytex-test-markup 'ref) '("↺7"))))))
+        ;; Do not skip a concurrent AUX change or a renamed heading.
+        (with-current-buffer left (insert " "))
+        (prettytex-test--write "main.aux" "\\newlabel{first}{{8}{2}}\n")
+        (prettytex--check-files right)
+        (should (equal (prettytex-test-markup 'ref) '("↺8")))
+        (with-current-buffer left
+          (search-forward "Start") (insert "Here")
+          (should prettytex--master-timer))
+        (prettytex--check-files right)
+        (should (gethash (prettytex--toc-key "section" "StartHere") prettytex--master-labels))
+        (with-current-buffer left
+          (goto-char (point-max))
+          (insert "\\label{first}\n"))
+        (prettytex--check-files right)
+        (should-not (prettytex-test-markup 'ref))))))
+
 (ert-deftest prettytex-math-in-neighboring-section ()
   (dolist (structure '(nil t))
     (prettytex-test-project
