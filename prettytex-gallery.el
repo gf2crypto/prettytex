@@ -48,7 +48,9 @@
     ("branches" "Определение по случаям" "f(x)=\\begin{cases}-x,&x<0\\\\0,&x=0\\\\x^2,&x>0\\end{cases}" display)
     ("spacing" "Запятая, операция и равенство" "f(x,y)=x+y")
     ("spacing-signs" "Знаки и скобки" "-x+y=-z\\quad a-(-b)=a+b")
-    ("spacing-operators" "Оператор и индекс" "\\log_2 x+\\sin(x)=a_{i,j}"))
+    ("spacing-operators" "Оператор и индекс" "\\log_2 x+\\sin(x)=a_{i,j}")
+    ("math-signs" "Звёздочка и минус" "a*b-c=-d")
+    ("primes" "Штрихи у функций" "f'(x)+g''(x)=h(x)"))
   "Reference names, captions, literal bodies and optional display context.")
 
 (defface prettytex-gallery-heading '((t :inherit font-lock-function-name-face :weight bold))

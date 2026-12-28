@@ -265,8 +265,9 @@ the horizontal metrics in the private display sequence."
         (dotimes (i (length body))
           (let ((face (get-text-property i 'face base)))
             (unless (and (consp face) (length= face 2)
-                         (memq (cadr face) '(prettytex-variable-face prettytex-symbol-face
-                                             prettytex-operator-face prettytex-number-face))
+                         (or (memq (cadr face) '(prettytex-variable-face prettytex-symbol-face
+                                                 prettytex-operator-face prettytex-number-face))
+                             (and (eq (cadr face) 'fixed-pitch) (eq (aref body i) ?\s)))
                          (not (memq (aref body i) '(?\( ?\) ?\n))))
               (throw 'unsupported nil))
             (when (eq (cadr face) 'prettytex-variable-face)

@@ -172,8 +172,7 @@ Nil preserves the source to distinguish mathscr from mathcal."
   (let* ((spec (assoc alphabet prettytex--alphabets))
          (special (cl-position char (nth 4 spec))))
     (cond (special (aref (nth 3 spec) special))
-          ((= char ?-) ?−)
-          ((= char ?') ?′)
+          ((prettytex-inline--sign char))
           ;; Preserve the looped shape of \ell, distinct from bold italic l.
           ((and (eq char ?ℓ) (member alphabet '("boldsymbol" "symbfit"))) ?𝓵)
           ((and spec (<= ?A char ?Z)) (+ (nth 1 spec) (- char ?A)))
@@ -1767,7 +1766,10 @@ LOWER-FIRST means FIRST is the subscript.  Return nil for separate layout."
                   (lo (prettytex--script-glyphs lower height))
                   (hi (prettytex--script-glyphs upper height))
                   (chars (concat lo hi))
-                  (probe (or (string-match-p "[^[:ascii:]]" chars) 0))
+                  ;; A text font may supply the leading minus or prime
+                  ;; without supplying the mathematical letters after it.
+                  (probe (or (string-match-p "[𝐀-𝟿ℎ]" chars)
+                             (string-match-p "[^[:ascii:]]" chars) 0))
                   (font (font-at probe nil (propertize chars 'face face)))
                   (family (font-get font :family))
                   (info (font-info font))
@@ -1802,7 +1804,7 @@ LOWER-FIRST means FIRST is the subscript.  Return nil for separate layout."
             (let ((c (aref s 0)))
               (cond ((eq kind 'variable) (prettytex--styled c "symit"))
                     ((and (eq kind 'gap) spaced (eq c ? )) ?\s)
-                    ((eq c ?-) ?−)
+                    ((prettytex-inline--sign c))
                     ((or (memq c '(?+ ?− ?± ?\( ?\))) (string-match-p "[[:alnum:]]" s)) c)
                     (t (throw 'unsupported nil))))))
         (if spaced (prettytex--space-list nodes nil) nodes))))))
@@ -1887,8 +1889,16 @@ on the text baseline and join the bar to the top of RADICAL."
       (let* ((stroke (aref glyphs 0)) (gap (max 1 (round (* 0.075 height))))
              (above (if sign [] (substring glyphs 1 split)))
              (below (substring glyphs split))
-             (rules (prettytex--inline-rule stroke height above below
-                                          (and sign (aref glyphs 1)) (font-get font :size))))
+             (radical (and sign (aref glyphs 1)))
+             (rules (or (prettytex--inline-rule stroke height above below
+                                                radical (font-get font :size))
+                        ;; A wide radicand can exceed the native offset
+                        ;; limit.  Try shorter automatic spaces before
+                        ;; falling back to an overline.
+                        (when (and radical (string-search " " bottom))
+                          (let ((prettytex-math-spacing-scale
+                                 (* 0.75 prettytex-math-spacing-scale)))
+                            (prettytex--inline-rule stroke height above below radical))))))
         (when rules
           (cons rules
                 (unless sign
@@ -1938,6 +1948,7 @@ Use `wrap' for the term models of an overwide standalone formula.
 With nil, preserve the native structure of TREE."
   (catch 'unsupported
     (let ((remaining 8192) (prettytex--layout-budget 16384) in-fraction space-unit
+          (math-signs (and graphical (display-graphic-p)))
           (inline (eq context t))
           (inline-bars (and graphical (eq context t) prettytex-inline-stacks
                             (display-graphic-p)))
@@ -2009,7 +2020,7 @@ With nil, preserve the native structure of TREE."
                   (nodes (if (and (not spaced) (or aligned (cdr nodes)))
                              (prettytex--space-list nodes (> depth 0) aligned)
                            nodes))
-                  (tail nodes) previous consumed fence-top
+                  (tail nodes) previous consumed fence-top skip-primes
                   (size (prettytex--script-size depth)))
              (mapconcat
               (lambda (node)
@@ -2020,6 +2031,9 @@ With nil, preserve the native structure of TREE."
                   (setq tail (cdr tail) fence-top nil)
                   (unless (memq kind '(gap tight)) (setq previous node))
                   (pcase kind
+                    ((and 'literal (guard skip-primes))
+                     (when (zerop (cl-decf skip-primes)) (setq skip-primes nil))
+                     "")
                     ('tight "")
                     ('fenced
                      (let ((s (enclose value (draw children depth offset alphabet t) depth offset)))
@@ -2239,6 +2253,17 @@ With nil, preserve the native structure of TREE."
                     (_
                      (let* ((roman (member alphabet '("mathrm" "symup")))
                             (italic (equal alphabet "mathit"))
+                            ;; Preserve punctuation in text, names and tables.
+                            (sign (and math-signs (eq kind 'literal) (length= value 1)
+                                       (prettytex-inline--sign (aref value 0))))
+                            ;; A pair of separate prime glyphs can occupy two
+                            ;; full columns in a monospaced math face.
+                            (primes (when (and (eq sign ?′) (equal (car tail) '(literal "'")))
+                                      (cond ((and (equal (cadr tail) '(literal "'"))
+                                                  (char-displayable-p ?‴))
+                                             (setq skip-primes 2) "‴")
+                                            ((char-displayable-p ?″)
+                                             (setq skip-primes 1) "″"))))
                             ;; Avoid highlighting by nobreak-char-display in formulas.
                             (mu (and graphical (prettytex--space-mu value)))
                             (auto (and (eq kind 'gap) (eq prettytex-math-spacing 'tex)
@@ -2252,12 +2277,17 @@ With nil, preserve the native structure of TREE."
                             ;; Use one blank per third of an em.  Splitting a
                             ;; 5mu gap in two would round its width twice.
                             (text (cond (gap (make-string (ceiling mu 6) ?\s))
+                                        (primes (copy-sequence primes))
+                                        ((and sign (char-displayable-p sign)) (string sign))
                                         ((and alphabet (not roman) (not italic))
                                          (concat (mapcar (lambda (c)
                                                            (prettytex--styled c alphabet))
                                                          value)))
                                         (t (copy-sequence value))))
                             (face (cond (gap 'fixed-pitch)
+                                        ((and math-signs (eq kind 'literal)
+                                              (or sign (member text '("+" "=" "<" ">"))))
+                                         'prettytex-symbol-face)
                                         ((eq kind 'table-text) 'prettytex-table-face)
                                         ((and alphabet (not roman) (not italic))
                                          'prettytex-symbol-face)

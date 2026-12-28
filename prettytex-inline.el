@@ -277,6 +277,10 @@ joint move towards the numerator or denominator of an asymmetric ratio."
                                'prettytex-inline-bounds bounds 'prettytex-inline-fence t)))
             (compose-string s 0 1 rules)))))))
 
+(defun prettytex-inline--sign (char)
+  "Return the mathematical glyph for ASCII CHAR, if it has one."
+  (pcase char (?- ?−) (?* ?∗) (?' ?′)))
+
 (defun prettytex-inline--matrix-cell (nodes font height)
   "Measure simple matrix NODES in FONT, keeping the script baseline."
   (when nodes
@@ -291,7 +295,8 @@ joint move towards the numerator or denominator of an asymmetric ratio."
                  ((or 'literal 'symbol 'gap)
                   (unless (and (length= (cadr node) 1) (not (nth 2 node)))
                     (throw 'no-fit nil))
-                  (if (equal (cadr node) "-") "−" (cadr node)))
+                  (let ((sign (prettytex-inline--sign (aref (cadr node) 0))))
+                    (if sign (string sign) (cadr node))))
                  (_ (throw 'no-fit nil))))
              nodes "")))
      ;; A comma or full stop after a power stays at the cell baseline.
