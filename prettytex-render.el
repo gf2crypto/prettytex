@@ -460,6 +460,8 @@ meets at an alignment point.  Missing trailing cells take no space."
              rows (funcall draw '((literal "; "))))
             (rule t) (funcall draw (list (list 'symbol (substring pair 1))))))))
 
+(defconst prettytex--integrals '("∫" "∬" "∭" "⨌" "∮" "∯" "∰"))
+
 (defun prettytex--stack-limits-p (op level)
   "Whether OP takes vertical limits at nesting LEVEL in a display."
   (and level (prettytex--limit-operator-p op)
@@ -471,7 +473,7 @@ meets at an alignment point.  Missing trailing cells take no space."
                  (pcase (car op)
                    ('mathop t)
                    ('operator (member (cadr op) prettytex--limit-names))
-                   ('symbol (not (member (cadr op) '("∫" "∬" "∭" "⨌" "∮" "∯" "∰"))))))))))
+                   ('symbol (not (member (cadr op) prettytex--integrals)))))))))
 
 (defun prettytex--stack-ratio-p (node)
   (or (eq (car node) 'binomial)
@@ -487,12 +489,21 @@ meets at an alignment point.  Missing trailing cells take no space."
                                    (member (cadr item) '("bar" "overline")))) nodes)
       (prettytex--needs-stack-p nodes level)))
 
+(defvar prettytex--measure-operators nil
+  "Non-nil while laying out a graphical display formula or its wrapped terms.")
+
+(defun prettytex--display-operator-p (node level)
+  "Whether NODE is a large operator at display LEVEL."
+  (and prettytex--measure-operators (eq level 0) (eq (car node) 'symbol)
+       (member (cadr node) prettytex--large-operators)))
+
 (defun prettytex--needs-stack-p (nodes level)
   "Keep single-line expressions on the ordinary fast rendering path."
   (cl-loop for (node next) on nodes
            do (when (< (cl-decf prettytex--layout-budget) 0) (throw 'unsupported nil))
            thereis
            (or (prettytex--stack-ratio-p node)
+               (prettytex--display-operator-p node level)
                (and (eq (car next) 'script) (prettytex--stack-limits-p node level))
                (pcase (car node)
                  ((or 'grid 'annotation 'fenced 'arrow 'substack) t)
@@ -618,14 +629,22 @@ An unmatched delimiter makes the whole sequence unsuitable for reflow."
        (sequence-model (seq &optional aligned level base-scale spaced)
          (let ((seq (if spaced seq
                       (prettytex--space-list (if level (prettytex--group-fences seq level) seq)
-                                             nil aligned))) run parts)
+                                             nil aligned))) run parts operator)
            (while seq
              (cond
+              ((and (prettytex--display-operator-p (car seq) level)
+                    (setq operator (prettytex--display-operator (car seq) (cdr seq) draw)))
+               (when run (push (funcall draw (nreverse run) t nil t) parts) (setq run nil))
+               (push operator parts)
+               (pop seq)
+               (while (eq (caar seq) 'script) (pop seq)))
               ((and level (or (eq (caar seq) 'fenced)
                               (and (eq (caar seq) 'root)
                                    (prettytex--tall-root-p (nth 2 (car seq)) level))))
                (when run (push (funcall draw (nreverse run) t nil t) parts) (setq run nil))
+               ;; Fences and radical bars still need the original row count.
                (let* ((node (pop seq))
+                      (prettytex--measure-operators nil)
                       (inner (sequence-model (nth 2 node) nil level base-scale)))
                  (if (eq (car node) 'fenced)
                      (push (list 'fenced inner
@@ -1498,6 +1517,108 @@ separation in pixels.  DROP is the offset from `prettytex--pair-drop'."
      :descent (cl-loop for g across glyphs maximize (aref g 8))
      :shift (cadr (get-text-property 0 'display text)))))
 
+(defun prettytex--operator-run (char)
+  "Size CHAR relative to the surrounding font and center its ink on the math axis."
+  (let* ((face (list (list :height (float prettytex-scale)) 'prettytex-symbol-face))
+         (base (font-at 0 nil (propertize char 'face face))))
+    (when-let* ((base)
+                (em (font-get base :size))
+                (sample (aref (font-get-glyphs base 0 1 char) 0))
+                (equals (aref (font-get-glyphs base 0 1 "=") 0))
+                (height (+ (aref sample 7) (aref sample 8)))
+                ((> height 0))
+                (target (if (member char prettytex--integrals) 2.1 1.4))
+                (factor (max 1.0 (min 2.3 (/ (* target em) height))))
+                (big (propertize char 'face
+                                 (list (list :height (* prettytex-scale factor))
+                                       'prettytex-symbol-face)))
+                (font (font-at 0 nil big))
+                (family (font-get font :family))
+                (info (font-info font))
+                (g (aref (font-get-glyphs font 0 1 char) 0))
+                ((and (> (aref g 4) 2) (> (aref info 3) 0)
+                      (cl-every #'identity (font-get-glyphs font 0 6 "⁽⁾0,:-")))))
+      ;; The operator may have come from a fallback font.  Use that
+      ;; same font for the entire composition, including its markers.
+      (add-face-text-property 0 1 (list :family (format "%s" family)) nil big)
+      (make-prettytex--run
+       :text big :width (aref g 4) :height (aref info 3)
+       :ascent (aref g 7) :descent (aref g 8)
+       :shift (/ (- (- (aref equals 7) (aref equals 8)) (- (aref g 7) (aref g 8)))
+                 (* 2.0 (aref info 3)))))))
+
+(defun prettytex--limit-place (run x y advance)
+  "Place RUN at X and Y in pixels with horizontal ADVANCE."
+  (let* ((s (prettytex--run-text run))
+         (text (concat (format "⁾\u200d%d,%d:" x advance) s "⁽")))
+    (add-text-properties 0 (length text)
+                         (list 'face (get-text-property 0 'face s)
+                               'display (list 'raise (/ (float y) (prettytex--run-height run)))
+                               'prettytex-limit t)
+                         text)
+    ;; Do not expose private positioning characters if Emacs split the
+    ;; run between two fonts or could not compose the entire string.
+    (let ((part (find-composition 0 nil text t)))
+      (unless (and (vectorp (nth 2 part)) (= (cadr part) (length text)))
+        (throw 'grid nil)))
+    text))
+
+(defun prettytex--display-operator (atom tail draw)
+  "Lay out a large ATOM and its short limits in a single screen line.
+Use DRAW for scripts at their configured size.  Return nil for a grid
+when limits need more than one baseline or font."
+  (when (eq prettytex--metric-candidate 'check)
+    (setq prettytex--metric-candidate 'found))
+  (when (eq auto-composition-function #'auto-compose-chars)
+    (catch 'grid
+      (let ((op (or (prettytex--operator-run (cadr atom)) (throw 'grid nil)))
+            (vertical (prettytex--stack-limits-p atom 0))
+            upper lower)
+        (unless (eq (caar tail) 'script)
+          (throw 'grid (propertize (prettytex--run-text op)
+                                   'display (list 'raise (prettytex--run-shift op)))))
+        (while (eq (caar tail) 'script)
+          (let* ((node (pop tail)) (arg (nth 2 node)))
+            (unless (and (<= 1 (length arg) 12)
+                         (cl-every (lambda (item) (memq (car item) '(variable literal symbol operator)))
+                                   arg))
+              (throw 'grid nil))
+            (let* ((text (funcall draw arg nil t))
+                   (run (and (<= 1 (length text) 12) (prettytex--nested-run text))))
+              (unless run (throw 'grid nil))
+              (if (= (cadr node) ?^) (setq upper run) (setq lower run)))))
+        (let* ((ow (prettytex--run-width op))
+               (uw (if upper (prettytex--run-width upper) 0))
+               (lw (if lower (prettytex--run-width lower) 0))
+               ;; A slanted integral has its lower hook left of its upper
+               ;; hook.  Keep long limits within the width of the box.
+               (slant (if (and (equal (cadr atom) "∫") (> ow (/ (prettytex--run-height op) 2)))
+                          (/ ow 5) 0))
+               (width (if vertical (max ow uw lw) (+ ow (max uw (- lw slant)))))
+               (lx (if vertical (max 0 (- (/ (- width lw) 2) slant)) (- ow slant)))
+               (ux (if vertical (min (- width uw) (+ (/ (- width uw) 2) slant)) ow))
+               (y (prettytex--run-y op))
+               (top (+ y (prettytex--run-ascent op)))
+               (bottom (- y (prettytex--run-descent op)))
+               (gap (max 1 (round (* (prettytex--run-height op) 0.06))))
+               ;; Paint the sign first.  Emacs requires a positive advance
+               ;; for each following limit, even when it overlaps the sign.
+               (step (- width (if upper 1 0) (if lower 1 0))))
+          (when (> width 999) (throw 'grid nil))
+          (prettytex-wide--enable)
+          (concat
+           (prettytex--limit-place op (if vertical (/ (- width ow) 2) 0) y step)
+           (when lower
+             (prettytex--limit-place
+              lower (- lx step)
+              (if vertical (- bottom gap (prettytex--run-ascent lower))
+                (+ bottom (prettytex--run-descent lower))) 1))
+           (when upper
+             (prettytex--limit-place
+              upper (- ux (1- width))
+              (if vertical (+ top gap (prettytex--run-descent upper))
+                (- top (prettytex--run-ascent upper))) 1))))))))
+
 (defun prettytex--nested-row (text split opposite)
   "Measure TEXT up to SPLIT and its optional trailing script.
 Split a flat row opposite a nested one at OPPOSITE to align both tails."
@@ -1749,6 +1870,9 @@ With nil, preserve the native structure of TREE."
           (inline-bars (and graphical (eq context t) prettytex-inline-stacks
                             (display-graphic-p)))
           (display (and (eq context 'display) prettytex-display-stacks))
+          (prettytex--measure-operators
+           (and graphical prettytex-display-stacks (memq context '(display wrap))
+                (display-graphic-p)))
           (prettytex-math-spacing (if (eq prettytex-math-spacing 'auto)
                                       (if graphical 'tex 'compact)
                                     prettytex-math-spacing)))

@@ -41,6 +41,7 @@
         (dolist (body '("A \\(a_{i_j}^{k^2}\\) end." "A \\(\\frac{\\frac12}{\\frac34}\\) end."
                         "\\begin{equation}\nx_i^2\n\\end{equation}"
                         "\\begin{align*}\nx&=1\\\\\ny&=2\n\\end{align*}"
+                        "\\[\\sum_{k=1}^n x_k\\]" "\\[\\int_{a}^{b} f(x)\\,dx\\]"
                         "\\[\\frac{x}{y}\\]"))
           (with-temp-buffer
             (switch-to-buffer (current-buffer))
@@ -107,6 +108,66 @@
                     (should (overlay-buffer prettytex--edit-space)))))
               (prettytex-disable)
               (should-not prettytex--edit-space))))))))
+
+(defun prettytex-test-limit-boxes (text)
+  "Read the actual glyphs of each composed run in TEXT, in screen order."
+  (let ((pos 0) (x 0) boxes)
+    (while (and (< pos (length text)) (get-text-property pos 'prettytex-limit text))
+      (let* ((part (find-composition pos nil text t))
+             (gs (nth 2 part))
+             (height (aref (font-info (aref (aref gs 0) 0)) 3))
+             (y (truncate (* height (cadr (get-text-property pos 'display text)))))
+             (glyphs (substring gs 2))
+             (left (+ x (aref (aref (aref glyphs 0) 9) 0)))
+             (width (cl-loop for g across glyphs sum (aref g 4))))
+        (push (list (concat (mapcar (lambda (g) (aref g 2)) glyphs))
+                    left (+ left width)
+                    (+ y (cl-loop for g across glyphs maximize (aref g 7)))
+                    (- y (cl-loop for g across glyphs maximize (aref g 8)))) boxes)
+        (cl-incf x (aref (aref (aref gs (1- (length gs))) 9) 2))
+        (setq pos (cadr part))))
+    (dolist (box boxes)
+      (should (<= 0 (nth 1 box) (nth 2 box) x)))
+    (nreverse boxes)))
+
+(ert-deftest prettytex-limits-window ()
+  (skip-unless (and (display-graphic-p) (char-displayable-p ?𝑖)))
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (let ((prettytex-display-stacks t) (table composition-function-table))
+        (unwind-protect
+            (dolist (zoom '(0 1))
+              (text-scale-set zoom)
+              (redisplay t)
+              (dolist (spec '(("sum" "∑" t) ("prod" "∏" t) ("int" "∫" nil)
+                              ("int\\limits" "∫" t) ("sum\\nolimits" "∑" nil)))
+                (let* ((op (concat "\\" (car spec)))
+                       (tree (prettytex--parse (concat op "_{i=1}^n")))
+                       (s (prettytex--render tree t 'display))
+                       (other (prettytex--render (prettytex--parse (concat op "^n_{i=1}"))
+                                                 t 'display))
+                       (boxes (prettytex-test-limit-boxes s))
+                       (sign (car boxes)) (lo (cadr boxes)) (hi (nth 2 boxes)))
+                  (should (equal s other))
+                  (should (equal (mapcar #'car boxes) (list (cadr spec) "𝑖=1" "𝑛")))
+                  (should (> (nth 4 hi) (nth 3 lo)))
+                  (if (nth 2 spec)
+                      (progn
+                        (should (> (nth 4 hi) (nth 3 sign)))
+                        (should (> (nth 4 sign) (nth 3 lo))))
+                    (should (>= (nth 1 hi) (nth 2 sign)))
+                    (should (> (nth 1 lo) (nth 1 sign))))
+                  (should-not (get-text-property 0 'prettytex-limit (prettytex--render tree t t)))))
+              (dolist (body '("\\sum_{\\substack{i>0\\\\i<n}}^n" "\\prod_{i_j}^k"
+                              "\\textstyle\\sum_i" "\\frac{\\sum_i a_i}{b}"))
+                (let ((s (prettytex--render (prettytex--parse body) t 'display)))
+                  (should s)
+                  (should-not (text-property-not-all 0 (length s) 'prettytex-limit nil s))))
+              (cl-letf (((symbol-function 'find-composition) #'ignore))
+                (should (string-search "\n" (prettytex--render (prettytex--parse "\\sum_i") t 'display)))))
+          (prettytex-wide--disable))
+        (should (eq composition-function-table table))))))
 
 (ert-deftest prettytex-nested-pair-window ()
   (skip-unless (and (display-graphic-p) (locate-library "tex") (char-displayable-p ?𝑖)))

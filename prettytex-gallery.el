@@ -39,7 +39,9 @@
     ("wide-arrows" "Направление стрелок" "\\overrightarrow{AB}+\\overleftarrow{XYZ}+\\overleftrightarrow{AB}")
     ("nested-pairs" "Вложенные индексы" "a_{i_j}^{k^2}+x_{i+1}^{q^{m-1}}")
     ("operators" "Знак и имя оператора" "u\\operatorname{\\circ}v\\quad x\\operatorname{\\scriptstyle{\\mathsf{AND}}}y")
-    ("inclusion" "Отрицание включения" "A\\nsubseteq B\\qquad C\\nsupseteq D"))
+    ("inclusion" "Отрицание включения" "A\\nsubseteq B\\qquad C\\nsupseteq D")
+    ("product" "Пределы произведения" "\\prod_{k=1}^{m} a_k" display)
+    ("integrals" "Пределы интеграла" "\\int_a^b f(x)\\,dx\\quad\\int\\limits_a^b f(x)\\,dx" display))
   "Reference names, captions, literal bodies and optional display context.")
 
 (defface prettytex-gallery-heading '((t :inherit font-lock-function-name-face :weight bold))

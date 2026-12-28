@@ -71,7 +71,7 @@ Use the first failure inside a macro, before expansion fails in its caller."
           (prettytex--parse body)
           'other-syntax))))))
 
-(defun prettytex-audit--file (path reasons)
+(defun prettytex-audit--file (path reasons &optional window)
   "Render all eligible fragments in PATH in a private, unvisited buffer."
   (with-temp-buffer
     (let ((orgp (string-suffix-p ".org" path))
@@ -82,7 +82,7 @@ Use the first failure inside a macro, before expansion fails in its caller."
           (prettytex-org-preview-template-function nil)
           (prettytex-kpsewhich-roots nil)
           (show (symbol-function 'prettytex--show))
-          (row (make-vector 18 0)))
+          (row (make-vector 19 0)))
       (if orgp (org-mode) (LaTeX-mode))
       (prettytex--insert-version path (prettytex--version path))
       (set-buffer-modified-p nil)
@@ -131,7 +131,11 @@ Use the first failure inside a macro, before expansion fails in its caller."
                                (when (or (text-property-not-all 0 (length s) 'prettytex-wide nil s)
                                          (and prefix
                                               (text-property-not-all 0 (length prefix) 'prettytex-wide nil prefix)))
-                                 (cl-incf (aref row 17)))))
+                                 (cl-incf (aref row 17)))
+                               (when (or (text-property-any 0 (length s) 'prettytex-limit t s)
+                                         (and prefix (text-property-any 0 (length prefix)
+                                                                        'prettytex-limit t prefix)))
+                                 (cl-incf (aref row 18)))))
                            ov)
                        (error (cl-incf (aref row 8)) nil)))))
           (setq prettytex--cache (make-hash-table :test #'equal)
@@ -142,26 +146,32 @@ Use the first failure inside a macro, before expansion fails in its caller."
               (setq prettytex--master-paths (prettytex--graph-paths graph)
                     prettytex--environments (make-hash-table :test #'equal)
                     prettytex--environment-function #'prettytex--master-environment)))
-          (let ((start (float-time)))
-            (prettytex--fontify 1 (point-max))
+          (let ((start (float-time)) (inhibit-redisplay t))
+            ;; Emacs resolves automatic compositions against a window.
+            (if window
+                (save-window-excursion
+                  (set-window-buffer window (current-buffer))
+                  (prettytex--fontify 1 (point-max)))
+              (prettytex--fontify 1 (point-max)))
             (aset row 9 (round (* 1000 (- (float-time) start)))))
           (when (> (aref row 1) 0) (aset row 0 1))
           (unless (and (= tick (buffer-chars-modified-tick)) (not (buffer-modified-p)))
             (error "Document changed"))))
       row)))
 
-(defun prettytex-audit (paths output)
-  "Write aggregate counts and elapsed milliseconds by format to OUTPUT."
+(defun prettytex-audit (paths output &optional window)
+  "Write aggregate counts and elapsed milliseconds by format to OUTPUT.
+Pass the selected WINDOW of an isolated GUI to check measured limits."
   (let ((gc-cons-threshold (* 64 1024 1024)) (inhibit-message t)
         (reasons (make-hash-table :test #'equal))
-        (org (make-list 18 0)) (tex (make-list 18 0)) (failed 0))
+        (org (make-list 19 0)) (tex (make-list 19 0)) (failed 0))
     (prettytex-reload-commands (locate-library "prettytex-user.el"))
     (dolist (file (delete-dups (mapcar #'expand-file-name paths)))
       (when (and (not (file-remote-p file)) (file-regular-p file)
                  (member (file-name-extension file) '("org" "tex"))
                  (not (member (downcase (file-name-nondirectory file)) '("readme.org" "worklog.org"))))
         (condition-case nil
-            (let ((counts (append (prettytex-audit--file file reasons) nil)))
+            (let ((counts (append (prettytex-audit--file file reasons window) nil)))
               (if (string-suffix-p ".org" file)
                   (setq org (cl-mapcar #'+ org counts))
                 (setq tex (cl-mapcar #'+ tex counts))))
@@ -169,7 +179,7 @@ Use the first failure inside a macro, before expansion fails in its caller."
     (with-temp-file output
       (insert "format files fragments shown parse-fallback render-fallback paired shown-paired "
               "stacked errors ms commands commands-in-shown sub-first sup-first "
-              "inline-fraction inline-root inline-any wide-accents\n")
+              "inline-fraction inline-root inline-any wide-accents measured-limits\n")
       (dolist (row (list (cons "org" org) (cons "tex" tex)))
         (insert (mapconcat (lambda (v) (format "%s" v)) row " ") "\n"))
       (insert (format "file-errors %d\n" failed))

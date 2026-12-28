@@ -95,6 +95,9 @@
 \]
 
 ** Отношения, пределы и дроби
+:PROPERTIES:
+:CUSTOM_ID: display-limits
+:END:
 
 \(A\preceq B\), \(P\not\ll Q\), \(x\gtrsim y\), \(a\equiv b\pmod{7}\).
 
@@ -115,6 +118,20 @@
 
 \[
   S_n\stackrel{\mathrm{def}}{=}\sum\limits_{i=1}^{n} x_i.
+\]
+
+Сравните \(\sum_{i=1}^n x_i^2\) и \(\prod_{k=1}^m a_k\) с теми же
+выражениями в отдельной формуле.
+
+\[
+  \sum_{i=1}^n x_i^2 \qquad \prod_{k=1}^m a_k
+\]
+
+У первого интеграла пределы стоят справа. У второго они расположены
+над знаком и под ним.
+
+\[
+  \int_a^b f(x)\,dx \qquad \int\limits_a^b f(x)\,dx
 \]
 
 Командой =M-x prettytex-set-fraction-style= сравните варианты
