@@ -30,7 +30,48 @@
       (setq pos (match-end 0)))
     n))
 
-(defun prettytex-audit--file (path)
+(defun prettytex-audit--failure (kind command stack)
+  "Report a fixed category, never the text or a document's macro names."
+  (throw 'prettytex-audit-reason
+         (pcase kind
+           ('command
+            (cond ((equal command "nobreak") 'break-control)
+                  ((member command '("only" "uncover")) 'slide-overlay)
+                  ((member command '("eqnmark" "eqnmarkbox" "tikzmarknode")) 'annotation)
+                  (stack 'macro-command)
+                  (t 'unknown-command)))
+           ('text-command (if (string-prefix-p "operatorname" command)
+                              'operator-body 'text-body))
+           (_ (or kind 'other-syntax)))))
+
+(defun prettytex-audit--reason (fragment tree)
+  "Diagnose only a rejected FRAGMENT, preserving its local notation.
+Use the first failure inside a macro, before expansion fails in its caller."
+  (let ((body (prettytex-fragment-body fragment)))
+    (cond
+     (tree
+      (let ((displayable (symbol-function 'char-displayable-p))
+            (style (symbol-function 'prettytex--styled)) reason)
+        (cl-letf (((symbol-function 'prettytex--styled)
+                   (lambda (char alphabet)
+                     (or (catch 'unsupported (funcall style char alphabet))
+                         (progn (setq reason 'alphabet) (throw 'unsupported nil)))))
+                  ((symbol-function 'char-displayable-p)
+                   (lambda (c) (or (funcall displayable c) (progn (setq reason 'missing-glyph) nil)))))
+          (prettytex--render tree (display-graphic-p)
+                             (if (prettytex--standalone-p fragment) 'display t)))
+        (or reason 'layout)))
+     ((string-match-p prettytex--algorithm-opener body) 'algorithm)
+     ((> (length body) 4096) 'length-limit)
+     (t
+      (let* ((env (prettytex--environment-at (prettytex-fragment-beg fragment)))
+             (prettytex--auto-rules (if env (car env) prettytex--auto-rules))
+             (prettytex--parse-failure-function #'prettytex-audit--failure))
+        (catch 'prettytex-audit-reason
+          (prettytex--parse body)
+          'other-syntax))))))
+
+(defun prettytex-audit--file (path reasons)
   "Render all eligible fragments in PATH in a private, unvisited buffer."
   (with-temp-buffer
     (let ((orgp (string-suffix-p ".org" path))
@@ -64,7 +105,11 @@
                            (cl-incf (aref row 12) (cl-count ?_ paired))
                            (cl-incf (aref row 13) (cl-count ?^ paired))
                            (if ov (cl-incf (aref row 2))
-                             (cl-incf (aref row (if tree 4 3))))
+                             (cl-incf (aref row (if tree 4 3)))
+                             (let ((reason (prettytex-audit--reason fragment tree)))
+                               (cl-incf (gethash (list (if orgp 'org 'tex)
+                                                     (if tree 'render 'parse) reason)
+                                                 reasons 0))))
                            (when paired
                              (cl-incf (aref row 5))
                              (when ov (cl-incf (aref row 6))))
@@ -108,6 +153,7 @@
 (defun prettytex-audit (paths output)
   "Write aggregate counts and elapsed milliseconds by format to OUTPUT."
   (let ((gc-cons-threshold (* 64 1024 1024)) (inhibit-message t)
+        (reasons (make-hash-table :test #'equal))
         (org (make-list 18 0)) (tex (make-list 18 0)) (failed 0))
     (prettytex-reload-commands (locate-library "prettytex-user.el"))
     (dolist (file (delete-dups (mapcar #'expand-file-name paths)))
@@ -115,7 +161,7 @@
                  (member (file-name-extension file) '("org" "tex"))
                  (not (member (downcase (file-name-nondirectory file)) '("readme.org" "worklog.org"))))
         (condition-case nil
-            (let ((counts (append (prettytex-audit--file file) nil)))
+            (let ((counts (append (prettytex-audit--file file reasons) nil)))
               (if (string-suffix-p ".org" file)
                   (setq org (cl-mapcar #'+ org counts))
                 (setq tex (cl-mapcar #'+ tex counts))))
@@ -126,7 +172,12 @@
               "inline-fraction inline-root inline-any wide-accents\n")
       (dolist (row (list (cons "org" org) (cons "tex" tex)))
         (insert (mapconcat (lambda (v) (format "%s" v)) row " ") "\n"))
-      (insert (format "file-errors %d\n" failed)))
+      (insert (format "file-errors %d\n" failed))
+      (let (lines)
+        (maphash (lambda (key count)
+                   (push (apply #'format "reason %s %s %s %d\n" (append key (list count))) lines))
+                 reasons)
+        (mapc #'insert (sort lines #'string<))))
     (when (> (+ failed (nth 8 org) (nth 8 tex)) 0)
       (error "Errors during audit, see aggregate counts"))))
 

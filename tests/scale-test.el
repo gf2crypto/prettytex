@@ -2,6 +2,22 @@
 
 (require 'ert)
 
+(ert-deftest prettytex-audit-first-failure ()
+  (skip-unless (locate-library "tex"))
+  (require 'audit)
+  (with-temp-buffer
+    (let ((prettytex--auto-rules (make-hash-table :test #'equal)))
+      (puthash "privateName" '(macro 0 "\\undefinedInner" nil) prettytex--auto-rules)
+      (dolist (item '(("\\privateName+\\uncover" macro-command)
+                      ("\\only<2>{x}" slide-overlay)
+                      ("\\operatorname{\\unknown}" operator-body)
+                      ("\\undefinedOuter" unknown-command)
+                      ("\\left(x" fence)))
+        (let ((frag (make-prettytex-fragment :body (car item) :beg 1 :kind 'inline)))
+          (should-not (prettytex--parse (car item)))
+          (should (eq (prettytex-audit--reason frag nil) (cadr item)))))
+      (should-not prettytex--parse-failure-function))))
+
 (ert-deftest prettytex-scale-source-and-export ()
   (skip-unless (locate-library "tex"))
   (require 'preservation)

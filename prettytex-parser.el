@@ -402,13 +402,19 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
             (setq body (string-trim (match-string 2 body))))))
       (prettytex--parse-sequence body stack parameters))))
 
+(defvar prettytex--parse-failure-function nil
+  "Optional diagnostic callback receiving failure kind, command and macro stack.")
+
 (defun prettytex--parse-sequence (body stack parameters &optional text)
   "Parse BODY as math atoms, or as a mixed text cell when TEXT is set."
   (let ((i 0) (n (length body)) (display-depth 0) (scale 1.0)
         has-grid vertical numbered-row-depth)
     (save-match-data
       (cl-labels
-          ((fail () (throw 'unsupported nil))
+          ((fail (&optional kind command)
+             (when prettytex--parse-failure-function
+               (funcall prettytex--parse-failure-function kind command stack))
+             (throw 'unsupported nil))
            (peek () (and (< i n) (aref body i)))
            (take () (prog1 (or (peek) (fail)) (cl-incf i)))
            ;; An explicit \! suppresses automatic spacing at this boundary.
@@ -476,7 +482,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                (fail))
              (prog1 (match-string 0 body)
                (setq i (match-end 0))
-               (unless (eq (take) ?}) (fail))))
+               (unless (eq (take) ?}) (fail 'literal-group))))
            (color-name ()
              (literal-group (rx (+ (in "a-zA-Z0-9-")) (? "!" (repeat 1 3 digit)
                                                          (? "!" (+ (in "a-zA-Z0-9-")))))))
@@ -883,7 +889,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                                       (< (cl-decf (car prettytex--budget) columns) 0))
                               (fail))
                             (setq row (nconc row (make-list missing nil)))))
-                         (cases (when (or (not (car row)) (cddr row)) (fail)))
+                         (cases (when (or (not (car row)) (cddr row)) (fail 'cases-columns)))
                          (grid
                           (unless columns (setq columns (length row)))
                           (unless (length= row columns) (fail)))
@@ -1130,7 +1136,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                  (let ((node (atom-at (1+ depth))))
                    (unless (and (memq (car node) '(literal symbol))
                                 (member (cadr node) '("/" "|" "‖" "∣" "(" ")" "[" "]"
-                                                      "{" "}" "⟨" "⟩" "⌈" "⌉" "⌊" "⌋"))) (fail))
+                                                      "{" "}" "⟨" "⟩" "⌈" "⌉" "⌊" "⌋"))) (fail 'fence))
                    node))
                 ((equal name "not")
                  (space)
@@ -1178,7 +1184,8 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                  (let ((beg i))
                    (while (and (peek) (not (eq (peek) ?})))
                      (pcase (take)
-                       (?\\ (unless (and (string-prefix-p "operatorname" name) (eq (take) ?,)) (fail)))
+                       (?\\ (unless (and (string-prefix-p "operatorname" name) (eq (take) ?,))
+                              (fail 'text-command name)))
                        (?~ (when (string-prefix-p "operatorname" name) (fail)))
                        ((or ?{ ?$ ?% ?# ?& ?^ ?_ ?\n) (fail))))
                    (let ((value (string-replace "~" " "
@@ -1192,7 +1199,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                            ((member name '("textsc" "texttt" "textsf"))
                             (list 'style name (list (list 'operator value 'text))))
                            (t (list 'operator value 'text))))))
-                (t (fail)))))
+                (t (fail 'command name)))))
            (atom-at (depth)
              (when (or (> depth 24) (< (cl-decf (car prettytex--budget)) 0)) (fail))
              (let ((c (take)))
@@ -1210,13 +1217,13 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                                            (equal (nth 2 (car rest)) '((symbol "$")))))) '(sample "←$"))
                               ((and outer (string-blank-p (substring body i)))
                                (list 'group "" nodes))
-                              (t (fail)))))
+                              (t (fail 'compound-group)))))
                      ((and (= c ?#) parameters)
                       (let ((index (- (take) ?1)))
                         (unless (<= 0 index (1- (length parameters))) (fail))
                         (list 'group "" (nth index parameters))))
                      ((eq c ?~) '(literal " "))
-                     ((memq c '(?} ?^ ?_ ?& ?# ?$ ?% ?\n ?\r)) (fail))
+                     ((memq c '(?} ?^ ?_ ?& ?# ?$ ?% ?\n ?\r)) (fail 'reserved-character))
                      ((letter c) (list 'variable (string c)))
                      (t (list 'literal (string c))))))
            (sequence-of (depth grouped &optional allow-empty carry)
@@ -1295,7 +1302,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                                      (member char '("|" "‖" "∣"))))
                                ((and pairs (equal (cdr (car pairs)) (list name char)))
                                 (pop pairs))
-                               (t (fail)))
+                               (t (fail 'fence)))
                          (setq next
                                (cond ((null char)
                                       ;; Keep an invisible mate for sizing a one-sided fence.
@@ -1331,7 +1338,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                ;; TeX requires each left/right pair to close on its own row.
                (if carry
                    (progn (when (assoc "middle" pairs) (fail)) (setcar carry pairs))
-                 (when pairs (fail)))
+                 (when pairs (fail 'fence)))
                (when (and (eq grouped 'tabular-math) (null nodes)) (fail))
                (unless (memq grouped '(cell stack-line tabular-math))
                  (when grouped (unless (eq (take) grouped) (fail)))
@@ -1345,7 +1352,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                        (setq out (list (list 'style (cadr node) out))))))))))
         (let ((tree (if text (tabular-content 0) (sequence-of 0 nil))))
           (unless (= i n) (fail))
-          (when (and (cdr tree) (assq 'rows tree)) (fail))
+          (when (and (cdr tree) (assq 'rows tree)) (fail 'mixed-rows))
           (if has-grid (list (list 'grid-expression vertical tree)) tree))))))
 
 (provide 'prettytex-parser)
