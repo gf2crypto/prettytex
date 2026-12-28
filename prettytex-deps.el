@@ -256,6 +256,16 @@ Each visit records only positions at which effective definitions change."
                (when (eq key :class)
                  (setf (plist-get (prettytex--graph-presentation graph) :class-file) file))
                (setf (plist-get (prettytex--graph-presentation graph) key) value)))
+            (`(alias ,name ,source)
+             ;; Capture the binding now.  Looking it up on use would
+             ;; recurse after a redefinition of the original operator.
+             (let* ((glyph (prettytex--base-symbol source))
+                    (saved (cadr (assoc source bindings)))
+                    (rule (or saved (and (member glyph prettytex--large-operators)
+                                         (list 'saved-operator glyph)))))
+               (when (or rule (assoc name bindings)
+                         (member (prettytex--base-symbol name) prettytex--large-operators))
+                 (push (list name (or rule '(unsupported)) file pos) bindings))))
             (`(rule ,name ,rule ,provide)
              (unless (and provide (or (assoc name bindings) (prettytex--known-p name)))
                (push (list name rule file pos provide) bindings)))

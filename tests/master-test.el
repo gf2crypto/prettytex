@@ -83,6 +83,43 @@
   (copy-directory (expand-file-name "singleton" prettytex-test-examples)
                   (file-name-as-directory prettytex-test--root) nil nil t))
 
+(ert-deftest prettytex-notation-signs-and-operators ()
+  (prettytex-test-project
+    (let ((prettytex-math-spacing 'compact)
+          (expected (list "a=b" (if (display-graphic-p) "u∘ v" "u∘ v") "𝖠𝖭𝖣" "∑" "A⊈B"))
+          (header (concat "\\newcommand*{\\again}[1]{#1\\nobreak\\discretionary{}"
+                          "{\\hbox{\\(\\mathsurround=0pt #1\\)}}{}}\n"
+                          "\\DeclareMathOperator{\\ringop}{\\circ}\n"
+                          "\\DeclareMathOperator{\\logicop}{\\scriptstyle{\\mathsf {AND}}}\n"
+                          "\\let\\saved = \\sum\n\\renewcommand{\\sum}{\\displaystyle\\saved}\n"))
+          (body "A \\(a\\again= b\\) B \\(u\\ringop v\\) C \\(\\logicop\\) D \\(\\sum\\) E \\(A\\nsubseteq B\\).\n"))
+      (prettytex-test--write "macros.tex" header)
+      (prettytex-test--write "main.tex" (concat "\\documentclass{article}\n\\input{macros}\n"
+                                               "\\begin{document}\n" body "\\end{document}\n"))
+      (prettytex-test--write "example.org" (concat "#+LATEX_HEADER: \\input{macros.tex}\n\n" body))
+      (dolist (name '("main.tex" "example.org"))
+        (let ((buf (prettytex-test--open name (and (string-suffix-p ".org" name) 'org))))
+          (with-current-buffer buf
+            (when (derived-mode-p 'org-mode) (prettytex-refresh-preamble))
+            (should (equal (prettytex-test--strings buf) expected))
+            (goto-char (point-min))
+            (search-forward "u\\ringop")
+            (prettytex--move)
+            (should-not (get-char-property (point) 'prettytex-math))
+            (should (equal (prettytex-test--strings buf) expected))
+            (should-not (buffer-modified-p))))))))
+
+(ert-deftest prettytex-notation-alias-scope ()
+  (prettytex-test-project
+    (prettytex-test--write "scope.tex"
+                           (concat "\\documentclass{article}\n\\let\\first\\sum\n"
+                                   "\\renewcommand{\\sum}{X}\n\\let\\second=\\sum\n"
+                                   "\\begin{document}\n\\(\\first\\) \\(\\second\\)\n"
+                                   "\\begingroup\\let\\first\\prod \\(\\first\\)\\endgroup\n"
+                                   "\\(\\first\\) \\(\\sum\\)\n\\end{document}\n"))
+    (should (equal (prettytex-test--strings (prettytex-test--open "scope.tex"))
+                   '("∑" "X" "∏" "∑" "X")))))
+
 (ert-deftest prettytex-master-order-and-selection ()
   (dolist (first '(nil t))
     (prettytex-test-project

@@ -415,6 +415,7 @@ A pending full refresh takes precedence."
                "LoadClass" "graphicspath" "DeclareGraphicsExtensions"
                "title" "setmainlanguage" "setdefaultlanguage"
                "newcommand" "providecommand" "renewcommand" "def"
+               (seq "let" (or eol (not (in "a-zA-Z@"))))
                "DeclareMathOperator" "NewDocumentCommand" "DeclareRobustCommand"
                "begingroup" "endgroup" "begin" "end" "label" "nllabel" "SetKwFunction"
                "newtheorem" "declaretheorem" "newenvironment" "renewenvironment"

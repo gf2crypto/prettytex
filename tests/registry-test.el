@@ -296,6 +296,36 @@
         (should-not prettytex--auto-rules)
         (should-not prettytex-org--preamble-timer)))))
 
+(ert-deftest prettytex-notation-display-limits ()
+  (prettytex-test-with-registry
+    (insert "#+LATEX_HEADER: \\let\\saved\\sum\n"
+            "#+LATEX_HEADER: \\renewcommand{\\sum}{\\displaystyle\\saved}\n"
+            "#+LATEX_HEADER: \\DeclareMathOperator{\\smallop}{\\circ}\n"
+            "#+LATEX_HEADER: \\DeclareMathOperator*{\\bigop}{\\circ}\n\n")
+    (prettytex-org-mode 1)
+    (prettytex-refresh-preamble)
+    (should (equal (prettytex-test-display-math "\\sum_i^n")
+                   (prettytex-test-display-math "\\saved_i^n")))
+    (should (string-search "\n" (prettytex-test-display-math "\\sum_i^n")))
+    (should (string-search "\n" (prettytex-test-display-math "\\bigop_i^n")))
+    (should-not (string-search "\n" (prettytex-test-display-math "\\smallop_i^n")))
+    (should (equal (prettytex-test-display-math "\\sum\\nolimits_i") "∑_{i}"))))
+
+(ert-deftest prettytex-notation-preserve-unknown ()
+  (prettytex-test-with-registry
+    (insert "#+LATEX_HEADER: \\newcommand{\\different}[1]{#1\\nobreak"
+            "\\discretionary{}{\\hbox{\\(#1\\)}}{+}}\n"
+            "#+LATEX_HEADER: \\newcommand{\\other}[1]{#1\\nobreak"
+            "\\discretionary{}{\\hbox{\\(\\unknown\\)}}{}}\n"
+            "#+LATEX_HEADER: \\DeclareMathOperator{\\broken}{\\mathsf{A+B}}\n\n")
+    (prettytex-org-mode 1)
+    (prettytex-refresh-preamble)
+    (dolist (body '("\\different=" "\\other{+}" "\\broken" "\\operatorname{\\circ+}"
+                    "\\operatorname{\\scriptstyle{\\mathsf{A}}x}" "\\operatorname{\\unknown}"
+                    "\\operatorname{\\mathsf{X_2}}" "\\operatorname{\\alpha\\beta}"))
+      (should-not (prettytex--parse body)))
+    (should (equal (prettytex-test-draw "\\nsupseteq") "⊉"))))
+
 (ert-deftest prettytex-auto-initial-watch-preserves-edit ()
   (prettytex-test-with-registry
     (insert "A \\(x\\) B \\(y\\).\n")

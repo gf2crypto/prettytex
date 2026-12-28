@@ -15,6 +15,7 @@
     ("mid" . "∣") ("ell" . "ℓ") ("leq" . "≤") ("geq" . "≥") ("ne" . "≠")
     ("to" . "→") ("gets" . "←") ("mapsto" . "↦") ("perp" . "⊥") ("top" . "⊤")
     ("subseteq" . "⊆") ("supseteq" . "⊇") ("setminus" . "∖") ("times" . "×")
+    ("nsubseteq" . "⊈") ("nsupseteq" . "⊉")
     ("leqslant" . "⩽") ("geqslant" . "⩾") ("varnothing" . "∅")
     ("pm" . "±") ("mp" . "∓") ("ll" . "≪") ("gg" . "≫") ("downarrow" . "↓")
     ("uparrow" . "↑") ("dotsc" . "…") ("dotsb" . "⋯") ("dotsm" . "⋯")
@@ -405,6 +406,21 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
 (defvar prettytex--parse-failure-function nil
   "Optional diagnostic callback receiving failure kind, command and macro stack.")
 
+(defun prettytex--operator-body-p (node)
+  "Accept a single symbol or a short alphanumeric name with an explicit font."
+  (when (and (eq (car node) 'style)
+             (member (cadr node) '("scriptstyle" "scriptscriptstyle"))
+             (length= (nth 2 node) 1))
+    (setq node (car (nth 2 node))))
+  (or (and (eq (car node) 'symbol) (not (prettytex--spacing-node-p node)))
+      (and (eq (car node) 'alphabet)
+           (member (cadr node) '("mathsf" "mathrm" "mathtt" "mathbf"))
+           (cl-every (lambda (item)
+                       (or (eq (car item) 'variable)
+                           (and (eq (car item) 'literal)
+                                (string-match-p (rx bos digit eos) (cadr item)))))
+                     (nth 2 node)))))
+
 (defun prettytex--parse-sequence (body stack parameters &optional text)
   "Parse BODY as math atoms, or as a mixed text cell when TEXT is set."
   (let ((i 0) (n (length body)) (display-depth 0) (scale 1.0)
@@ -474,8 +490,19 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                      (let ((s (ignore-errors (apply (nth 2 rule) args))))
                        (unless (and (stringp s) (> (length s) 0)) (fail))
                        (list 'literal s))
-                   (math-group name (or (prettytex--parse template (cons name stack) args)
-                                        (fail)))))))
+                   ;; Expose just one operator to limits and scripts
+                   ;; outside the macro, retaining groups for longer bodies.
+                   (let* ((nodes (or (prettytex--parse template (cons name stack) args)
+                                     (fail)))
+                          (node (and (length= nodes 1) (car nodes)))
+                          (op (if (and (eq (car node) 'style)
+                                       (equal (cadr node) "displaystyle")
+                                       (length= (nth 2 node) 1))
+                                  (car (nth 2 node)) node)))
+                     (if (and (prettytex--limit-operator-p op)
+                              (or (memq (car op) '(mathop symbol)) (nth 4 op)))
+                         op
+                       (math-group name nodes)))))))
            (literal-group (pattern)
              (space)
              (unless (and (eq (take) ?{) (eql i (string-match pattern body i)))
@@ -979,6 +1006,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                (cond
                 ((eq (car-safe rule) 'scale) (scale-argument depth))
                 ((eq (car-safe rule) 'unsupported) (fail))
+                ((eq (car-safe rule) 'saved-operator) (list 'symbol (cadr rule)))
                 ((eq (car-safe rule) 'function-name)
                  (space)
                  (let ((label (list 'style "texttt" (list (list 'operator (cadr rule))))))
@@ -1175,6 +1203,18 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                      (when (at "\\normalsize") (cl-incf i (length "\\normalsize")) (space))
                      (unless (eq (take) ?}) (fail))
                      (list 'style size arg))))
+                ((and (equal name "operatorname")
+                      (eql i (string-match (rx (? "*") (* blank) "{" (* blank)
+                                               "\\" (group (+ (in "a-zA-Z")))) body i))
+                      (let ((cmd (match-string 1 body)))
+                        (or (member cmd '("scriptstyle" "scriptscriptstyle"
+                                          "mathsf" "mathrm" "mathtt" "mathbf"))
+                            (prettytex--symbol cmd))))
+                 (let* ((mode (if (eq (peek) ?*) (progn (take) "displaylimits") "nolimits"))
+                        (arg (argument (1+ depth))))
+                   (unless (and (length= arg 1) (prettytex--operator-body-p (car arg)))
+                     (fail 'text-command name))
+                   (list 'mathop name arg nil mode)))
                 ((member name '("operatorname" "text" "textsc" "texttt" "textsf" "textrm" "mbox"))
                  (when (and (equal name "operatorname") (eq (peek) ?*))
                    (take)

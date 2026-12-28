@@ -91,8 +91,18 @@ While the closing brace is missing, resume scanning after the opener."
       (goto-char (match-end 0))
       (match-string-no-properties 1))))
 
-(defun prettytex--tex-rule (kind)
-  "Read the arguments and replacement of a declaration of KIND."
+(defconst prettytex--tex-repeat-at-break
+  (rx bos (* space) "#1" (* space) "\\nobreak" (* space)
+      "\\discretionary" (* space) "{" (* space) "}" (* space)
+      "{" (* space) "\\hbox" (* space) "{" (* space) "\\(" (* space)
+      (? "\\mathsurround" (* space) (? "=" (* space)) "0pt" (* space))
+      "#1" (* space) "\\)" (* space) "}" (* space) "}" (* space)
+      "{" (* space) "}" (* space) eos)
+  "One argument repeated only at the start of a broken TeX line.")
+
+(defun prettytex--tex-rule (kind &optional starred)
+  "Read the arguments and replacement of a declaration of KIND.
+STARRED distinguishes operators that take limits in display style."
   (skip-chars-forward " \t\n\r")
   (let ((arity 0) default body)
     (pcase kind
@@ -115,8 +125,13 @@ While the closing brace is missing, resume scanning after the opener."
                  (or (not default) (and (> arity 0) (not (string-empty-p default))))
                  (<= (length body) 4096))
       (throw 'invalid nil))
-    (when (equal kind "DeclareMathOperator")
-      (setq body (concat "\\operatorname{" body "}")))
+    (cond
+     ((equal kind "DeclareMathOperator")
+      (setq body (concat "\\operatorname" (when starred "*") "{" body "}")))
+     ;; Emacs draws the unbroken alternative.  Never drop arbitrary
+     ;; discretionary material or interpret the contents of a box.
+     ((and (= arity 1) (not default) (string-match-p prettytex--tex-repeat-at-break body))
+      (setq body "#1")))
     (list 'macro arity body default)))
 
 (defun prettytex--tex-mask-literals ()
@@ -266,7 +281,7 @@ These names alone never cause a file lookup or TeX evaluation.")
                          ;; begin must not consume the start of begingroup.
                          (regexp
                           (regexp-opt
-                           (append '("fi" "begin" "end" "begingroup" "endgroup" "IfFileExists"
+                           (append '("fi" "let" "begin" "end" "begingroup" "endgroup" "IfFileExists"
                                      "bgroup" "egroup" "SetKwFunction" "label" "nllabel"
                                      "graphicspath" "DeclareGraphicsExtensions"
                                      "title" "setmainlanguage" "setdefaultlanguage")
@@ -296,7 +311,7 @@ Never interpret code in SOURCE."
              ;; A line label may be nested inside a loop or conditional body.
              (algorithm (push (list pos 'enter "group") events))
              ((and located (looking-at-p
-                            (rx (* space) "\\" (or "def" "newcommand" "renewcommand" "providecommand"
+                            (rx (* space) "\\" (or "def" "let" "newcommand" "renewcommand" "providecommand"
                                                     "input" "begingroup" "DeclareMathOperator" "newtheorem"
                                                     "newenvironment" "renewenvironment" "declaretheorem"
                                                     "graphicspath" "DeclareGraphicsExtensions"))))
@@ -309,6 +324,12 @@ Never interpret code in SOURCE."
            ((looking-at-p (rx (in "a-zA-Z@"))))
            ((equal kind "fi") (setq conditional (max 0 (1- conditional))))
            ((> conditional 0))
+           ((equal kind "let")
+            (when (looking-at (rx (* space) "\\" (group (+ (in "a-zA-Z")))
+                                  (* space) (? "=" (* space))
+                                  "\\" (group (+ (in "a-zA-Z"))) (or eos (not (in "a-zA-Z@")))))
+              (push (list pos 'alias (match-string 1) (match-string 2)) events)
+              (goto-char (match-end 2))))
            ((and located (not body) (member kind '("title" "setmainlanguage" "setdefaultlanguage")))
             (prettytex--tex-group t)
             (when-let* ((value (prettytex--tex-group)))
@@ -396,15 +417,19 @@ Never interpret code in SOURCE."
                     (push (list pos 'file file ext) events))))
               (when located (push (list pos 'dynamic kind) events))))
            ((member kind prettytex--tex-macro-forms)
-            (skip-chars-forward "* \t\n\r")
-            (let ((name (if (eq (char-after) ?{)
-                            (prettytex--tex-group)
-                          (when (looking-at (rx "\\" (+ (in "a-zA-Z@"))))
-                            (goto-char (match-end 0)) (match-string 0)))))
+            (skip-chars-forward " \t\n\r")
+            (let* ((starred (when (eq (char-after) ?*)
+                              (forward-char)
+                              (skip-chars-forward " \t\n\r")
+                              t))
+                   (name (if (eq (char-after) ?{)
+                             (prettytex--tex-group)
+                           (when (looking-at (rx "\\" (+ (in "a-zA-Z@"))))
+                             (goto-char (match-end 0)) (match-string 0)))))
               (when (and name (string-match (rx string-start "\\" (group (+ (in "a-zA-Z")))
                                                 string-end) (string-trim name)))
                 (let* ((key (match-string 1 (string-trim name)))
-                       (rule (catch 'invalid (prettytex--tex-rule kind))))
+                       (rule (catch 'invalid (prettytex--tex-rule kind starred))))
                   (unless (eq (char-after) ?*)
                     (push (list pos 'rule key (or rule '(unsupported))
                                 (equal kind "providecommand")) events)))))))))
