@@ -1,9 +1,9 @@
-;;; prettytex-inline.el --- Inline fractions with measured operands -*- lexical-binding: t; -*-
+;;; prettytex-inline.el --- Measured mathematical compositions -*- lexical-binding: t; -*-
 
 ;;; Commentary:
-;; One static Emacs composition uses one font.  Place each glyph relative
-;; to the enclosing fraction bar.  If no exact composition exists, retain
-;; the ordinary slash and the separately styled operands.
+;; One static Emacs composition uses one font.  Measure the ink of each
+;; glyph before placing it in a fraction, accent or matrix column.
+;; If no exact composition exists, keep the ordinary layout.
 
 ;;; Code:
 (require 'cl-lib)
@@ -232,22 +232,25 @@ Emacs truncates offsets in units of 1/256 of the font height."
   "Fit the top and bottom of PIECES around BOUNDS for delimiter CHAR.
 Keep a blank at the text baseline.  Additional blank anchors let the
 joint move towards the numerator or denominator of an asymmetric ratio."
-  (let* ((chars (string ?\s (aref pieces 0) (aref pieces (1- (length pieces)))))
+  (let* ((brace (length= pieces 4))
+         (chars (string ?\s (aref pieces 0) (aref pieces (min 2 (1- (length pieces))))))
+         (chars (if brace (concat chars (substring pieces 3)) chars))
          (span (- (car bounds) (cdr bounds))))
     (cl-labels
         ((measure (style)
            (when-let* ((font (font-at 0 nil (propertize "𝑥" 'face style)))
                        (family (font-get font :family))
                        (info (font-info font))
-                       (glyphs (font-get-glyphs font 0 3 chars))
+                       (glyphs (font-get-glyphs font 0 (length chars) chars))
                        ((cl-every (lambda (g) (and g (> (aref g 4) 0))) glyphs)))
              (list (format "%s" family) (aref info 3) glyphs)))
          (height (g) (+ (aref g 7) (aref g 8))))
       (when-let* ((probe (measure face))
                   (sample (nth 2 probe))
-                  (unit (+ (height (aref sample 1)) (height (aref sample 2))))
+                  (unit (+ (height (aref sample 1)) (height (aref sample 2))
+                           (if brace (height (aref sample 3)) 0)))
                   ((> unit 0))
-                  (factor (/ (+ span 3.0) unit))
+                  (factor (/ (+ span (if brace 6.0 3.0)) unit))
                   (style (cons (list :height factor) face))
                   (actual (measure style))
                   (h (nth 1 actual))
@@ -255,20 +258,137 @@ joint move towards the numerator or denominator of an asymmetric ratio."
                   (space (aref glyphs 0)) (upper (aref glyphs 1)) (lower (aref glyphs 2))
                   (width (aref upper 4))
                   ((and (>= h 4) (= width (aref lower 4)) (>= width (aref space 4))
-                        (>= (+ (height upper) (height lower)) span))))
-        (let* ((y1 (- (car bounds) (aref upper 7)))
+                        (>= (+ (height upper) (height lower) (if brace (height (aref glyphs 3)) 0)) span))))
+        (let* ((middle (and brace (aref glyphs 3)))
+               (y1 (- (car bounds) (aref upper 7)))
                (y2 (+ (cdr bounds) (aref lower 8)))
                (seam (- (car bounds) (height upper)))
                (step (max 1 (/ h 3)))
                (entries (list (list space 0 0))))
-          (cl-loop for distance from step below (abs seam) by step
-                   do (push (list space 0 (if (< seam 0) (- distance) distance)) entries))
+          (if middle
+              (push (list middle 0 (- (/ (+ (car bounds) (cdr bounds)) 2)
+                                      (/ (- (aref middle 7) (aref middle 8)) 2))) entries)
+            (cl-loop for distance from step below (abs seam) by step
+                     do (push (list space 0 (if (< seam 0) (- distance) distance)) entries)))
           (push (list upper 0 y1) entries)
           (push (list lower 0 y2) entries)
           (let ((rules (prettytex-inline--rules (prettytex-inline--box width (nreverse entries)) h))
                 (s (propertize (string char) 'face (cons (list :family (car actual)) style)
                                'prettytex-inline-bounds bounds 'prettytex-inline-fence t)))
             (compose-string s 0 1 rules)))))))
+
+(defun prettytex-inline--matrix-cell (nodes font height)
+  "Measure simple matrix NODES in FONT, keeping the script baseline."
+  (when nodes
+    (unless (<= (length nodes) 12) (throw 'no-fit nil))
+    (cond
+     ((not (assq 'script nodes))
+      (prettytex-inline--run
+       font (mapconcat
+             (lambda (node)
+               (pcase (car node)
+                 ('variable (or (prettytex--inline-chars (list node)) (throw 'no-fit nil)))
+                 ((or 'literal 'symbol 'gap)
+                  (unless (and (length= (cadr node) 1) (not (nth 2 node)))
+                    (throw 'no-fit nil))
+                  (if (equal (cadr node) "-") "−" (cadr node)))
+                 (_ (throw 'no-fit nil))))
+             nodes "")))
+     ;; A comma or full stop after a power stays at the cell baseline.
+     ((member (car (last nodes)) '((literal ",") (literal ".") (literal ";")))
+      (let* ((body (prettytex-inline--operand (butlast nodes) font height))
+             (mark (prettytex-inline--run font (cadar (last nodes))))
+             (w (prettytex-inline--box-width body)))
+        (prettytex-inline--box (+ w (prettytex-inline--box-width mark))
+                               (append (prettytex-inline--box-entries body)
+                                       (prettytex-inline--move mark w 0)))))
+     (t (prettytex-inline--operand nodes font height)))))
+
+(defun prettytex-inline--matrix-column (cells align pitch face space height)
+  "Stack CELLS at PITCH pixels on a shared axis in FACE."
+  (let* ((width (cl-loop for cell in cells when cell
+                         maximize (prettytex-inline--box-width cell)))
+         (mid (/ (1- (length cells)) 2.0))
+         (entries (list (list space 0 0))))
+    (unless width (throw 'no-fit nil))
+    ;; Build from the axis outwards.  Blank anchors keep the vertical
+    ;; distances within Emacs's 100/256 font-height offset limit.
+    (dolist (i (sort (number-sequence 0 (1- (length cells)))
+                     (lambda (a b) (< (abs (- mid a)) (abs (- mid b))))))
+      (when-let* ((cell (nth i cells)))
+        (let* ((extra (- width (prettytex-inline--box-width cell)))
+               (x (pcase align ('right extra) ('center (/ extra 2)) (_ 0)))
+               (y (round (* (- mid i) pitch)))
+               (step (max 1 (/ height 3))))
+          (setq entries
+                (nconc entries
+                       (cl-loop for d from step below (abs y) by step
+                                collect (list space 0 (if (< y 0) (- d) d)))
+                       ;; A gap contributes width only.  Keep it at the
+                       ;; baseline even when the row is too far from the
+                       ;; preceding glyph's top for a vertical offset.
+                       (cl-loop for (g dx dy) in (prettytex-inline--box-entries cell)
+                                collect (list g (+ x dx)
+                                              (if (= (aref g 7) (aref g 8) 0)
+                                                  0 (+ y dy)))))))))
+    (when (> (length entries) 64) (throw 'no-fit nil))
+    (let* ((box (prettytex-inline--box width entries))
+           (s (propertize (mapconcat (lambda (cell)
+                                       (when cell
+                                         (concat (mapcar (lambda (item) (aref (car item) 2))
+                                                         (prettytex-inline--box-entries cell)))))
+                                     cells " ")
+                          'face face 'prettytex-matrix t)))
+      (compose-string s 0 (length s) (prettytex-inline--rules box height)))))
+
+(defun prettytex-inline--matrix (rows style fences scale)
+  "Compose short ROWS column by column, or return nil for ordinary grid layout."
+  (catch 'no-fit
+    (when-let* (((<= 2 (length rows) 4))
+                (n (length (car rows)))
+                ((and (<= 1 n 6) (cl-every (lambda (r) (length= r n)) rows)))
+                (face (list (list :height (float scale)) 'prettytex-symbol-face))
+                (font (font-at 0 nil (propertize "𝑥" 'face face)))
+                (family (font-get font :family))
+                (info (font-info font))
+                (height (aref info 3))
+                ((>= height 4))
+                (space (aref (font-get-glyphs font 0 1 " ") 0))
+                (equals (aref (font-get-glyphs font 0 1 "=") 0)))
+      (let* ((face (cons (list :family (format "%s" family)) face))
+             (cells (mapcar (lambda (row)
+                              (mapcar (lambda (cell)
+                                        (prettytex-inline--matrix-cell cell font height))
+                                      row)) rows))
+             (em (font-get font :size))
+             (axis (/ (- (aref equals 7) (aref equals 8)) 2))
+             (boxes (cl-loop for row in cells append (remq nil row)))
+             (top (or (cl-loop for box in boxes maximize (prettytex-inline--box-top box))
+                      (throw 'no-fit nil)))
+             (bottom (cl-loop for box in boxes minimize (prettytex-inline--box-bottom box)))
+             (gap (max 1 (round (* em 0.18))))
+             (pitch (max (round (* em 1.15)) (+ (- top bottom) gap)))
+             (half (+ (ceiling (* (1- (length rows)) pitch) 2)
+                      (max (/ pitch 2) (+ (/ gap 2) (max (- top axis) (- axis bottom))))))
+             (bounds (cons (+ axis half) (- axis half)))
+             (pair (car fences))
+             (parts nil))
+        (cl-loop for col from 0 below n do
+                 (when (> col 0)
+                   (push (propertize (cond ((eq style 'matrix) "  ")
+                                           ((eq style 'cases) "    ")
+                                           ((cl-oddp col) "") (t "    "))
+                                     'face face) parts))
+                 (push (prettytex-inline--matrix-column
+                        (mapcar (lambda (row) (nth col row)) cells)
+                        (cond ((eq style 'matrix) 'center)
+                              ((and (null style) (cl-evenp col)) 'right))
+                        pitch face space height) parts))
+        (let ((left (prettytex-inline--side (aref pair 0) (nth 1 fences) face bounds))
+              (right (when (nth 2 fences)
+                       (prettytex-inline--side (aref pair 1) (nth 2 fences) face bounds))))
+          (when (and left (or right (not (nth 2 fences))))
+            (concat left (apply #'concat (nreverse parts)) right)))))))
 
 (defun prettytex-inline--enclose (spec text scale)
   "Return TEXT between two matching measured sides of SPEC, or nil."

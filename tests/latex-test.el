@@ -42,6 +42,8 @@
                         "\\begin{equation}\nx_i^2\n\\end{equation}"
                         "\\begin{align*}\nx&=1\\\\\ny&=2\n\\end{align*}"
                         "\\[\\sum_{k=1}^n x_k\\]" "\\[\\int_{a}^{b} f(x)\\,dx\\]"
+                        "\\[\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}\\]"
+                        "\\[\\begin{vmatrix}1&2\\\\3&4\\end{vmatrix}\\]"
                         "\\[\\frac{x}{y}\\]"))
           (with-temp-buffer
             (switch-to-buffer (current-buffer))
@@ -129,6 +131,39 @@
     (dolist (box boxes)
       (should (<= 0 (nth 1 box) (nth 2 box) x)))
     (nreverse boxes)))
+
+(ert-deftest prettytex-matrix-axis-window ()
+  (skip-unless (and (display-graphic-p) (char-displayable-p ?𝑥) (char-displayable-p ?⎛)))
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (redisplay t)
+      (cl-flet ((draw (body)
+                  (prettytex--render (prettytex--parse body) t 'display)))
+        (dolist (name '("pmatrix" "vmatrix" "Vmatrix" "bmatrix"))
+          (let* ((body (format "\\begin{%s}1&20\\\\3&4\\end{%s}" name name))
+                 (text (draw body))
+                 (bounds (get-text-property 0 'prettytex-inline-bounds text))
+                 (part (find-composition 1 nil text t)))
+            (should-not (string-match-p "\n" text))
+            (should (get-text-property 1 'prettytex-matrix text))
+            (should (equal (substring text (car part) (cadr part)) "1 3"))
+            (should (equal bounds (get-text-property (1- (length text)) 'prettytex-inline-bounds text)))
+            (should (> (car bounds) 0 (cdr bounds)))
+            (cl-letf (((symbol-function 'font-at) #'ignore))
+              (should (string-match-p "\n" (draw body))))))
+        (dolist (body '("A=\\begin{bmatrix}u^2&1\\\\2&3\\\\4&5\\end{bmatrix}"
+                        "f(x)=\\begin{cases}-x,&x<0\\\\0,&x=0\\\\x^2,&x>0\\end{cases}"
+                        "\\left\\{\\begin{aligned}x+y&=1\\\\x-y&=2\\end{aligned}\\right."))
+          (let ((text (draw body)))
+            (should (text-property-any 0 (length text) 'prettytex-matrix t text))
+            (should-not (string-match-p "\n" text))))
+        (dolist (body '("\\begin{pmatrix}a&\\vline&b\\\\\\hline c&\\vline&d\\end{pmatrix}"
+                        "\\begin{vmatrix}1\\\\2\\\\3\\\\4\\\\5\\end{vmatrix}"
+                        "\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}^2"))
+          (let ((text (draw body)))
+            (should (string-match-p "\n" text))
+            (should-not (text-property-any 0 (length text) 'prettytex-matrix t text))))))))
 
 (ert-deftest prettytex-overline-script-window ()
   (skip-unless (display-graphic-p))

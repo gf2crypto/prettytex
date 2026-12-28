@@ -489,12 +489,12 @@ meets at an alignment point.  Missing trailing cells take no space."
                                    (member (cadr item) '("bar" "overline")))) nodes)
       (prettytex--needs-stack-p nodes level)))
 
-(defvar prettytex--measure-operators nil
+(defvar prettytex--measure-display nil
   "Non-nil while laying out a graphical display formula or its wrapped terms.")
 
 (defun prettytex--display-operator-p (node level)
   "Whether NODE is a large operator at display LEVEL."
-  (and prettytex--measure-operators (eq level 0) (eq (car node) 'symbol)
+  (and prettytex--measure-display (eq level 0) (eq (car node) 'symbol)
        (member (cadr node) prettytex--large-operators)))
 
 (defun prettytex--needs-stack-p (nodes level)
@@ -611,6 +611,18 @@ An unmatched delimiter makes the whole sequence unsuitable for reflow."
   "Return the relative font size at DEPTH, including the configured floor."
   (max prettytex-script-minimum (expt prettytex-script-scale depth)))
 
+(defun prettytex--measured-matrix (rows style fences)
+  "Try a short, unruled display matrix with a common mathematical axis."
+  (when (and (<= 2 (length rows) 4) (<= 1 (length (car rows)) 6))
+    (when (eq prettytex--metric-candidate 'check)
+      (setq prettytex--metric-candidate 'found))
+    (prettytex-inline--matrix
+     (mapcar (lambda (row)
+               (cl-loop for cell in row for i from 0
+                        collect (prettytex--space-list cell nil (and (null style) (cl-oddp i)))))
+             rows)
+     style (cdr fences) prettytex-scale)))
+
 (defun prettytex--grid-model (nodes draw inline &optional display wide)
   "Render leaves of NODES once with DRAW, retaining the table structure."
   (cl-labels
@@ -629,13 +641,13 @@ An unmatched delimiter makes the whole sequence unsuitable for reflow."
        (sequence-model (seq &optional aligned level base-scale spaced)
          (let ((seq (if spaced seq
                       (prettytex--space-list (if level (prettytex--group-fences seq level) seq)
-                                             nil aligned))) run parts operator)
+                                             nil aligned))) run parts measured)
            (while seq
              (cond
               ((and (prettytex--display-operator-p (car seq) level)
-                    (setq operator (prettytex--display-operator (car seq) (cdr seq) draw)))
+                    (setq measured (prettytex--display-operator (car seq) (cdr seq) draw)))
                (when run (push (funcall draw (nreverse run) t nil t) parts) (setq run nil))
-               (push operator parts)
+               (push measured parts)
                (pop seq)
                (while (eq (caar seq) 'script) (pop seq)))
               ((and level (or (eq (caar seq) 'fenced)
@@ -644,7 +656,7 @@ An unmatched delimiter makes the whole sequence unsuitable for reflow."
                (when run (push (funcall draw (nreverse run) t nil t) parts) (setq run nil))
                ;; Fences and radical bars still need the original row count.
                (let* ((node (pop seq))
-                      (prettytex--measure-operators nil)
+                      (prettytex--measure-display nil)
                       (inner (sequence-model (nth 2 node) nil level base-scale)))
                  (if (eq (car node) 'fenced)
                      (push (list 'fenced inner
@@ -742,8 +754,10 @@ An unmatched delimiter makes the whole sequence unsuitable for reflow."
                                             '(("()" . "pmatrix") ("[]" . "bmatrix")
                                               ("{}" . "Bmatrix") ("||" . "vmatrix")
                                               ("‖‖" . "Vmatrix") ("{." . "cases")))))
-                      (fences (assoc (or (cdr explicit) name) prettytex--grid-fences))
-                      (style (cond ((eq (car node) 'rows) (if name nil 'gather))
+                      (system (equal name "system"))
+                      (fences (assoc (or (cdr explicit) (and system "cases") name) prettytex--grid-fences))
+                      (style (cond (system nil)
+                                   ((eq (car node) 'rows) (if name nil 'gather))
                                    ((prettytex--array-p (nth 3 node)) (nth 3 node))
                                    ((equal name "cases") 'cases)
                                    (t 'matrix))))
@@ -762,9 +776,15 @@ An unmatched delimiter makes the whole sequence unsuitable for reflow."
                  ;; A fraction next to a matrix needs the same grouping as
                  ;; a fraction next to an ordinary factor.
                  (when run (push (funcall draw (nreverse run) t nil t) parts) (setq run nil))
-                 (if (or small (and (eq style 'matrix) inline)
-                         (and inline (prettytex--array-p style)))
-                     (push (prettytex--compact-grid (nth 2 node) fences draw (nth 3 node)) parts)
+                 (cond
+                  ((or small (and (eq style 'matrix) inline)
+                       (and inline (prettytex--array-p style)))
+                   (push (prettytex--compact-grid (nth 2 node) fences draw (nth 3 node)) parts))
+                  ((and prettytex--measure-display (eq level 0) grid fences
+                        (not (prettytex--array-p style)) (not (eq (caar seq) 'script))
+                        (setq measured (prettytex--measured-matrix (nth 2 node) style fences)))
+                   (push measured parts))
+                  (t
                    (push (list style
                                (mapcar (lambda (row)
                                          (cl-loop for cell in row for i from 0
@@ -777,7 +797,7 @@ An unmatched delimiter makes the whole sequence unsuitable for reflow."
                    (while (and (eq (caar seq) 'script)
                                (not (eq (caar (nth 2 (car seq))) 'substack)))
                      (let ((script (pop seq)))
-                       (push (list 'index (cadr script) (funcall draw (list script))) parts))))))))
+                       (push (list 'index (cadr script) (funcall draw (list script))) parts)))))))))
            (when run (push (funcall draw (nreverse run) (consp parts) nil t) parts))
            (nreverse parts))))
     (if (eq display 'wrap)
@@ -1870,7 +1890,7 @@ With nil, preserve the native structure of TREE."
           (inline-bars (and graphical (eq context t) prettytex-inline-stacks
                             (display-graphic-p)))
           (display (and (eq context 'display) prettytex-display-stacks))
-          (prettytex--measure-operators
+          (prettytex--measure-display
            (and graphical prettytex-display-stacks (memq context '(display wrap))
                 (display-graphic-p)))
           (prettytex-math-spacing (if (eq prettytex-math-spacing 'auto)

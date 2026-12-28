@@ -1182,6 +1182,18 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                        (progn (unless stack (setq has-grid t))
                               (list 'annotation name base nil nil))
                      (list 'accent name base))))
+                ((and (equal name "left")
+                      (eql i (string-match (rx (* blank) (or "\\{" "\\lbrace") (* blank)
+                                               "\\begin" (group "{aligned}")) body i)))
+                 ;; Treat the braced alignment as one atom, including after
+                 ;; a prefix such as S=.  Preserve its alignment points.
+                 (setq i (match-beginning 1))
+                 (let ((rows (table depth)))
+                   (space)
+                   (unless (eql i (string-match (rx "\\right" (* blank) ".") body i))
+                     (fail 'fence))
+                   (setq i (match-end 0) has-grid t)
+                   (list 'grid "system" (nth 2 rows))))
                 ((cl-some (lambda (sizes) (member name sizes))
                           prettytex--delimiter-sizes)
                  (space)

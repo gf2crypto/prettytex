@@ -42,7 +42,10 @@
     ("inclusion" "Отрицание включения" "A\\nsubseteq B\\qquad C\\nsupseteq D")
     ("product" "Пределы произведения" "\\prod_{k=1}^{m} a_k" display)
     ("integrals" "Пределы интеграла" "\\int_a^b f(x)\\,dx\\quad\\int\\limits_a^b f(x)\\,dx" display)
-    ("overline" "Черта в индексе" "1_{\\overline{T}}+1_T=1\\quad X^{\\overline{T}}\\quad 1_{\\overline{XY}}"))
+    ("overline" "Черта в индексе" "1_{\\overline{T}}+1_T=1\\quad X^{\\overline{T}}\\quad 1_{\\overline{XY}}")
+    ("determinant" "Матрица и определитель" "A=\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix},\\quad\\det A=\\begin{vmatrix}1&2\\\\3&4\\end{vmatrix}=-2" display)
+    ("system" "Система уравнений" "\\left\\{\\begin{aligned}x+y&=1\\\\x-y&=2\\end{aligned}\\right." display)
+    ("branches" "Определение по случаям" "f(x)=\\begin{cases}-x,&x<0\\\\0,&x=0\\\\x^2,&x>0\\end{cases}" display))
   "Reference names, captions, literal bodies and optional display context.")
 
 (defface prettytex-gallery-heading '((t :inherit font-lock-function-name-face :weight bold))

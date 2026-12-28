@@ -478,6 +478,16 @@
                   "{cc}\\multicolumn{2}{c}{\\unknown}" "{cc}a&\\unknown"))
     (should-not (prettytex-test-draw (concat "\\begin{array}" body "\\end{array}")))))
 
+(ert-deftest prettytex-matrix-braced-system ()
+  (let ((prettytex-math-spacing 'compact)
+        (body "\\begin{aligned}x+y&=1\\\\x-y&=2\\end{aligned}"))
+    (dolist (left '("\\left\\{" "\\left \\lbrace"))
+      (should (equal (prettytex-test-draw (concat "S=" left "\n" body "\n\\right."))
+                     "  ⎧x+y=1\nS=⎨\n  ⎩x-y=2")))
+    (dolist (right '("" "\\right)" "\\right\\}"))
+      (should-not (prettytex--parse (concat "\\left\\{" body right))))
+    (should-not (prettytex--parse "\\left\\{\\begin{aligned}x&=1\\end{align}\\right."))))
+
 (ert-deftest prettytex-matrix-cells-and-fences ()
   (dolist (pair '(("A=\\begin{pmatrix}1&20\\\\3&4\\end{pmatrix}."
                    . "A=⎛1 20⎞.\n  ⎝3 4 ⎠")

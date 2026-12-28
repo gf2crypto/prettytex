@@ -82,7 +82,7 @@ Use the first failure inside a macro, before expansion fails in its caller."
           (prettytex-org-preview-template-function nil)
           (prettytex-kpsewhich-roots nil)
           (show (symbol-function 'prettytex--show))
-          (row (make-vector 19 0)))
+          (row (make-vector 20 0)))
       (if orgp (org-mode) (LaTeX-mode))
       (prettytex--insert-version path (prettytex--version path))
       (set-buffer-modified-p nil)
@@ -135,7 +135,11 @@ Use the first failure inside a macro, before expansion fails in its caller."
                                (when (or (text-property-any 0 (length s) 'prettytex-limit t s)
                                          (and prefix (text-property-any 0 (length prefix)
                                                                         'prettytex-limit t prefix)))
-                                 (cl-incf (aref row 18)))))
+                                 (cl-incf (aref row 18)))
+                               (when (or (text-property-any 0 (length s) 'prettytex-matrix t s)
+                                         (and prefix (text-property-any 0 (length prefix)
+                                                                        'prettytex-matrix t prefix)))
+                                 (cl-incf (aref row 19)))))
                            ov)
                        (error (cl-incf (aref row 8)) nil)))))
           (setq prettytex--cache (make-hash-table :test #'equal)
@@ -161,10 +165,10 @@ Use the first failure inside a macro, before expansion fails in its caller."
 
 (defun prettytex-audit (paths output &optional window)
   "Write aggregate counts and elapsed milliseconds by format to OUTPUT.
-Pass the selected WINDOW of an isolated GUI to check measured limits."
+Pass the selected WINDOW of an isolated GUI to check operators and matrices."
   (let ((gc-cons-threshold (* 64 1024 1024)) (inhibit-message t)
         (reasons (make-hash-table :test #'equal))
-        (org (make-list 19 0)) (tex (make-list 19 0)) (failed 0))
+        (org (make-list 20 0)) (tex (make-list 20 0)) (failed 0))
     (prettytex-reload-commands (locate-library "prettytex-user.el"))
     (dolist (file (delete-dups (mapcar #'expand-file-name paths)))
       (when (and (not (file-remote-p file)) (file-regular-p file)
@@ -179,7 +183,7 @@ Pass the selected WINDOW of an isolated GUI to check measured limits."
     (with-temp-file output
       (insert "format files fragments shown parse-fallback render-fallback paired shown-paired "
               "stacked errors ms commands commands-in-shown sub-first sup-first "
-              "inline-fraction inline-root inline-any wide-accents measured-limits\n")
+              "inline-fraction inline-root inline-any wide-accents measured-limits measured-matrices\n")
       (dolist (row (list (cons "org" org) (cons "tex" tex)))
         (insert (mapconcat (lambda (v) (format "%s" v)) row " ") "\n"))
       (insert (format "file-errors %d\n" failed))
