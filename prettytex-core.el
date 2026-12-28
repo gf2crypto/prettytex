@@ -34,6 +34,8 @@ CONFLICT checks for incompatible display properties on BEG through END."
 (defvar-local prettytex--adapter nil)
 (defvar-local prettytex--environment-shown-hook nil
   "Functions called with the math overlay of a rendered environment.")
+(defvar-local prettytex--inline-shown-hook nil
+  "Functions called with the overlay of an inline formula.")
 (defvar-local prettytex-display 'pretty)
 (defvar-local prettytex--cache nil)
 (defvar-local prettytex--current nil)
@@ -151,15 +153,20 @@ alignment rows, paragraph math and indivisible terms alone."
 
 (defun prettytex--remember-flow (ov tree text)
   "Keep the original display and its parse tree for width changes."
-  (let ((nodes (if (eq (caar tree) 'grid-expression) (nth 2 (car tree)) tree)))
-    (when (and prettytex-wrap-display (cdr nodes) (not (assq 'rows nodes)))
+  (let* ((nodes (if (eq (caar tree) 'grid-expression) (nth 2 (car tree)) tree))
+         (spec (and (eq (caar nodes) 'grid) (nth 3 (car nodes))))
+         (table (and spec (prettytex--array-cell-starts spec)
+                     (text-property-not-all 0 (length (prettytex--array-columns spec))
+                                            'prettytex-width nil (prettytex--array-columns spec)))))
+    (when (or table (and prettytex-wrap-display (cdr nodes) (not (assq 'rows nodes))))
       (unless prettytex--flow-overlays
         (setq prettytex--flow-overlays (make-hash-table :test #'eq :weakness 'key))
         (add-hook 'window-size-change-functions #'prettytex--resize-math 95 t)
         (add-hook 'window-buffer-change-functions #'prettytex--resize-math 95 t)
         (add-hook 'window-configuration-change-hook #'prettytex--resize-math 95 t))
       (puthash ov t prettytex--flow-overlays)
-      (overlay-put ov 'prettytex-flow-tree tree)
+      (if table (overlay-put ov 'prettytex-table-flow t)
+        (overlay-put ov 'prettytex-flow-tree tree))
       (overlay-put ov 'prettytex-natural text))))
 
 (defun prettytex--resize-math (&optional window)
@@ -172,7 +179,8 @@ alignment rows, paragraph math and indivisible terms alone."
         (maphash
          (lambda (ov _)
            (cond ((not (overlay-buffer ov)) (remhash ov prettytex--flow-overlays))
-                 ((or (overlay-get ov 'prettytex-wrapped) (overlay-get ov 'prettytex-shift)
+                 ((or (overlay-get ov 'prettytex-table-flow)
+                      (overlay-get ov 'prettytex-wrapped) (overlay-get ov 'prettytex-shift)
                       (> (or (overlay-get ov 'prettytex-natural-width) 0) width))
                   (prettytex--center ov width))))
          prettytex--flow-overlays)))))
@@ -210,6 +218,7 @@ alignment rows, paragraph math and indivisible terms alone."
                      (prettytex--array-cell-starts (caar grid))))
          (cells (mapcar (lambda (line) (get-text-property 0 'prettytex-cells line))
                         lines))
+         (prettytex--table-limit (and table limit))
          (layout (cond
                   (grid (prettytex--grid-layout
                          grid measure (funcall measure (propertize "0" 'face 'prettytex-number-face))
@@ -224,6 +233,7 @@ alignment rows, paragraph math and indivisible terms alone."
          (spacing 0)
          parts)
     (overlay-put ov 'prettytex-wrapped (and flow t))
+    (when table (setq lines rows))
     (when flow
       (setq lines rows suffixes nil)
       (when-let* ((tag (overlay-get ov 'prettytex-equation-tag)))
@@ -267,7 +277,8 @@ alignment rows, paragraph math and indivisible terms alone."
   "Align OV relative to each window, reusing its original unwrapped display."
   (let ((faces face-remapping-alist)
         (center prettytex-center-display)
-        (limit (and prettytex-wrap-display (overlay-get ov 'prettytex-flow-tree)
+        (limit (and (or (overlay-get ov 'prettytex-table-flow)
+                        (and prettytex-wrap-display (overlay-get ov 'prettytex-flow-tree)))
                     (or width (prettytex--math-width)))))
     (when-let* ((tag (overlay-get ov 'prettytex-equation-tag)))
       (overlay-put ov 'after-string
@@ -307,9 +318,12 @@ alignment rows, paragraph math and indivisible terms alone."
   (save-restriction
     (widen)
     (dolist (ov (overlays-in (point-min) (point-max)))
-      (when (and (overlay-get ov 'prettytex-math)
-                 (or (overlay-get ov 'before-string) (overlay-get ov 'prettytex-flow-tree)))
-        (prettytex--center ov)))))
+      (when (overlay-get ov 'prettytex-math)
+        (if-let* ((fit (overlay-get ov 'prettytex-fit)))
+            (funcall fit ov)
+          (when (or (overlay-get ov 'before-string) (overlay-get ov 'prettytex-flow-tree)
+                    (overlay-get ov 'prettytex-table-flow))
+            (prettytex--center ov)))))))
 
 (defun prettytex--standalone-p (fragment)
   "Whether FRAGMENT is a display formula on its own lines."
@@ -383,7 +397,9 @@ Unless LOCAL-ONLY, offer unsupported syntax to the preview adapter."
                 (prettytex--center ov)))
             (when (eq (prettytex-fragment-kind fragment) 'environment)
               (run-hook-with-args 'prettytex--environment-shown-hook ov))
-            ov)
+            (when (eq (prettytex-fragment-kind fragment) 'inline)
+              (run-hook-with-args 'prettytex--inline-shown-hook ov))
+            (and (overlay-buffer ov) ov))
         (unless local-only (prettytex--offer fragment))
         nil))))
 
@@ -647,7 +663,7 @@ For a spanning cell, enter the first column of its span."
          (beg (car bounds)) (end (cdr bounds))
          (body (and beg (<= (point-min) beg (point)) (< (point) end) (<= end (point-max))
                     (buffer-substring-no-properties beg end)))
-         (tree (and body (or (string-match-p (rx bos (* blank) "\\begin{tabular}") body)
+         (tree (and body (or (string-match-p prettytex--table-opener body)
                              (and event (string-match-p prettytex--algorithm-opener body)))
                     (prettytex--parse-cached body beg)))
          (spec (nth 3 (car (nth 2 (car tree)))))

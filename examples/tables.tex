@@ -1,5 +1,5 @@
 \documentclass{article}
-\usepackage{booktabs,hyperref}
+\usepackage{booktabs,tabularx,multirow,longtable,siunitx,hyperref}
 \begin{document}
 \section{Binary words}
 The weight of a word is the number of ones in it.
@@ -39,6 +39,33 @@ Word & Description \\
 0000 & The only word with weight $0$ has no ones in any position. \\
 1111 & The only word with weight $4$ has no zeros in any position.
 \end{tabular}
+
+\subsection{Text across the available width}
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+Weight & Description \\
+\midrule
+$0$ & Every coordinate of the word is zero. There is only one such word for each length $n$. \\
+$1$ & One coordinate is equal to one. Choosing its position gives $n$ different words. \\
+\bottomrule
+\end{tabularx}
+
+\subsection{Distribution of weights}
+Each of the eight words of length three is equally likely.
+\begin{longtable}{llS[table-format=1.3]}
+\toprule
+Parity & Weight & {Probability} \\
+\midrule
+\endhead
+\multirow{2}{*}{Even} & 0 & 0.125 \\
+                      & 2 & 0.375 \\
+\midrule
+\multirow{2}{*}{Odd}  & 1 & 0.375 \\
+                      & 3 & 0.125 \\
+\midrule
+\multicolumn{2}{l}{Total} & 1 \\
+\bottomrule
+\end{longtable}
 \end{document}
 
 % Local Variables:

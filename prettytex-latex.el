@@ -226,7 +226,7 @@ names explicitly.  On ambiguity leave the remaining paragraph in source."
             (if (not (equal (pop stack) name)) (setq invalid t)
               (when (and env (null stack)) (setq done pos))))
            ;; The block parser checks math delimiters inside individual cells or steps.
-           ((member env '("tabular" "algorithm" "algorithm*" "pchstack")))
+           ((member env '("tabular" "tabularx" "longtable" "algorithm" "algorithm*" "pchstack")))
            ((and (not env) (null stack) (equal close "$") (equal token "$$"))
             ;; Adjacent inline expressions share no delimiter: $a$$b$.
             (backward-char)
@@ -306,7 +306,7 @@ On failure leave point after TOKEN so the usual inline scan continues."
             (cond
              ((or drawing (and (equal action "begin") (equal name "tikzpicture")))
               (setq prettytex-latex--last (prettytex-latex--drawing beg token)))
-             ((and (equal action "begin") (member name '("tabular" "algorithm" "algorithm*" "pchstack"))
+             ((and (equal action "begin") (member name '("tabular" "tabularx" "longtable" "algorithm" "algorithm*" "pchstack"))
                    (not (prettytex-latex--protected-p beg)))
               (setq prettytex-latex--last (prettytex-latex--block beg token name prettytex-latex--limit)))
              ((and (or (and (equal action "begin")

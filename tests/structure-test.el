@@ -2383,7 +2383,7 @@
                 (and (overlay-get ov 'prettytex-math)
                      (save-excursion
                        (goto-char (overlay-start ov))
-                       (looking-at-p (rx (* blank) "\\begin{tabular}")))))
+                       (looking-at-p (rx (* blank) "\\begin{" (or "tabular" "tabularx" "longtable") "}")))))
               (overlays-in 1 (point-max))))
 
 (defun prettytex-test-table-edit ()
@@ -2481,8 +2481,8 @@
 
 (ert-deftest prettytex-structure-tabular-fallback ()
   (prettytex-test-latex
-      (concat "Start.\n\\begin{tabular}{lp{5cm}}\nWord & $x$ \\\\\n\\end{tabular}\n"
-              "\\begin{tabular}{cc}\n\\multirow{2}{*}{A}&$y$\\\\\n&$z$\\end{tabular}\n"
+      (concat "Start.\n\\begin{tabular}{lp{\\customwidth}}\nWord & $x$ \\\\\n\\end{tabular}\n"
+              "\\begin{tabular}{cc}\n\\multirow{2}{*}{A}&$y$\\\\\nB&$z$\\end{tabular}\n"
               "\\begin{verbatim}\n" prettytex-test-table "\n\\end{verbatim}\n"
               "Inline \\begin{tabular}{cc}A & $b$\\end{tabular}.\n")
     (should-not (prettytex-test-table-overlay))

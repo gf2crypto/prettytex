@@ -2,6 +2,7 @@
 
 ;;; Code:
 (require 'prettytex-parser)
+(require 'prettytex-table)
 (require 'color)
 
 (defgroup prettytex nil
@@ -936,7 +937,9 @@ Measure single cells first, then widen spans that need more room."
                             (start (+ x (if rule (rule-offset i w)
                                           (+ left (pcase (aref align i)
                                                     (?l 0) (?r extra) (?c (/ extra 2)))))))
-                            (top (- (/ (1- height) 2) (/ (1- (length (cdr box))) 2))))
+                            (top (if (and cells (text-property-not-all 0 n 'prettytex-width nil columns))
+                                     0
+                                   (- (/ (1- height) 2) (/ (1- (length (cdr box))) 2)))))
                        (cl-loop for line in (cdr box) for j from top do
                                 (dolist (run line)
                                   (let ((text (cdr run)))
@@ -980,6 +983,14 @@ Measure single cells first, then widen spans that need more room."
                  sides))
       (pcase-dolist (`(,_ ,i ,size ,_ ,label) braces)
         (push (list i size (max (* 3 unit) (funcall measure label))) spans))
+      (when (and cells (or (prettytex--array-row-spans spec)
+                           (text-property-not-all 0 n 'prettytex-width nil columns)
+                           (text-property-not-all 0 n 'prettytex-decimal nil columns)))
+        (prettytex--table-columns
+         spec boxes widths unit measure
+         (+ (cl-reduce #'+ slots)
+            (cl-loop for i below n sum (+ (padding i) (padding (1+ i))
+                                         (if rules (1- quantum) 0))))))
       (dotimes (i n)
         (let ((w (+ (aref widths i) (padding i) (padding (1+ i)))))
           (aset widths i (* (ceiling w quantum) quantum))))

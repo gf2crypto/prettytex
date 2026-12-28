@@ -220,11 +220,48 @@
             "smallmatrix" "psmallmatrix" "bsmallmatrix" "Bsmallmatrix" "vsmallmatrix" "Vsmallmatrix"))
   "Math environments whose cells form a rectangular block.")
 
+(defconst prettytex--table-opener
+  (rx bos (* blank) "\\begin{" (or "tabular" "tabularx" "longtable") "}"))
+
 (cl-defstruct (prettytex--array (:constructor prettytex--make-array))
-  columns bars rules spacing overrides stretch sides braces min-width cell-starts vlines)
+  columns bars rules spacing overrides stretch sides braces min-width cell-starts vlines
+  table-width row-spans)
 
 (cl-defstruct (prettytex--array-row (:constructor prettytex--make-array-row))
   columns bars sizes)
+
+(defun prettytex--table-length (text)
+  "Convert a literal length to digit widths or a fraction of the available line."
+  (when (string-match
+         (rx bos (* blank)
+             (group (? (or (seq (+ digit) (? "." (* digit))) (seq "." (+ digit)))))
+             (* blank) (group (or "pt" "cm" "mm" "in" "em" "ex" "\\linewidth" "\\textwidth"
+                                   "\\columnwidth")) (* blank) eos) text)
+    (let* ((value (match-string 1 text))
+           (unit (match-string 2 text))
+           (factor (cdr (assoc unit '(("pt" . 0.166667) ("em" . 2) ("ex" . 1)
+                                      ("cm" . 4.7425) ("mm" . 0.47425) ("in" . 12.045)))))
+           (n (if (and (not factor) (string-empty-p value)) 1.0 (string-to-number value))))
+      (cond ((and factor (< 0 n) (<= (* factor n) 256)) (* factor n))
+            ((and (not factor) (< 0 n) (<= n 1)) (cons 'line n))))))
+
+(defun prettytex--table-check-spans (spec reversed)
+  "Require empty placeholders below each multirow and an unbroken cell."
+  (let ((rows (vconcat (reverse reversed)))
+        (cells (prettytex--array-cell-starts spec)))
+    (dolist (span (prettytex--array-row-spans spec))
+      (let* ((row (car span)) (col (cadr span)) (end (+ row (nth 2 span)))
+             (start (gethash (cons row col) cells)))
+        (when (> end (length rows)) (throw 'unsupported nil))
+        (cl-loop for r from (1+ row) below end do
+                 (let ((key (cons r col)))
+                   (when (or (nth col (aref rows r)) (not (gethash key cells))
+                             (and (prettytex--array-overrides spec)
+                                  (gethash r (prettytex--array-overrides spec)))
+                             (cl-some (lambda (line) (and (= (car line) r) (aref (cdr line) col)))
+                                      (prettytex--array-rules spec)))
+                     (throw 'unsupported nil))
+                   (puthash key start cells)))))))
 
 (defun prettytex--array-spec (spec)
   "Separate expanded SPEC into alignments and boundary rule counts."
@@ -353,7 +390,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                                              " \\CodeAfter" body t t)))
       (when (and (string-search "\n" body) (string-match-p (rx "\n" (* blank) "\n") body))
         (throw 'unsupported nil))
-      (if (string-match-p (rx bos (* blank) "\\begin{tabular}") body)
+      (if (string-match-p prettytex--table-opener body)
           ;; Click targets are offsets in the original buffer, including indentation.
           (setq body (subst-char-in-string ?\n ?\s body))
         (when (string-search "\n" body)
@@ -502,7 +539,14 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                    (when (cdr math) (fail))
                    (setq has-grid t))
                  (list 'scale factor math))))
-           (column-spec (depth)
+           (table-length ()
+             (space)
+             (unless (eql i (string-match (rx "{" (group (repeat 1 36 (not (in "{}")))) "}") body i))
+               (fail))
+             (let ((length (match-string 1 body)))
+               (setq i (match-end 0))
+               (or (prettytex--table-length length) (fail))))
+           (column-spec (depth &optional table)
              (space)
              (unless (and (<= depth 24) (eq (take) ?{)) (fail))
              (space)
@@ -510,12 +554,28 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                (while (not (eq (peek) ?}))
                  (pcase (take)
                    ((and c (or ?l ?c ?r ?|)) (push (string c) parts))
+                   (?p
+                    (unless table (fail))
+                    (push (propertize "l" 'prettytex-width (table-length)) parts))
+                   (?X
+                    (unless (equal table "tabularx") (fail))
+                    (push (propertize "l" 'prettytex-width 'flex) parts))
+                   (?S
+                    (unless table (fail))
+                    (when (eq (peek) ?\[)
+                      (unless (eql i (string-match
+                                      (rx "[" (* blank) "table-format" (* blank) "=" (* blank)
+                                          (? (any "+-")) (+ digit) (? "." (+ digit)) (* blank) "]")
+                                      body i))
+                        (fail))
+                      (setq i (match-end 0)))
+                    (push (propertize "r" 'prettytex-decimal t) parts))
                    (?*
                     (space)
                     (unless (eq (take) ?{) (fail))
                     (let ((count (positive-integer)))
                       (unless (eq (take) ?}) (fail))
-                      (let ((pattern (column-spec (1+ depth))))
+                      (let ((pattern (column-spec (1+ depth) table)))
                         ;; Charge before expanding, including nested repeats.
                         (when (< (cl-decf (car prettytex--budget)
                                           (* count (length pattern))) 0)
@@ -611,8 +671,28 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                (nreverse nodes)))
            (array-cell (depth spec index col count carry tabular)
              (space)
-             (if (not (and spec (at "\\multicolumn")))
-                 (cons 1 (if tabular (tabular-content depth) (sequence-of depth 'cell nil carry)))
+             (cond
+              ((and tabular (at "\\multirow"))
+               (cl-incf i (length "\\multirow"))
+               (space)
+               (unless (eq (take) ?{) (fail))
+               (let ((size (positive-integer)))
+                 (unless (and (eq (take) ?}) (<= 2 size 256)) (fail))
+                 (space)
+                 (unless (at "{*}") (fail))
+                 (cl-incf i 3)
+                 (space)
+                 (unless (eq (take) ?{) (fail))
+                 (push (list index col size) (prettytex--array-row-spans spec))
+                 (prog1 (cons 1 (or (tabular-content depth t) (fail))) (space))))
+              ((and tabular (< col count) (eq (peek) ?{)
+                    (get-text-property col 'prettytex-decimal (prettytex--array-columns spec)))
+               ;; siunitx protects text headings in an S column with braces.
+               (take)
+               (prog1 (cons 1 (tabular-content depth t)) (space)))
+              ((not (and spec (at "\\multicolumn")))
+               (cons 1 (if tabular (tabular-content depth) (sequence-of depth 'cell nil carry))))
+              (t
                (cl-incf i (length "\\multicolumn"))
                (space)
                (unless (eq (take) ?{) (fail))
@@ -626,7 +706,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                  (prog1 (cons size (cond (tabular (tabular-content depth t))
                                          ((eq (peek) ?}) (take) nil)
                                          (t (sequence-of depth ?}))))
-                   (space)))))
+                   (space))))))
            (stack-lines (depth close)
              (let (lines)
                (while (progn
@@ -696,14 +776,15 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                                  (when (eq (peek) ?*) (take))
                                  (substring body start i)))
                     (close (concat "\\end{" name "}"))
-                    (tabular (and (zerop depth) (equal name "tabular")))
+                    (tabular (and (zerop depth)
+                                  (member name '("tabular" "tabularx" "longtable")) name))
                     (grid (or tabular (member name prettytex--grid-names)))
                     (nice (cdr (assoc name prettytex--nice-names)))
                     (cases (equal name "cases"))
                     (eqnarray (member name '("eqnarray" "eqnarray*")))
                     (align (or eqnarray (member name '("align" "align*" "aligned" "split"))))
                     (carry (when (member name '("multline" "multline*" "multlined")) (list nil)))
-                    columns aligned rows spec options colors blocks decorations
+                    columns aligned rows spec options colors blocks decorations width head
                     hlines vlines edges (index 0))
                (unless (and (eq (take) ?})
                             (or grid (and (= depth display-depth)
@@ -732,10 +813,22 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                    (unless (at "\\Body") (fail))
                    (cl-incf i (length "\\Body"))))
                (when (or tabular (equal name "array"))
-                 (setq spec (prettytex--array-spec (column-spec 0))
+                 (when (equal tabular "tabularx") (setq width (table-length)))
+                 (setq spec (prettytex--array-spec (column-spec 0 tabular))
                        columns (length (prettytex--array-columns spec)))
                  (when tabular
-                   (setf (prettytex--array-cell-starts spec) (make-hash-table :test #'equal))))
+                   (when (and width (not (text-property-any 0 columns 'prettytex-width 'flex
+                                                            (prettytex--array-columns spec))))
+                     (fail))
+                   ;; Bound the padding of repeated paragraph specifications.
+                   (when (> (cl-loop for k below columns
+                                     for w = (get-text-property k 'prettytex-width
+                                                                (prettytex--array-columns spec))
+                                     sum (cond ((numberp w) w) ((consp w) (* 76 (cdr w))) (t 0)))
+                            512)
+                     (fail))
+                   (setf (prettytex--array-table-width spec) width
+                         (prettytex--array-cell-starts spec) (make-hash-table :test #'equal))))
                (space)
                (cond (spec (array-rules spec index columns tabular))
                      ((and grid (not cases)) (setq hlines (matrix-rules index nil))))
@@ -823,7 +916,15 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                              (prettytex--array-spacing spec))
                        (setq i (match-end 0))
                        (space))
-                     (array-rules spec index columns tabular))))
+                     (array-rules spec index columns tabular)
+                     (when (and (equal tabular "longtable") (rule-p "\\endhead"))
+                       (when head (fail))
+                       (setq head t)
+                       (cl-incf i (length "\\endhead"))
+                       (space)
+                       (array-rules spec index columns tabular)))))
+               (when (and tabular (prettytex--array-row-spans spec))
+                 (prettytex--table-check-spans spec rows))
                (unless (and rows (not (car carry))) (fail))
                (when (and nice (at "\\CodeAfter"))
                  (cl-incf i (length "\\CodeAfter"))

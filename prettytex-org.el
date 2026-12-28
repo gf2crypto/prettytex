@@ -53,7 +53,7 @@
              (case-fold-search nil)
              (extra (string-match-p
                      (rx string-start (* blank) "\\begin{"
-                         (or "tabular" "algorithm" "algorithm*" "pchstack") "}")
+                         (or "tabular" "tabularx" "longtable" "algorithm" "algorithm*" "pchstack") "}")
                      value)))
         (unless (and extra prettytex-org-math-only)
           (prettytex-org--make-fragment
@@ -126,6 +126,40 @@ HIDE and SPEC are the visibility flag and folding spec used by Org."
      (t (dolist (window (get-buffer-window-list nil nil 'visible))
           (jit-lock-refontify (window-start window) (window-end window t)))))))
 
+(defun prettytex-org--fit-cell (ov)
+  "Keep the original space occupied by OV in a native Org table."
+  (let* ((source (buffer-substring-no-properties (overlay-start ov) (overlay-end ov)))
+         (text (overlay-get ov 'display))
+         (faces face-remapping-alist)
+         (graphic (display-graphic-p))
+         (gap (if graphic
+                  (with-temp-buffer
+                    (setq-local face-remapping-alist faces)
+                    (insert (propertize source 'face 'org-table))
+                    (let ((width (car (buffer-text-pixel-size nil nil t))))
+                      (erase-buffer)
+                      (insert text)
+                      (- width (car (buffer-text-pixel-size nil nil t)))))
+                (- (string-width source) (string-width text)))))
+    (cond
+     ((or (< gap 0) (overlay-get ov 'prettytex-breaks) (string-search "\n" text))
+      (delete-overlay ov))
+     (t
+      (overlay-put ov 'prettytex-fit #'prettytex-org--fit-cell)
+      (overlay-put ov 'after-string
+                   (when (> gap 0)
+                     (if graphic (propertize " " 'display (list 'space :width (list gap)))
+                       (make-string gap ?\s))))))))
+
+(defun prettytex-org--table-math (ov)
+  "Reserve width only for inline math in a pipe-delimited Org row."
+  (save-excursion
+    (goto-char (overlay-start ov))
+    (beginning-of-line)
+    (when (and (looking-at-p (rx (* blank) "|"))
+               (<= (overlay-end ov) (line-end-position)))
+      (prettytex-org--fit-cell ov))))
+
 (defun prettytex-org--ignore-preview ()
   "Avoid a second, synchronous org-fragtog job with a different header."
   prettytex-org-mode)
@@ -181,6 +215,7 @@ turn the intervening prose into verbatim text before Org fontifies LaTeX."
   (prettytex-org--auto-stop)
   (remove-hook 'prettytex-org--notation-updated-hook #'prettytex--update-notation t)
   (remove-hook 'org-cycle-hook #'prettytex-org--cycle t)
+  (remove-hook 'prettytex--inline-shown-hook #'prettytex-org--table-math t)
   (remove-hook 'before-change-functions #'prettytex-org--preview-invalidate t)
   (remove-hook 'after-change-functions #'prettytex-org--preview-invalidate t)
   (remove-hook 'change-major-mode-hook #'prettytex-org--disable t)
@@ -209,6 +244,7 @@ turn the intervening prose into verbatim text before Org fontifies LaTeX."
     (add-hook 'before-change-functions #'prettytex-org--preview-invalidate nil t)
     (add-hook 'after-change-functions #'prettytex-org--preview-invalidate nil t)
     (add-hook 'org-cycle-hook #'prettytex-org--cycle nil t)
+    (add-hook 'prettytex--inline-shown-hook #'prettytex-org--table-math nil t)
     (add-hook 'org-fragtog-ignore-predicates #'prettytex-org--ignore-preview nil t)
     (add-hook 'change-major-mode-hook #'prettytex-org--disable nil t)
     (condition-case err
