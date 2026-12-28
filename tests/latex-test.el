@@ -44,6 +44,11 @@
                         "\\[\\sum_{k=1}^n x_k\\]" "\\[\\int_{a}^{b} f(x)\\,dx\\]"
                         "\\[\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}\\]"
                         "\\[\\begin{vmatrix}1&2\\\\3&4\\end{vmatrix}\\]"
+                        "\\[\n\\begin{pmatrix}\n1&2\\\\\n3&4\n\\end{pmatrix}\n\\]"
+                        "\\[\n  S=\n  x_{1}+x_2+\n  x_3+x_4+\n  x_5\n\\]"
+                        "\\[\nf(x)=\\begin{cases}\n0,&x<0\\\\\nx,&x\\ge0\n\\end{cases}\n\\]"
+                        "\\[\n \\frac{\n   a+b\n }{\n   c+d\n }\n\\]"
+                        "\\[\n  S_{n}=\n  a+b+c+d+e+f+g+\n  h+i+j+k+l+m+n+\n  o+p+q+r+s+t+u\n\\]"
                         "\\[\\frac{x}{y}\\]"))
           (with-temp-buffer
             (switch-to-buffer (current-buffer))

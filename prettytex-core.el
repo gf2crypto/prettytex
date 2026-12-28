@@ -296,7 +296,12 @@ Use the first ascent and last descent, leaving the space between rows alone."
            (tail (concat (overlay-get ov 'display) (overlay-get ov 'after-string)))
            (full (height source))
            (natural (height prefix tail))
-           (extra (min (- full natural) (* 2 (height "M")))))
+           ;; A matrix can occupy six source lines even with only two
+           ;; rows.  Reserve the whole difference if the source fits.
+           ;; Never turn a very long input into a screenful of padding.
+           (room (window-body-height (get-buffer-window (overlay-buffer ov) 'visible) t))
+           (extra (if (< full room) (- full natural)
+                    (min (- full natural) (* 2 (height "M"))))))
       (when (> extra 0)
         ;; An oversized strut replaces just one extreme of the line.
         ;; Its contribution to total height reveals the original extreme.
@@ -359,7 +364,7 @@ Use the first ascent and last descent, leaving the space between rows alone."
                 (overlay-put ov 'prettytex-wrapped nil)
                 (overlay-put ov 'display natural)
                 (overlay-put ov 'before-string (when center (prettytex--formula-space ov size))))))))
-      (when (and source (not (overlay-get ov 'prettytex-wrapped)))
+      (when source
         (prettytex--pad-equation ov source)))))
 
 (defun prettytex--refit-math (ov tree)
