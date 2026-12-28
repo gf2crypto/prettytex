@@ -180,17 +180,20 @@ Rendered text already uses remapped faces and needs no glyph lookup."
     (prettytex--preview-clear)
     (jit-lock-refontify)))
 
+(defun prettytex--font-supports-p (family sample)
+  "Whether FAMILY can display every character of SAMPLE in this frame."
+  (ignore-errors
+    (when-let* ((entity (find-font (font-spec :family family)))
+                (font (open-font entity 18)))
+      (cl-every (lambda (c) (font-has-char-p font c)) sample))))
+
 (defun prettytex--font (family sample)
   "Resolve FAMILY for SAMPLE, falling back to the frame's default family.
 Leave unspecified families alone."
   (when (and (display-graphic-p) family)
-    (let ((font (ignore-errors
-                  (when-let* ((entity (find-font (font-spec :family family))))
-                    (open-font entity 18)))))
-      (list :family
-            (if (and font (cl-every (lambda (c) (font-has-char-p font c)) sample))
-                family
-              (face-attribute 'default :family nil t))))))
+    (list :family (if (prettytex--font-supports-p family sample)
+                      family
+                    (face-attribute 'default :family nil t)))))
 
 (defun prettytex--remap-spec (spec)
   "Apply a user face SPEC without overwriting its family."

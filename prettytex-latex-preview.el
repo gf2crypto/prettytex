@@ -178,11 +178,13 @@
              (nth 2 data) "\n\\end{preview}\n\\end{document}\n")
      nil "snippet.tex" nil 'silent)
     (dolist (args (list (prettytex--timed-command
-                         30 (list engine "-no-shell-escape" "-no-parse-first-line"
-                                  "-halt-on-error" "-interaction=nonstopmode" "snippet.tex"))
+                         prettytex--compiler-seconds
+                         (list engine "-no-shell-escape" "-no-parse-first-line"
+                               "-halt-on-error" "-interaction=nonstopmode" "snippet.tex"))
                         (prettytex--timed-command
-                         8 '("pdftocairo" "-png" "-singlefile" "-r" "192"
-                             "snippet.pdf" "preview"))))
+                         prettytex--converter-seconds
+                         '("pdftocairo" "-png" "-singlefile" "-r" "192"
+                           "snippet.pdf" "preview"))))
       (unless (equal 0 (apply #'call-process (car args) nil nil nil (cdr args)))
         (error "Picture preview failed")))
     (unless (and (file-regular-p "preview.png") (not (file-symlink-p "preview.png"))
@@ -262,7 +264,10 @@
                          (setq dpi (string-to-number (substring option 2)))))
                      (let ((proc (make-process
                                   :name name :buffer buffer :connection-type 'pipe :noquery t
-                                  :command (prettytex--timed-command (if tex 30 8) args))))
+                                  :command (prettytex--timed-command
+                                            (if tex prettytex--compiler-seconds
+                                              prettytex--converter-seconds)
+                                            args))))
                        (if tex (setq compiler proc) (setq converter proc))
                        proc)))))
         (preview-region begin (+ begin (length region)))

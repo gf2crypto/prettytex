@@ -37,11 +37,19 @@ RESET discards adapter-specific state.  BUSY delays work during a scan."
   "In-memory grants for specific buffers.  Never read from documents.")
 (put 'prettytex--trusted-builds 'risky-local-variable t)
 
+(defconst prettytex--compiler-seconds 30)
+(defconst prettytex--converter-seconds 8)
+(defconst prettytex--worker-seconds 45)
+(defconst prettytex--kill-seconds 2)
+
+(defun prettytex--timeout-program ()
+  (or (executable-find "gtimeout") (executable-find "timeout")))
+
 (defun prettytex--timed-command (seconds command)
   "Bound COMMAND even if the Emacs worker is cancelled during compilation."
-  (append (list (or (executable-find "gtimeout") (executable-find "timeout")
+  (append (list (or (prettytex--timeout-program)
                     (error "Install timeout or gtimeout for local previews"))
-                "-k" "2s" (format "%ds" seconds))
+                "-k" (format "%ds" prettytex--kill-seconds) (format "%ds" seconds))
           command))
 
 (defun prettytex--preview-build ()
@@ -248,7 +256,7 @@ minor mode also revokes it.  This command does not select Hybrid."
                    (when (memq (process-status p) '(exit signal))
                      (prettytex--preview-finish p buffer ov key dir destination)))))
           (process-put prettytex--preview-process 'timeout
-                       (run-at-time 45 nil
+                       (run-at-time prettytex--worker-seconds nil
                                     (lambda (p)
                                       (when (process-live-p p) (delete-process p)))
                                     prettytex--preview-process))

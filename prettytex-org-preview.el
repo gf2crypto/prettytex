@@ -164,11 +164,12 @@ Called without arguments in the source buffer.  Return nil for no template.")
               (with-temp-buffer
                 (prettytex-org--run-compiler
                  (prettytex--timed-command
-                  30 (append (list (car engine) "-no-shell-escape" "-no-parse-first-line"
-                                   "-halt-on-error" "-interaction=nonstopmode"
-                                   (concat "-output-directory=" temporary-file-directory))
-                             (cddr engine) (list input)))
-                 33)
+                  prettytex--compiler-seconds
+                  (append (list (car engine) "-no-shell-escape" "-no-parse-first-line"
+                                "-halt-on-error" "-interaction=nonstopmode"
+                                (concat "-output-directory=" temporary-file-directory))
+                          (cddr engine) (list input)))
+                 (+ prettytex--compiler-seconds prettytex--kill-seconds 1))
                 (goto-char (point-min))
                 (when (re-search-forward (rx bol "PrettyTeX-digit=" (group (+ (in "0-9."))) "pt") nil t)
                   (setq digit-height (string-to-number (match-string 1))))))))

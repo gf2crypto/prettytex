@@ -407,11 +407,12 @@ On kqueue one write can report both attribute-changed and changed."
   (let* ((file (car key))
          (svg (equal (downcase (file-name-extension file)) "svg"))
          (args (prettytex--timed-command
-                8 (if svg
-                      '("rsvg-convert" "--width" "1600" "--height" "1600"
-                        "--keep-aspect-ratio" "--output" "preview.png" "input.svg")
-                    (list "pdftocairo" "-png" "-singlefile" "-f" "1" "-l" "1"
-                          "-scale-to" "1600" file "preview"))))
+                prettytex--converter-seconds
+                (if svg
+                    '("rsvg-convert" "--width" "1600" "--height" "1600"
+                      "--keep-aspect-ratio" "--output" "preview.png" "input.svg")
+                  (list "pdftocairo" "-png" "-singlefile" "-f" "1" "-l" "1"
+                        "-scale-to" "1600" file "preview"))))
          (buffer (current-buffer))
          (dir (make-temp-file "prettytex-image-" t))
          (default-directory (file-name-as-directory dir)))
