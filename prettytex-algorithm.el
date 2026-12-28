@@ -2,7 +2,8 @@
 
 ;;; Commentary:
 ;; Keep source offsets and labels in the parse tree.  Resolve build numbers
-;; only when displaying it.  A row is (OFFSET DEPTH KEYWORD CONTENT LABEL).
+;; only when displaying it.  A row is (OFFSET DEPTH KEYWORD CONTENT LABEL LINE).
+;; LINE is a procedure-local counter.  LABEL is resolved against the build.
 ;; Reject an incomplete block as a whole, including every parallel procedure.
 
 ;;; Code:
@@ -22,6 +23,10 @@
     ("KwResult" "Result" "Результат") ("Return" "return" "вернуть")
     ("For" "for" "для") ("ForEach" "foreach" "для каждого")
     ("While" "while" "пока") ("If" "if" "если") ("Else" "else" "иначе")
+    ("ForAll" "forall" "для всех") ("ElseIf" "else if" "иначе если")
+    ("pcendif" "endif" "конец условия") ("pcfi" "fi" "конец условия")
+    ("pcendwhile" "endwhile" "конец цикла") ("pcendfor" "endfor" "конец цикла")
+    ("pcendforeach" "endforeach" "конец цикла")
     ("then" "then" "то") ("do" "do" "выполнить") ("KwTo" "to" "до")))
 
 (defun prettytex--algorithm-word (key)
@@ -35,6 +40,13 @@
     (let ((case-fold-search nil)
           (text (string-trim (subst-char-in-string ?\n ?\s text))))
       (or (prettytex--parse-sequence text nil nil (not math)) (throw 'unsupported nil)))))
+
+(defun prettytex--algorithm-comment (body origin &optional block)
+  "Keep the comment delimiters and parse inline math in BODY."
+  (list 'style "textit"
+        (append (list (list 'table-text (if block "/* " "// ")))
+                (prettytex--algorithm-text body origin)
+                (when block '((table-text " */"))))))
 
 (defun prettytex--algorithm-space ()
   (skip-chars-forward " \t\r\n"))
@@ -85,7 +97,30 @@
                          (push (list (if key start offset) (if key 0 1) key (text line)) rows))
                        (setq key nil)
                        (cl-incf base (+ (length line) 2))))))
-                ((member key '("If" "eIf" "For" "ForEach" "While"))
+                ((member key '("tcp" "tcc"))
+                 (goto-char (match-end 0))
+                 (push (list start depth "comment"
+                             (list (prettytex--algorithm-comment
+                                    (prettytex--algorithm-group) origin (equal key "tcc")))) rows))
+                ((equal key "uIf")
+                 (goto-char (match-end 0))
+                 (push (list start depth "If" (list (text (prettytex--algorithm-group)))) rows)
+                 (block depth)
+                 (prettytex--algorithm-space)
+                 (while (looking-at (rx "\\uElseIf" (* space) "{"))
+                   (push (list (1- (point)) depth "ElseIf"
+                               (progn (goto-char (1- (match-end 0)))
+                                      (list (text (prettytex--algorithm-group))))) rows)
+                   (block depth)
+                   (prettytex--algorithm-space))
+                 (unless (looking-at (rx "\\" (group (or "ElseIf" "Else")) (* space) "{")) (fail))
+                 (let ((last (match-string 1)) (pos (1- (point))))
+                   (goto-char (1- (match-end 0)))
+                   (push (list pos depth last
+                               (when (equal last "ElseIf") (list (text (prettytex--algorithm-group)))))
+                         rows))
+                 (block depth))
+                ((member key '("If" "eIf" "For" "ForEach" "ForAll" "While"))
                  (goto-char (match-end 0))
                  (let* ((condition (prettytex--algorithm-group))
                         (range (and (equal key "For")
@@ -107,54 +142,123 @@
                    (setq key nil))
                  (let ((beg (point)))
                    (unless (re-search-forward
-                            (rx "\\;" (* blank) (or eol (literal "}"))) (line-end-position) t)
+                            (rx (or (seq "\\;" (* blank) (or eol "}"))
+                                    (seq (group (or "\\tcp" "\\tcc")) "*")))
+                            (line-end-position) t)
                      (fail))
-                   (let ((end (match-beginning 0)) label)
+                   (let ((end (match-beginning 0)) (kind (match-string 1))
+                         (resume (match-end 0)) label comment)
+                     (when kind
+                       (setq comment (prettytex--algorithm-comment
+                                      (prettytex--algorithm-group) origin (equal kind "\\tcc")))
+                       (unless (looking-at-p (rx (* blank) (or eol "}"))) (fail))
+                       (setq resume (point)))
                      (goto-char beg)
                      (when (re-search-forward prettytex-tex-line-label-regexp end t)
                        (setq label (cons (match-string-no-properties 1) (1- (match-beginning 0))))
                        (skip-chars-forward " \t" end)
                        (unless (= (point) end) (fail)))
                      (push (list start depth key
-                                 (text (buffer-substring-no-properties
-                                        beg (if label (1+ (cdr label)) end))) label) rows)
-                     (goto-char (+ end 2)))))))
+                                 (append (text (buffer-substring-no-properties
+                                                beg (if label (1+ (cdr label)) end)))
+                                         (when comment (list '(table-text "  ") comment)))
+                                 label) rows)
+                     (goto-char (if kind resume (+ end 2))))))))
              (prettytex--algorithm-space))))
       (sequence 0)
       (unless rows (fail))
       (nreverse rows))))
 
+(defun prettytex--procedure-options ()
+  "Read only literal cryptocode line and indentation options."
+  (prettytex--algorithm-space)
+  (when (eq (char-after) ?\[)
+    (let ((options (or (prettytex--tex-group t) (throw 'unsupported nil))) keys)
+      (dolist (item (split-string options "," nil "[ \t\n]+"))
+        (unless (string-match (rx bos (or (group "linenumbering" (? "=" (or "on" "off")))
+                                          (group "lnstart=" (repeat 1 6 digit))
+                                          (group "space=auto")) eos) item)
+          (throw 'unsupported nil))
+        (let ((key (car (split-string item "="))))
+          (when (assoc key keys) (throw 'unsupported nil))
+          (push (cons key item) keys)))
+      keys)))
+
+(defconst prettytex--procedure-blocks
+  '(("pcif" "If" "then" "pcendif" "pcfi")
+    ("pcfor" "For" "do" "pcendfor")
+    ("pcforeach" "ForEach" "do" "pcendforeach")
+    ("pcwhile" "While" "do" "pcendwhile")))
+
 (defun prettytex--procedure-column (origin)
-  "Read a literal procedure with math rows separated by double backslashes."
+  "Read one procedure, keeping its counters and block stack local."
   (let* ((start (1- (point)))
-         (title (progn (forward-char (length "\\procedure")) (prettytex--algorithm-group)))
+         (options (progn (forward-char (length "\\procedure")) (prettytex--procedure-options)))
+         (numbered (member (cdr (assoc "linenumbering" options)) '("linenumbering" "linenumbering=on")))
+         (counter (string-to-number (substring (or (cdr (assoc "lnstart" options)) "lnstart=0") 8)))
+         (auto (assoc "space" options))
+         (title (prettytex--algorithm-group))
          (content (prettytex--algorithm-group))
          (base (- (point) (length content) 2))
-         (rows (list (list start 0 "title" (prettytex--algorithm-text title origin)))))
+         (rows (list (list start 0 "title" (prettytex--algorithm-text title origin))))
+         blocks)
     (dolist (line (split-string content (rx "\\\\")))
       (let* ((trimmed (string-trim-left line))
              (offset (+ base (- (length line) (length trimmed))))
-             (depth 0) key)
+             (depth 0) comment words)
+        (setq trimmed (string-trim-right trimmed))
         (while (string-match (rx bos "\\pcind" (+ space)) trimmed)
           (cl-incf depth)
           (setq trimmed (substring trimmed (match-end 0))))
-        (cond
-         ((string-match (rx bos "\\pcreturn" (+ space)) trimmed)
-          (setq key "Return" trimmed (substring trimmed (match-end 0))))
-         ((string-match (rx bos "\\pcif" (+ space)) trimmed)
-          (setq key "pcif" trimmed (substring trimmed (match-end 0)))))
-        (let ((parts (and (equal key "pcif")
-                          (split-string trimmed (rx "\\pcthen" (+ space))))))
-          (when (> (length parts) 2) (throw 'unsupported nil))
-          (when (cdr parts)
-            (if (string-match (rx bos "\\pcreturn" (+ space)) (cadr parts))
-                (setcar (cdr parts) (substring (cadr parts) (match-end 0)))
-              (setq key "pcif-then")))
-          (push (list offset depth key
-                      (if parts
-                          (mapcar (lambda (s) (prettytex--algorithm-text s origin t)) parts)
-                        (prettytex--algorithm-text trimmed origin t))) rows))
+        (when (string-match (rx "\\pccomment" (* blank) "{" (group (+ (not (in "{}")))) "}" eos) trimmed)
+          (let ((body (match-string 1 trimmed)))
+            (setq trimmed (string-trim-right (substring trimmed 0 (match-beginning 0)))
+                  comment (prettytex--algorithm-comment body origin))))
+        (let* ((cmd (and (string-match (rx bos "\\" (group (+ alpha)) (or (+ space) eos)) trimmed)
+                         (match-string 1 trimmed)))
+               (rest (and cmd (substring trimmed (match-end 0))))
+               (open (assoc cmd prettytex--procedure-blocks))
+               (branch (member cmd '("pcelse" "pcelseif")))
+               (close (member cmd '("pcendif" "pcfi" "pcendfor" "pcendforeach" "pcendwhile"))))
+          (when branch
+            (unless (equal (caar blocks) "pcif") (throw 'unsupported nil))
+            (when (equal cmd "pcelse")
+              (setcar blocks (cons "pcelse" (cdar blocks)))))
+          (when close
+            (unless (and (string-empty-p rest) (member cmd (nthcdr 3 (pop blocks))))
+              (throw 'unsupported nil)))
+          (when auto (cl-incf depth (- (length blocks) (if branch 1 0))))
+          (when (> depth 12) (throw 'unsupported nil))
+          (cond
+           ((or open (equal cmd "pcelseif"))
+            (let* ((key (if open (nth 1 open) "ElseIf"))
+                   (word (if open (nth 2 open) "then"))
+                   (sep (concat "\\pc" word))
+                   (parts (split-string rest (rx (literal sep) (or (+ space) eos)))))
+              (when (> (length parts) 2) (throw 'unsupported nil))
+              (setq words (append (list (list 'keyword key) '(table-text " "))
+                                  (prettytex--algorithm-text (car parts) origin t)
+                                  (when (cdr parts) (list '(table-text " ") (list 'keyword word))))
+                    trimmed (or (cadr parts) ""))
+              (when (and open (string-empty-p trimmed))
+                (when (>= (length blocks) 12) (throw 'unsupported nil))
+                (push open blocks))))
+           (close (setq words (list (list 'keyword cmd)) trimmed ""))
+           ((equal cmd "pcelse") (setq words '((keyword "Else")) trimmed rest)))
+          (when (string-match (rx bos "\\pcreturn" (+ space)) trimmed)
+            (setq trimmed (substring trimmed (match-end 0))
+                  words (append words (when words '((table-text " "))) '((keyword "Return"))))
+            (when (string-empty-p trimmed) (throw 'unsupported nil)))
+          (unless (string-empty-p trimmed)
+            (setq words (append words (when words '((table-text " ")))
+                                (prettytex--algorithm-text trimmed origin t))))
+          (when comment (setq words (append words (when words '((table-text "  "))) (list comment))))
+          (unless words (throw 'unsupported nil))
+          (push (list offset depth "procedure" words nil (when numbered (cl-incf counter))) rows))
         (cl-incf base (+ (length line) 2))))
+    ;; A plain single-line pcif without a block terminator is also in use.
+    (when (and blocks (or auto (cl-some (lambda (item) (not (equal (car item) "pcif"))) blocks)))
+      (throw 'unsupported nil))
     (nreverse rows)))
 
 (defun prettytex--parse-algorithm (body)
@@ -181,7 +285,7 @@
             (prettytex--algorithm-space)
             (if stack
                 (progn
-                  (while (looking-at-p (rx "\\procedure" (* space) "{"))
+                  (while (looking-at-p (rx "\\procedure" (* space) (in "[{")))
                     (when (>= (length columns) 3) (throw 'unsupported nil))
                     (push (prettytex--procedure-column origin) columns)
                     (prettytex--algorithm-space)
@@ -196,47 +300,69 @@
 (defun prettytex--algorithm-row (row number)
   (pcase-let ((`(,_ ,depth ,key ,body . ,_) row))
     (append
+     (when (nth 5 row) (list (list 'table-text (format "%d: " (nth 5 row)))))
      (when (> depth 0) (list (list 'table-text (apply #'concat (make-list depth "│  ")))))
      (cond
-      ((null key) body)
+      ((or (null key) (equal key "comment")) body)
       ((equal key "title") (list (list 'style "textbf" body)))
-      ((member key '("pcif" "pcif-then"))
-       (append (list (prettytex--algorithm-word "If") '(table-text " ")) (car body)
-               (when (cdr body)
-                 (append (list '(table-text " ") (prettytex--algorithm-word "then")
-                               '(table-text " "))
-                         (when (equal key "pcif")
-                           (list (prettytex--algorithm-word "Return") '(table-text " ")))
-                         (cadr body)))))
+      ((equal key "procedure")
+       (mapcar (lambda (node)
+                 (if (eq (car node) 'keyword) (prettytex--algorithm-word (cadr node)) node))
+               body))
       ((equal key "Else") (list (prettytex--algorithm-word key)))
-      ((member key '("If" "For" "ForEach" "While"))
+      ((member key '("If" "ElseIf" "For" "ForEach" "ForAll" "While"))
        (append (list (prettytex--algorithm-word key) '(table-text " ")) (car body)
                (when (cdr body)
                  (append (list '(table-text " ") (prettytex--algorithm-word "KwTo")
                                '(table-text " ")) (cadr body)))
                (list '(table-text " ")
-                     (prettytex--algorithm-word (if (equal key "If") "then" "do")))))
+                     (prettytex--algorithm-word (if (member key '("If" "ElseIf")) "then" "do")))))
       (t (append (list (prettytex--algorithm-word key))
                  (when (and number (equal key "caption"))
                    (list (list 'table-text (concat " " number))))
                  (list (list 'table-text (if (equal key "Return") " " ": "))) body))))))
 
+(defun prettytex--algorithm-numbers (rows beg)
+  "Fill a gap only between two consistent, current AlgoLine records.
+A missing label or a non-step row interrupts the run.  Never write
+inferred numbers to the reference table or the cached parse tree."
+  (let ((numbers (make-vector (length rows) nil)) previous)
+    (when prettytex--algorithm-number-function
+      (cl-loop for row in rows for i from 0
+               for label = (nth 4 row) for key = (nth 2 row)
+               for caption = (equal key "caption")
+               for number = (and label (funcall prettytex--algorithm-number-function
+                                                (car label) (+ beg (cdr label))
+                                                (if caption "algocf" "AlgoLine")))
+               do
+               (aset numbers i number)
+               (cond
+                ((and number (not caption) (string-match-p (rx bos (in "1-9") (* digit) eos) number))
+                 (when (and previous
+                            (= (- (string-to-number number) (string-to-number (aref numbers previous)))
+                               (- i previous)))
+                   (cl-loop for j from (1+ previous) below i do
+                            (aset numbers j (number-to-string (- (string-to-number number) (- i j))))))
+                 (setq previous i))
+                ((or label (and key (string-prefix-p "Kw" key))
+                     (member key '("caption" "Else" "ElseIf" "comment")))
+                 (setq previous nil)))))
+    numbers))
+
 (defun prettytex--algorithm-grid (tree beg)
   "Resolve TREE's labels relative to BEG and align procedures side by side."
   (let* ((name (cadar tree)) (columns (nth 2 (car tree)))
          (stack (equal name "pchstack"))
+         (numbers (unless stack (prettytex--algorithm-numbers (car columns) beg)))
          (spec (prettytex--array-spec (if stack (make-string (length columns) ?l) "rl")))
          (starts (make-hash-table :test #'equal))
          (index 0) rows)
     (while (cl-some #'identity columns)
       (let ((col 0) cells)
         (dolist (column columns)
-          (let* ((row (car column)) (label (nth 4 row))
+          (let* ((row (car column))
                  (caption (equal (nth 2 row) "caption"))
-                 (number (when (and label prettytex--algorithm-number-function)
-                           (funcall prettytex--algorithm-number-function
-                                    (car label) (+ beg (cdr label))
-                                    (if caption "algocf" "AlgoLine")))))
+                 (number (and numbers (aref numbers index))))
             (unless stack
               (when (and number (not caption)) (puthash (cons index col) (car row) starts))
               (push (and number (not caption) (list (list 'table-text number))) cells)

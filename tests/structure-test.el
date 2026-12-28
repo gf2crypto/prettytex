@@ -2803,11 +2803,64 @@
       (should (string-search "вернуть" (prettytex-test-pseudocode "pchstack")))
       (prettytex-disable))))
 
+(defconst prettytex-test-numbered-stack
+  (concat "\\begin{pchstack}[center]\n"
+          "\\procedure[linenumbering,space=auto]{$A(x)$}{\n"
+          "\\pcwhile x>0 \\pcdo \\\\\n"
+          "\\pcif x=1 \\pcthen \\\\\n"
+          "\\pcreturn x \\pccomment{last} \\\\\n"
+          "\\pcelse \\\\\nx\\gets x-1 \\\\\n\\pcendif \\\\\n\\pcendwhile\n}\n"
+          "\\pchspace\n\\procedure[linenumbering,lnstart=7]{$B(y)$}{\\pcreturn y}\n"
+          "\\end{pchstack}"))
+
+(ert-deftest prettytex-structure-algorithm-procedures ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "Intro.\n\n" prettytex-test-numbered-stack "\n\n")
+    (goto-char 1)
+    (setq-local prettytex-org-math-only nil)
+    (let ((prettytex-time-budget nil) (prettytex-block-language 'en))
+      (prettytex-set-display 'pretty)
+      (let ((shown (prettytex-test-pseudocode "pchstack")))
+        (dolist (part '("1: while" "2: │  if" "3: │  │  return x" "// last" "4: │  else"
+                        "6: │  endif" "7: endwhile" "8: return y"))
+          (should (string-search part shown))))
+      (prettytex-disable)))
+  (dolist (bad '("[space=auto]{A}{\\pcif x \\pcthen}" "{A}{\\pcendif}"
+                 "{A}{\\pcfor x \\pcdo \\\\ \\pcendwhile}" "[lnstart=-1]{A}{x}"
+                 "[linenumbering,linenumbering=off]{A}{x}" "{A}{x \\pccomment{\\unknown}}"))
+    (should-not (prettytex--parse-algorithm
+                 (concat "\\begin{pchstack}\\procedure" bad "\\end{pchstack}")))))
+
+(ert-deftest prettytex-structure-algorithm-comments-and-branches ()
+  (let* ((body (concat "\\begin{algorithm}\n\\tcp{Start with $x$}\n"
+                       "\\ForAll{$x$}{\n\\uIf{$a$}{\nx\\tcp*{first}\n}"
+                       "\\uElseIf{$b$}{\ny\\tcc*{second}\n}\\Else{z\\;}\n}\n\\end{algorithm}"))
+         (tree (prettytex--parse-algorithm body))
+         (prettytex-block-language 'ru)
+         (shown (prettytex--render (prettytex--algorithm-grid tree 1))))
+    (dolist (word '("// Start with x" "для всех" "иначе если" "│  │  x  // first"
+                    "y  /* second */" "│  иначе" "│  │  z"))
+      (should (string-search word shown)))
+    (dolist (bad '("\\uIf{$a$}{x\\;}" "\\tcp{a" "x\\tcc*{a} hidden" "x\\tcp*{\\unknown}"))
+      (should-not (prettytex--parse-algorithm
+                   (concat "\\begin{algorithm}\n" bad "\n\\end{algorithm}"))))))
+
+(ert-deftest prettytex-structure-algorithm-fill-only-confirmed-gaps ()
+  (let* ((rows (caddr (car (prettytex--parse-algorithm prettytex-test-algorithm))))
+         (last "4")
+         (prettytex--algorithm-number-function
+          (lambda (key _pos _type) (pcase key ("init" "1") ("add" last)))))
+    (should (equal (prettytex--algorithm-numbers (car rows) 1) [nil nil nil "1" "2" "3" "4" nil]))
+    (dolist (bad '("5" "↺4" "4a" nil))
+      (setq last bad)
+      (should-not (aref (prettytex--algorithm-numbers (car rows) 1) 4)))))
+
 (ert-deftest prettytex-structure-algorithm-fallback ()
   (dolist (body '("\\If{$x$}{$s$\\;" "\\If{$x$}{}" "\\unknown{$x$}\\;"
                   "\\begin{algorithmic}\\State Test\\end{algorithmic}" "x" "a\\; b\\;"))
     (should-not (prettytex--parse-algorithm (concat "\\begin{algorithm}\n" body "\n\\end{algorithm}"))))
-  (dolist (body '("\\procedure[linenumbering]{A}{x}" "\\procedure{A}{x}\\pchspace"
+  (dolist (body '("\\procedure[linenumbering,unknown]{A}{x}" "\\procedure{A}{x}\\pchspace"
                   "\\procedure{A}{\\unknown x}" "\\procedure{A}{x}\\procedure{B}{\\unknown}"))
     (should-not (prettytex--parse-algorithm (concat "\\begin{pchstack}\n" body "\n\\end{pchstack}"))))
   (should (prettytex--parse-algorithm

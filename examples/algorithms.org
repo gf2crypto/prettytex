@@ -27,14 +27,14 @@ $s \gets 0$\;
 слова в каждом из двух случаев?
 
 \begin{pchstack}[center]
-\procedure{$\mathrm{AppendZero}(x)$}{
+\procedure[linenumbering]{$\mathrm{AppendZero}(x)$}{
   y \gets x \parallel 0 \\
-  \pcreturn y
+  \pcreturn y \pccomment{результат}
 }
 \pchspace
-\procedure{$\mathrm{AppendOne}(x)$}{
+\procedure[linenumbering]{$\mathrm{AppendOne}(x)$}{
   y \gets x \parallel 1 \\
-  \pcreturn y
+  \pcreturn y \pccomment{результат}
 }
 \end{pchstack}
 

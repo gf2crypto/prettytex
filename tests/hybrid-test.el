@@ -437,7 +437,7 @@
             "\\Return $x$\\;\n\\end{algorithm}\n\n"
             "\\begin{pchstack}\n\\procedure{A}{\\pcif x=1 \\pcthen \\pcreturn 0 \\\\\n"
             "\\pcreturn 1}\n\\end{pchstack}\n\n"
-            "\\begin{pchstack}\n\\procedure[linenumbering]{B}{x}\n\\end{pchstack}\n")
+            "\\begin{pchstack}\n\\procedure[linenumbering,unknown]{B}{x}\n\\end{pchstack}\n")
     (goto-char 1)
     (prettytex-set-display 'hybrid)
     (jit-lock-fontify-now)

@@ -127,7 +127,7 @@
               "\\usepackage{cryptocode,hyperref}\n\\begin{document}\n"
               prettytex-test-algorithm "\n"
               "Check: \\ref{alg:count}, \\ref{init}, \\ref{add}, \\ref{result}.\n\n"
-              prettytex-test-stack "\n\\end{document}\n"))
+              prettytex-test-stack "\n\n" prettytex-test-numbered-stack "\n\\end{document}\n"))
     (dotimes (_ 2) (should (zerop (prettytex-test-run-pdflatex "main"))))
     (with-current-buffer (prettytex-test--open "main.tex")
       (prettytex-latex-appearance-mode 1)
@@ -135,13 +135,17 @@
             (shown (prettytex-test-pseudocode "algorithm")))
         (should (equal numbers '("1" "1" "4" "5")))
         (should (string-search "Algorithm 1: Count ones" shown))
+        (should (string-match-p "2 +for " shown))
+        (should (string-match-p "3 +│  if " shown))
         (should (string-match-p "4 +│  │  s←s\\+1" shown))
         (should (string-match-p "First(x) +Second(x)" (prettytex-test-pseudocode "pchstack")))
         (with-temp-buffer
           (should (zerop (call-process "pdftotext" nil t nil "-layout" "main.pdf" "-")))
           (goto-char 1)
           (should (search-forward (concat "Check: " (string-join numbers ", ") ".") nil t))
-          (should (re-search-forward "First(x) +Second(x)" nil t)))))))
+          (should (re-search-forward "First(x) +Second(x)" nil t))
+          (should (re-search-forward "1: +while.*8: +return" nil t))
+          (should (re-search-forward "7: +endwhile" nil t)))))))
 
 (provide 'structure-real)
 ;;; structure-real.el ends here

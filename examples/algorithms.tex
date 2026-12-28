@@ -28,14 +28,14 @@ increments it on line~\ref{line:add} and returns it on line~\ref{line:result}.
 Both procedures append a bit to the right of $x$.
 
 \begin{pchstack}[center]
-\procedure{$\mathrm{AppendZero}(x)$}{
+\procedure[linenumbering]{$\mathrm{AppendZero}(x)$}{
   y \gets x \parallel 0 \\
-  \pcreturn y
+  \pcreturn y \pccomment{result}
 }
 \pchspace
-\procedure{$\mathrm{AppendOne}(x)$}{
+\procedure[linenumbering]{$\mathrm{AppendOne}(x)$}{
   y \gets x \parallel 1 \\
-  \pcreturn y
+  \pcreturn y \pccomment{result}
 }
 \end{pchstack}
 
