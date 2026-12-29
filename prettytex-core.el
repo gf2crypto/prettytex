@@ -103,6 +103,34 @@ to nil to keep the source visible until point leaves the formula."
         (prettytex--algorithm-grid tree (or pos (point)))
       tree)))
 
+(defvar prettytex--cache-additions 0)
+(defvar prettytex--cache-timer nil)
+(defconst prettytex--background-cache-limit 4096
+  "Keep two full parse caches' worth of entries outside visible windows.")
+
+(defun prettytex--trim-caches ()
+  "Release old background parse tables without clearing display overlays.
+Visit buffers in recent-use order.  Never parse text or initiate GC."
+  (setq prettytex--cache-timer nil)
+  (let ((remaining prettytex--background-cache-limit))
+    (dolist (buffer (buffer-list))
+      (when-let* (((buffer-local-value 'prettytex--adapter buffer))
+                  (cache (buffer-local-value 'prettytex--cache buffer))
+                  (count (hash-table-count cache))
+                  ((> count 0)) ((not (get-buffer-window buffer t))))
+        (if (<= count remaining)
+            (cl-decf remaining count)
+          ;; Replacing the table releases the enlarged bucket vector too.
+          (with-current-buffer buffer
+            (setq prettytex--cache (make-hash-table :test #'equal))))))))
+
+(defun prettytex--note-cache-entry ()
+  "Schedule at most one idle sweep across a burst of new expressions."
+  (when (>= (cl-incf prettytex--cache-additions) 256)
+    (setq prettytex--cache-additions 0)
+    (unless (or noninteractive prettytex--cache-timer)
+      (setq prettytex--cache-timer (run-with-idle-timer 5 nil #'prettytex--trim-caches)))))
+
 (defun prettytex--parse-stored (body pos)
   ;; Record failed lookups too.  A newly defined macro can unblock them.
   (let* ((env (prettytex--environment-at (or pos (point))))
@@ -116,6 +144,7 @@ to nil to keep the source visible until point leaves the formula."
                        (if (string-match-p prettytex--algorithm-opener body)
                            (prettytex--parse-algorithm body)
                          (prettytex--parse body)))
+               (prettytex--note-cache-entry)
                (puthash key prettytex--record-names prettytex--cache))))))
 
 (defun prettytex--update-notation (old rules files-changed)
@@ -1225,6 +1254,10 @@ functions, including advice pending on an unloaded AUCTeX library."
     (prettytex-wide--disable)
     (prettytex-edit--setup nil)
     (prettytex--release-handlers 'prettytex--core-handlers)
+    (when (and prettytex--cache-timer
+               (not (prettytex--handlers-active-p 'prettytex--core-handlers)))
+      (cancel-timer prettytex--cache-timer)
+      (setq prettytex--cache-timer nil))
     (remove-hook 'text-scale-mode-hook #'prettytex--recenter t)
     (remove-hook 'window-size-change-functions #'prettytex--resize-math t)
     (remove-hook 'window-buffer-change-functions #'prettytex--resize-math t)
