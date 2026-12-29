@@ -17,13 +17,22 @@
       (mapcar (lambda (k) (prettytex-typing--ms (nth (1- (ceiling (* n k) 100)) sorted)))
               '(50 95 100)))))
 
-(defun prettytex-typing--series (math count save &optional pause)
+(defun prettytex-typing--series (math count save &optional pause site)
   "Type and erase 24 characters at a time, keeping each site intact.
 When provided, run PAUSE between bursts, outside per-key timings."
-  (goto-char (/ (point-max) 2))
-  (unless (re-search-forward (if math (rx (or "\\(" "$") alpha)
-                               (rx (>= 4 alpha) blank (>= 3 alpha))) nil t)
-    (error "No matching input site"))
+  (when (and site prettytex--adapter)
+    (goto-char (point-min))
+    (prettytex--move)
+    (save-excursion
+      (goto-char site)
+      (let ((a (line-beginning-position)) (b (line-end-position)))
+        (goto-char (point-min))
+        (prettytex--fontify a b))))
+  (if site (goto-char site)
+    (goto-char (/ (point-max) 2))
+    (unless (re-search-forward (if math (rx (or "\\(" "$") alpha)
+                                 (rx (>= 4 alpha) blank (>= 3 alpha))) nil t)
+      (error "No matching input site")))
   (when prettytex--adapter
     (unless (eq math (if (derived-mode-p 'org-mode)
                          (eq (org-element-type (org-element-context)) 'latex-fragment)
@@ -170,9 +179,39 @@ edits with auto-save or GC.  Return aggregate statistics only."
                     '(nil t)))
         (when dir (delete-directory dir t))))))
 
-(defun prettytex-typing-live (count &optional setup pause orgp)
+(defun prettytex-typing--site (kind orgp)
+  "Find a plain word, inline formula or braced script in the temporary copy."
+  (let ((regexp (pcase kind
+                  ('text (rx (>= 4 alpha) blank (>= 3 alpha)))
+                  ('math (rx (or "\\(" "$") (* blank) alpha))
+                  ('argument (rx (or "\\(" "$") (* blank) alpha (any "^_") "{" alnum)))))
+    (save-excursion
+      (goto-char (/ (point-max) 2))
+      (catch 'found
+        (dotimes (_ 2)
+          (while (re-search-forward regexp nil t)
+            (when (if orgp
+                      (eq (org-element-type (org-element-context))
+                          (if (eq kind 'text) 'paragraph 'latex-fragment))
+                    (and (not (TeX-in-comment)) (not (TeX-verbatim-p))
+                         (eq (not (texmathp)) (eq kind 'text))))
+              (throw 'found (point))))
+          (goto-char (point-min)))))))
+
+(defun prettytex-typing-buffer (buffer count &optional setup)
+  "Time edits on two disposable copies of local Org or LaTeX BUFFER.
+No file name, project, undo history or text is returned.  SETUP
+may enable local editing modes in the copies.  COUNT must be a
+positive multiple of 48.  Include a script when one is available."
+  (let ((orgp (with-current-buffer buffer (derived-mode-p 'org-mode))))
+    (unless (or orgp (with-current-buffer buffer (derived-mode-p 'LaTeX-mode)))
+      (error "Use an Org or AUCTeX source buffer"))
+    (prettytex-typing-live count setup nil (and orgp 'math-only) buffer)))
+
+(defun prettytex-typing-live (count &optional setup pause orgp source-buffer)
   "Measure COUNT edits per site with PrettyTeX disabled and enabled.
 Use temporary AUCTeX buffers, or Org buffers when ORGP is non-nil.
+Copy SOURCE-BUFFER as plain text if supplied.
 With ORGP set to `math-only', omit typography and Org markup in both
 passes to match the default Org setup.
 SETUP may enable local editing modes in both passes.  Skip global
@@ -202,7 +241,12 @@ redisplays taking at least 50 ms and those involving menu updates."
          (with-temp-buffer
            (switch-to-buffer (current-buffer))
            (if orgp (org-mode) (LaTeX-mode))
-           (dotimes (_ 400) (insert line))
+           (if source-buffer
+               (insert (with-current-buffer source-buffer
+                         (save-restriction
+                           (widen)
+                           (buffer-substring-no-properties (point-min) (point-max)))))
+             (dotimes (_ 400) (insert line)))
            (visual-line-mode 1)
            (font-lock-mode 1)
            (unless (memq #'font-lock-fontify-region jit-lock-functions)
@@ -219,11 +263,19 @@ redisplays taking at least 50 ms and those involving menu updates."
                (set (make-local-variable hook) (remq t (copy-sequence local)))))
            (buffer-enable-undo)
            (let* ((source (buffer-substring-no-properties 1 (point-max)))
-                  (text (prettytex-typing--series nil count nil (and enabled pause)))
-                  (math (prettytex-typing--series t count nil (and enabled pause))))
+                  (sites (when source-buffer
+                           (mapcar (lambda (k) (prettytex-typing--site k orgp))
+                                   '(text math argument))))
+                  (text (prettytex-typing--series nil count nil (and enabled pause) (car sites)))
+                  (math (prettytex-typing--series t count nil (and enabled pause) (cadr sites)))
+                  (arg (when (nth 2 sites)
+                         (prog1 (prettytex-typing--series t count nil nil (nth 2 sites))
+                           (when (and enabled (not prettytex-edit--active))
+                             (error "The script was not open for editing"))))))
              (unless (equal source (buffer-substring-no-properties 1 (point-max)))
                (error "Unexpected edit"))
-             (list (cond (enabled 'pretty) (orgp 'org) (t 'auctex)) text math))))
+             (append (list (cond (enabled 'pretty) (orgp 'org) (t 'auctex)) text math)
+                     (when arg (list (cons 'argument (cdr arg))))))))
        '(nil t)))))
 
 (provide 'typing-bench)
