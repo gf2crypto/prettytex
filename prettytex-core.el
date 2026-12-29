@@ -888,11 +888,11 @@ DISCARD skips measurement during cleanup or a programmatic edit."
                       (re-search-forward (prettytex-adapter-regexp prettytex--adapter) end t))
             (let* ((beg (match-beginning 0))
                    (resume (point))
-                   (existing (prettytex--existing-display beg preview))
+                   (hidden (and prettytex-skip-hidden (invisible-p beg)))
+                   (existing (unless hidden (prettytex--existing-display beg preview)))
                    ;; A revealed fragment has no overlay to update.  Recheck
                    ;; its context on exit, not for each letter typed.
-                   (fragment (unless (or existing
-                                         (and prettytex-skip-hidden (invisible-p beg))
+                   (fragment (unless (or existing hidden
                                          (and prettytex--current
                                               (<= (car prettytex--current) beg)
                                               (< beg (cdr prettytex--current))
@@ -902,6 +902,10 @@ DISCARD skips measurement during cleanup or a programmatic edit."
                                  (goto-char beg)
                                  (funcall (prettytex-adapter-fragment prettytex--adapter) beg)))))
               (cond
+               ;; A collapsed section may contain thousands of delimiters.
+               ;; Include overlays as well as text properties in the boundary.
+               (hidden (goto-char (max resume (next-single-char-property-change
+                                               beg 'invisible nil end))))
                (existing (goto-char (min (point-max) (overlay-end existing))))
                ((null fragment) (goto-char resume))
                ;; A non-math environment may contain inline math in Pretty.
@@ -938,15 +942,21 @@ DISCARD skips measurement during cleanup or a programmatic edit."
     (with-current-buffer buffer
       (setq prettytex--scroll-timer nil)
       (when (and prettytex--adapter (memq prettytex-display '(pretty hybrid)))
-        (dolist (win (get-buffer-window-list nil nil 'visible))
-          ;; Read the final viewport after redisplay.  The normal matcher
-          ;; skips existing overlays and respects point and the time budget.
-          (when-let* ((limit (window-end win t))
-                      (beg (max (point-min) (window-start win)))
-                      (end (min (point-max) limit))
-                      ((< beg end)))
-            ;; Window end is exclusive and fontify extends to end of line.
-            (prettytex--fontify beg (1- end))))))))
+        (let (ranges merged)
+          (dolist (win (get-buffer-window-list nil nil 'visible))
+            (when-let* ((limit (window-end win t))
+                        (beg (max (point-min) (window-start win)))
+                        (end (min (point-max) limit))
+                        ((< beg end)))
+              (push (cons beg end) ranges)))
+          ;; Overlapping windows share math overlays.  Disjoint windows
+          ;; must never cause a scan of the intervening sections.
+          (dolist (range (sort ranges (lambda (a b) (< (car a) (car b)))))
+            (if (and merged (<= (car range) (cdar merged)))
+                (setcdr (car merged) (max (cdr range) (cdar merged)))
+              (push range merged)))
+          (dolist (range (nreverse merged))
+            (prettytex--fontify (car range) (1- (cdr range)))))))))
 
 (defun prettytex--scroll (&rest _)
   "Coalesce scroll events without parsing during redisplay."
