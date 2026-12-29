@@ -6,6 +6,7 @@
 
 (defvar prettytex-latex-default-display)
 (defvar prettytex-auto-preview)
+(defvar prettytex-display)
 (defvar LaTeX-mode-hook)
 
 (defcustom prettytex-user-latex-auto-preview t
@@ -25,6 +26,53 @@ Each buffer still needs an explicit grant from `prettytex-trust-build'."
                 prettytex-auto-preview t)))
 
 (add-hook 'LaTeX-mode-hook #'prettytex-user--latex-preview-defaults 85)
+
+;; A full collection can take nearly 200 ms in a long-lived editor.
+;; Keep the editor's normal allocation limits, including during typing.
+(defvar-local prettytex-user--gc-timer nil)
+
+(defun prettytex-user--cancel-gc ()
+  (when prettytex-user--gc-timer
+    (cancel-timer prettytex-user--gc-timer)
+    (setq prettytex-user--gc-timer nil)))
+
+(defun prettytex-user--collect-at-rest (buffer)
+  "Allow one early collection after a pause while typing in BUFFER."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (setq prettytex-user--gc-timer nil)
+      (when (and (bound-and-true-p prettytex--adapter)
+                 (memq prettytex-display '(pretty hybrid))
+                 (eq buffer (window-buffer))
+                 (not (or (active-minibuffer-window) isearch-mode
+                          executing-kbd-macro (input-pending-p))))
+        (garbage-collect-maybe 2)))))
+
+(defun prettytex-user--after-insert ()
+  "Arm once per typing burst.  New input resets the editor's idle clock."
+  (when (and (not prettytex-user--gc-timer)
+             (not noninteractive) (not executing-kbd-macro)
+             ;; A timer may itself run self-insert-command while idle.
+             (not (current-idle-time))
+             (eq (current-buffer) (window-buffer))
+             (memq prettytex-display '(pretty hybrid)))
+    (setq prettytex-user--gc-timer
+          (run-with-idle-timer 2 nil #'prettytex-user--collect-at-rest (current-buffer)))))
+
+(defun prettytex-user--idle-setup ()
+  "Keep idle collection local to editing sessions using the personal profile."
+  (if (and (bound-and-true-p prettytex--adapter) (fboundp 'garbage-collect-maybe))
+      (progn
+        (add-hook 'post-self-insert-hook #'prettytex-user--after-insert nil t)
+        (add-hook 'kill-buffer-hook #'prettytex-user--cancel-gc nil t)
+        (add-hook 'change-major-mode-hook #'prettytex-user--cancel-gc nil t))
+    (prettytex-user--cancel-gc)
+    (remove-hook 'post-self-insert-hook #'prettytex-user--after-insert t)
+    (remove-hook 'kill-buffer-hook #'prettytex-user--cancel-gc t)
+    (remove-hook 'change-major-mode-hook #'prettytex-user--cancel-gc t)))
+
+(add-hook 'prettytex-org-mode-hook #'prettytex-user--idle-setup)
+(add-hook 'prettytex-latex-mode-hook #'prettytex-user--idle-setup)
 
 ;; Org already delegates the last TAB to CDLaTeX.  In AUCTeX a
 ;; snippet ending in $0 has no active field left at that point.

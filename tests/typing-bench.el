@@ -12,8 +12,9 @@
       (mapcar (lambda (k) (/ (round (* 1e6 (nth (1- (ceiling (* n k) 100)) sorted))) 1000.0))
               '(50 95 100)))))
 
-(defun prettytex-typing--series (math count save)
-  "Type and erase 24 characters at a time, keeping each site intact."
+(defun prettytex-typing--series (math count save &optional pause)
+  "Type and erase 24 characters at a time, keeping each site intact.
+When provided, run PAUSE between bursts, outside per-key timings."
   (goto-char (/ (point-max) 2))
   (unless (re-search-forward (if math (rx (or "\\(" "$") alpha)
                                (rx (>= 4 alpha) blank (>= 3 alpha))) nil t)
@@ -24,11 +25,15 @@
     (prettytex--move))
   (recenter)
   (redisplay t)
-  (let ((start (point)) samples regular worst collections saves writes commands fonts draws
+  (let ((start (point)) samples regular worst collections idle-gcs saves writes commands fonts draws
         conses)
     (garbage-collect)
     (setq conses (car (memory-use-counts)))
     (dotimes (i count)
+      (when (and pause (> i 0) (zerop (% i 48)))
+        (let ((gc gcs-done) (elapsed gc-elapsed))
+          (funcall pause)
+          (unless (= gc gcs-done) (push (- gc-elapsed elapsed) idle-gcs))))
       (let* ((deleting (>= (% i 48) 24))
              (this-command (if deleting 'delete-backward-char 'self-insert-command))
              (last-command-event (if math ?x (aref "text " (% i 5))))
@@ -68,6 +73,7 @@
           :jit (prettytex-typing--stats fonts)
           :redisplay (prettytex-typing--stats draws)
           :gc-keys (length collections) :gc (prettytex-typing--stats collections)
+          :idle-gcs (length idle-gcs) :idle-ms (prettytex-typing--stats idle-gcs)
           :save-keys (length saves) :save (prettytex-typing--stats saves)
           :write (prettytex-typing--stats writes)
           :conses (/ (- (car (memory-use-counts)) conses) count))))
@@ -127,12 +133,15 @@ edits with auto-save or GC.  Return aggregate statistics only."
                     '(nil t)))
         (when dir (delete-directory dir t))))))
 
-(defun prettytex-typing-live (count &optional setup)
+(defun prettytex-typing-live (count &optional setup pause)
   "Measure COUNT edits per site in a temporary AUCTeX buffer, off and on.
 SETUP may enable local editing modes in both passes.  Skip global
-command hooks and file services.  The :worst-ms row gives total,
-input, fontification, redisplay and overlapping GC for the slowest
-edit.  Other timing triples give median, p95 and maximum in ms."
+command hooks and file services.  Optionally call PAUSE between
+48-key bursts in the Pretty pass to simulate idle work without
+sleeping.  Count collections during PAUSE separately in :idle-gcs.
+The :worst-ms row gives total, input, fontification, redisplay and
+overlapping GC for the slowest edit.  Other timing triples give
+median, p95 and maximum in ms."
   (unless (and (integerp count) (> count 0) (zerop (% count 48)))
     (error "Use a positive multiple of 48"))
   (let ((inhibit-message t) (auto-save-default nil)
@@ -162,8 +171,8 @@ edit.  Other timing triples give median, p95 and maximum in ms."
                (set (make-local-variable hook) (remq t (copy-sequence local)))))
            (buffer-enable-undo)
            (let* ((source (buffer-substring-no-properties 1 (point-max)))
-                  (text (prettytex-typing--series nil count nil))
-                  (math (prettytex-typing--series t count nil)))
+                  (text (prettytex-typing--series nil count nil (and enabled pause)))
+                  (math (prettytex-typing--series t count nil (and enabled pause))))
              (unless (equal source (buffer-substring-no-properties 1 (point-max)))
                (error "Unexpected edit"))
              (list (if enabled 'pretty 'auctex) text math))))
