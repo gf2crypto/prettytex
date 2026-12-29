@@ -7,6 +7,7 @@
 ;;; Code:
 (require 'jit-lock)
 (require 'prettytex-render)
+(require 'prettytex-edit)
 (require 'prettytex-tex)
 (require 'prettytex-algorithm)
 
@@ -618,6 +619,7 @@ the display while waiting for that pass or rerendering unchanged math."
 (defun prettytex--idle-display ()
   "Render only the formula at point, without starting a preview job."
   (prettytex--clear-cell-edit)
+  (prettytex-edit--clear)
   (if-let* ((bounds prettytex--current)
             ((<= (point-min) (car bounds) (point)))
             ((< (point) (cdr bounds)))
@@ -755,6 +757,7 @@ and other cells intact when a paragraph wraps onto several lines."
 (defun prettytex--clear-edit-space ()
   "Remove the temporary presentation belonging to the open fragment."
   (prettytex--clear-cell-edit)
+  (prettytex-edit--clear)
   (mapc #'delete-overlay prettytex--edit-space)
   (setq prettytex--edit-space nil))
 
@@ -778,6 +781,11 @@ Measure the local lines on entry, never during typing or JIT fontification."
   (unless (prettytex--reveal-cell ov)
     (prettytex--reveal-source ov)))
 
+(defun prettytex--open-source (ov)
+  (let ((beg (overlay-start ov)) (end (overlay-end ov)))
+    (delete-overlay ov)
+    (unless prettytex--cell-edit (prettytex-edit--enter beg end))))
+
 (defun prettytex--reveal-source (ov)
   (if-let* ((lines (prettytex--edit-lines ov)))
       (save-excursion
@@ -797,7 +805,7 @@ Measure the local lines on entry, never during typing or JIT fontification."
                       (let ((old (height win)))
                         (when (< old (window-body-height win t))
                           (push (cons win old) heights)))))
-                (delete-overlay ov))
+                (prettytex--open-source ov))
               (pcase-dolist (`(,win . ,old) heights)
                 (let ((delta (- old (height win))))
                   (when (> delta 0)
@@ -821,7 +829,7 @@ Measure the local lines on entry, never during typing or JIT fontification."
                         (let ((depth (- (* 2 old) (height win))))
                           (overlay-put space 'before-string
                                        (prettytex--strut (max 1 depth) nil))))))))))))
-    (delete-overlay ov)))
+    (prettytex--open-source ov)))
 
 (defun prettytex--resume-editing (&optional discard)
   "Expose source before the command operates on the original point.
@@ -962,6 +970,7 @@ DISCARD skips measurement during cleanup or a programmatic edit."
                 (prettytex--show frag)
               (prettytex--invalidate-edit (car old) (min (point-max) (cdr old))))))))
     (when prettytex--cell-edit (prettytex--move-cell))
+    (when prettytex-edit--active (prettytex-edit--move))
     (dolist (ov (overlays-at (point)))
       (when (and (overlay-get ov 'prettytex-math) (not (eq ov prettytex--idle-overlay)))
         (setq prettytex--current (cons (overlay-start ov) (overlay-end ov)))
@@ -1057,6 +1066,7 @@ For a spanning cell, enter the first column of its span."
           ;; The fragment is already open for editing.  Keep it open
           ;; and let `prettytex--move' check its new bounds on exit.
           (progn
+            (when prettytex-edit--active (prettytex-edit--changed beg end))
             (when (and prettytex--cell-edit (not (prettytex--cell-contains-p beg end)))
               (prettytex--clear-cell-edit))
             (setq prettytex--current (cons (car old) (+ (cdr old) (- end beg old-length)))))

@@ -1,0 +1,130 @@
+;;; prettytex-edit.el --- Edit one mathematical argument -*- lexical-binding: t; -*-
+
+;;; Code:
+(require 'prettytex-render)
+(defvar prettytex--current)
+
+(cl-defstruct prettytex-edit--state tree slots tick left right)
+(defvar-local prettytex-edit--active nil)
+
+(defun prettytex-edit--uncover ()
+  "Remove both sides together, even after deletion of a delimiter."
+  (when-let* ((state prettytex-edit--active)
+              (left (prettytex-edit--state-left state)))
+    (delete-overlay left)
+    (delete-overlay (prettytex-edit--state-right state))
+    (setf (prettytex-edit--state-left state) nil
+          (prettytex-edit--state-right state) nil)))
+
+(defun prettytex-edit--clear ()
+  (prettytex-edit--uncover)
+  (setq prettytex-edit--active nil))
+
+(defun prettytex-edit--plan (beg end)
+  "Index explicit arguments of top-level scripts and fractions at BEG..END.
+Keep offsets only for the open expression, never for macro expansions."
+  (when (and (<= (point-min) beg end (point-max))
+             (<= 5 (- end beg) 1024))
+    (save-match-data
+      (save-excursion
+        (goto-char beg)
+        (let* ((case-fold-search nil)
+               (n (cond ((looking-at-p (rx "\\(")) 2)
+                        ((and (eq (char-after) ?$) (not (eq (char-after (1+ beg)) ?$))) 1)))
+               (start (and n (+ beg n))))
+          (when (and start (<= end (line-end-position))
+                     (re-search-forward (rx (or (any "^_") (seq "\\" (? (any "dtcs")) "frac"))
+                                            (* blank) "{") end t))
+            (let* ((body (buffer-substring-no-properties start (- end n)))
+                   (env (prettytex--environment-at beg))
+                   (prettytex--auto-rules (if env (car env) prettytex--auto-rules))
+                   spans slots
+                   (prettytex--argument-observer
+                    (lambda (children a b)
+                      (push (list children (+ start a) (+ start b)) spans)))
+                   (tree (prettytex--parse body)))
+              (dolist (node tree)
+                (dolist (index (pcase (car node) ('fraction '(2 3)) ('script '(2))))
+                  (when-let* ((children (nth index node))
+                              (span (assq children spans)))
+                    (let ((a (cadr span)) (b (caddr span)))
+                      (when (eq (car node) 'script)
+                        (goto-char a)
+                        (skip-chars-backward " \t" start)
+                        (setq a (and (eq (char-before) (cadr node)) (1- (point)))))
+                      (when a (push (list a b node index) slots))))))
+              (when slots
+                (make-prettytex-edit--state :tree tree :slots slots
+                                            :tick (buffer-chars-modified-tick))))))))))
+
+(defun prettytex-edit--sides (tree slot)
+  "Lay out TREE with a unique, temporary gap at SLOT.
+The renderer retains its normal grouping rules.  No marker enters the buffer."
+  (let* ((target (nth 2 slot))
+         (hole (list 'literal (propertize "x" 'prettytex-edit-hole t)))
+         (replacement (if (eq (car target) 'script) hole
+                        (let ((copy (copy-sequence target)))
+                          (setf (nth (nth 3 slot) copy) (list hole))
+                          copy)))
+         (prettytex-fraction-style 'linear)
+         (prettytex-paired-scripts nil)
+         (text (prettytex--render (mapcar (lambda (x) (if (eq x target) replacement x))
+                                          tree)
+                                  (display-graphic-p) t))
+         (at (and text (text-property-any 0 (length text) 'prettytex-edit-hole t text))))
+    (when (and at (not (string-search "\n" text))
+               (not (text-property-any (1+ at) (length text) 'prettytex-edit-hole t text)))
+      (cons (substring text 0 at) (substring text (1+ at))))))
+
+(defun prettytex-edit--side (beg end text)
+  (let ((ov (make-overlay beg end nil t nil)))
+    (overlay-put ov 'prettytex-edit-side (- end beg))
+    (overlay-put ov 'face 'default)
+    (overlay-put ov 'display text)
+    ov))
+
+(defun prettytex-edit--inside (state beg end)
+  (when-let* ((left (prettytex-edit--state-left state))
+              (right (prettytex-edit--state-right state)))
+    (and (<= (overlay-end left) beg end (overlay-start right))
+         (= (- (overlay-end left) (overlay-start left)) (overlay-get left 'prettytex-edit-side))
+         (= (- (overlay-end right) (overlay-start right)) (overlay-get right 'prettytex-edit-side)))))
+
+(defun prettytex-edit--changed (beg end)
+  "Never let a change to the surrounding source remain hidden."
+  (when-let* ((state prettytex-edit--active))
+    (unless (and (prettytex-edit--inside state beg end)
+                 (< (overlay-end (prettytex-edit--state-left state)) beg)
+                 (< end (overlay-start (prettytex-edit--state-right state)))
+                 (save-excursion (goto-char beg) (not (re-search-forward (rx (any "{}$\n")) end t))))
+      (prettytex-edit--clear))))
+
+(defun prettytex-edit--move ()
+  "Reuse the two display strings for the whole stay in one argument."
+  (when-let* ((state prettytex-edit--active) (bounds prettytex--current))
+    (cond
+     ((or (use-region-p) (bound-and-true-p isearch-mode)
+          (not (<= (point-min) (car bounds) (point) (1- (cdr bounds)) (point-max))))
+      (prettytex-edit--uncover))
+     ((and (prettytex-edit--inside state (point) (point))
+           (< (point) (overlay-start (prettytex-edit--state-right state)))))
+     (t
+      (prettytex-edit--uncover)
+      (unless (= (buffer-chars-modified-tick) (prettytex-edit--state-tick state))
+        (setq state (prettytex-edit--plan (car bounds) (cdr bounds))
+              prettytex-edit--active state))
+      (when-let* ((state)
+                  (slot (cl-find-if (lambda (s) (<= (car s) (point) (1- (cadr s))))
+                                    (prettytex-edit--state-slots state)))
+                  (sides (prettytex-edit--sides (prettytex-edit--state-tree state) slot)))
+        (setf (prettytex-edit--state-left state)
+              (prettytex-edit--side (car bounds) (car slot) (car sides))
+              (prettytex-edit--state-right state)
+              (prettytex-edit--side (cadr slot) (cdr bounds) (cdr sides))))))))
+
+(defun prettytex-edit--enter (beg end)
+  (setq prettytex-edit--active (prettytex-edit--plan beg end))
+  (when prettytex-edit--active (prettytex-edit--move)))
+
+(provide 'prettytex-edit)
+;;; prettytex-edit.el ends here

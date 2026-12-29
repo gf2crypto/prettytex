@@ -422,6 +422,9 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                                 (string-match-p (rx bos digit eos) (cadr item)))))
                      (nth 2 node)))))
 
+(defvar prettytex--argument-observer nil
+  "Optional function of parsed children and source group bounds during editing.")
+
 (defun prettytex--parse-sequence (body stack parameters &optional text)
   "Parse BODY as math atoms, or as a mixed text cell when TEXT is set."
   (let ((i 0) (n (length body)) (display-depth 0) (scale 1.0)
@@ -447,7 +450,12 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
            (argument (depth)
              (space)
              (if (eq (peek) ?{)
-                 (progn (take) (sequence-of depth ?}))
+                 (let ((start i))
+                   (take)
+                   (let ((children (sequence-of depth ?})))
+                     (when (and prettytex--argument-observer (null stack) (= depth 1))
+                       (funcall prettytex--argument-observer children start i))
+                     children))
                (let ((node (atom-at depth)))
                  (when (eq (car node) 'delimiter) (fail))
                  (list node))))

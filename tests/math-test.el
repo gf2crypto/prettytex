@@ -729,6 +729,14 @@
                    '(62 ((0 . "W") (0 . "=1") (29 . "i") (0 . "=2"))
                         ((7 . "i") (0 . "=300") (12 . "W") (0 . "=4")))))))
 
+(defun prettytex-test-aligned-rows ()
+  "Read both rows, including those moved to a graphical before-string."
+  (mapcar (lambda (ov)
+            (if-let* ((rows (overlay-get ov 'prettytex-lines)))
+                (mapconcat (lambda (row) (string-replace " " "" row)) rows "\n")
+              (overlay-get ov 'display)))
+          (prettytex-test-overlays)))
+
 (ert-deftest prettytex-edit-middle-of-multiline-display ()
   (with-temp-buffer
     (org-mode)
@@ -743,7 +751,7 @@
       (let ((mid (point)))
         (goto-char (point-max))
         (prettytex--fontify mid (1+ mid))
-        (should (equal (prettytex-test-strings) '("x=1\ny=2")))
+        (should (equal (prettytex-test-aligned-rows) '("x=1\ny=2")))
         (let ((ov (car (prettytex-test-overlays))))
           (should (string-prefix-p "\\[" (buffer-substring (overlay-start ov) (overlay-end ov))))
           (should (string-suffix-p "\\]" (buffer-substring (overlay-start ov) (overlay-end ov)))))
@@ -755,7 +763,7 @@
       (insert "+3")
       (goto-char (point-max))
       (prettytex--move)
-      (should (equal (prettytex-test-strings) '("x=1\ny=2+3"))))))
+      (should (equal (prettytex-test-aligned-rows) '("x=1\ny=2+3"))))))
 
 (ert-deftest prettytex-pair-geometry ()
   ;; Synthetic glyphs in the format returned by font-get-glyphs.  A tall
