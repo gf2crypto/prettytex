@@ -199,10 +199,35 @@ turn the intervening prose into verbatim text before Org fontifies LaTeX."
                  font-lock-keywords)))
     (apply fontify args)))
 
+(defvar-local prettytex-org--word-edit nil)
+
+(defun prettytex-org--before-change (beg end)
+  "Recognize edits within a plain word before any Org markup.
+Only letters may change.  Keep an initial letter and the trailing
+space intact, so a link, keyword or inline source cannot be formed."
+  (save-excursion
+    (goto-char beg)
+    (setq prettytex-org--word-edit
+          (and (not (bobp))
+               (< (skip-chars-backward "[:alpha:]" (1- beg)) 0)
+               (progn (skip-chars-backward "[:alpha:] \t" (max (point-min) (- beg 512)))
+                      (bolp))
+               (progn (goto-char beg)
+                      (skip-chars-forward "[:alpha:]" (min (point-max) (+ beg 512)))
+                      (and (>= (point) end) (memq (char-after) '(?\s ?\t))))))))
+
+(defun prettytex-org--change-region (_from _to beg end)
+  "Keep neighboring displays only if both versions are plain words."
+  (when (and prettytex-org--word-edit (<= (- end beg) 512))
+    (goto-char beg)
+    (skip-chars-forward "[:alpha:]" end)
+    (when (= (point) end) 'local)))
+
 (defconst prettytex-org--adapter
   (make-prettytex-adapter
    :regexp (rx (or "\\(" "\\[" "$" (seq bol (* blank) "\\begin{")))
    :rewind #'prettytex-org--rewind :fragment #'prettytex-org--fragment
+   :change-region #'prettytex-org--change-region
    :preview-property 'prettytex-preview
    :discard #'prettytex--preview-modified
    :offer #'prettytex--preview-offer
@@ -217,6 +242,7 @@ turn the intervening prose into verbatim text before Org fontifies LaTeX."
   (remove-hook 'prettytex-org--notation-updated-hook #'prettytex--update-notation t)
   (remove-hook 'org-cycle-hook #'prettytex-org--cycle t)
   (remove-hook 'prettytex--inline-shown-hook #'prettytex-org--table-math t)
+  (remove-hook 'before-change-functions #'prettytex-org--before-change t)
   (remove-hook 'before-change-functions #'prettytex-org--preview-invalidate t)
   (remove-hook 'after-change-functions #'prettytex-org--preview-invalidate t)
   (remove-hook 'change-major-mode-hook #'prettytex-org--disable t)
@@ -242,6 +268,7 @@ turn the intervening prose into verbatim text before Org fontifies LaTeX."
     (prettytex--use-handlers 'prettytex-org--handlers)
     (add-function :around (local 'font-lock-fontify-region-function)
                   #'prettytex-org--font-lock)
+    (add-hook 'before-change-functions #'prettytex-org--before-change nil t)
     (add-hook 'before-change-functions #'prettytex-org--preview-invalidate nil t)
     (add-hook 'after-change-functions #'prettytex-org--preview-invalidate nil t)
     (add-hook 'org-cycle-hook #'prettytex-org--cycle nil t)
