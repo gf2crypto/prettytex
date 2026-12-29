@@ -4,12 +4,17 @@
 ;; Never auto-save real input.  Only the generated article is written.
 
 (require 'edit-bench)
+(require 'org)
+(require 'org-element)
+
+(defun prettytex-typing--ms (seconds)
+  (when seconds (/ (round (* 1e6 seconds)) 1000.0)))
 
 (defun prettytex-typing--stats (values)
   "Return the median, 95th percentile and maximum, in milliseconds."
   (when values
     (let* ((sorted (sort values #'<)) (n (length sorted)))
-      (mapcar (lambda (k) (/ (round (* 1e6 (nth (1- (ceiling (* n k) 100)) sorted))) 1000.0))
+      (mapcar (lambda (k) (prettytex-typing--ms (nth (1- (ceiling (* n k) 100)) sorted)))
               '(50 95 100)))))
 
 (defun prettytex-typing--series (math count save &optional pause)
@@ -20,13 +25,30 @@ When provided, run PAUSE between bursts, outside per-key timings."
                                (rx (>= 4 alpha) blank (>= 3 alpha))) nil t)
     (error "No matching input site"))
   (when prettytex--adapter
-    (unless (eq math (and (prettytex-latex--at (point)) t))
+    (unless (eq math (if (derived-mode-p 'org-mode)
+                         (eq (org-element-type (org-element-context)) 'latex-fragment)
+                       (and (prettytex-latex--at (point)) t)))
       (error "Edit site does not match the requested context"))
     (prettytex--move))
   (recenter)
   (redisplay t)
-  (let ((start (point)) samples regular worst collections idle-gcs saves writes commands fonts draws
-        conses)
+  (let* ((start (point)) (window (selected-window))
+         (slow 0) (menus 0) (longest -1.0)
+         tracking at-window menu
+         ;; A forced redisplay can process native events and timers before
+         ;; it even reaches the window.  Observe, never drain those events.
+         (menu-bar-update-hook
+          (cons (lambda ()
+                  (when (and tracking (not menu))
+                    (setq menu (if at-window 'during 'before))))
+                menu-bar-update-hook))
+         (pre-redisplay-functions
+          (cons (lambda (win)
+                  (when (and tracking (not at-window) (eq win window))
+                    (setq at-window (float-time))))
+                pre-redisplay-functions))
+         samples regular worst collections idle-gcs saves writes commands fonts draws
+         conses slowest)
     (garbage-collect)
     (setq conses (car (memory-use-counts)))
     (dotimes (i count)
@@ -38,7 +60,7 @@ When provided, run PAUSE between bursts, outside per-key timings."
              (this-command (if deleting 'delete-backward-char 'self-insert-command))
              (last-command-event (if math ?x (aref "text " (% i 5))))
              (gc gcs-done) (elapsed gc-elapsed) (begin (float-time))
-             (saving (and save (zerop (% (1+ i) 50)))) edited painted)
+             (saving (and save (zerop (% (1+ i) 50)))) edited painted cpu)
         (run-hooks 'pre-command-hook)
         (if deleting (delete-char -1) (self-insert-command 1))
         (run-hooks 'post-command-hook)
@@ -51,9 +73,12 @@ When provided, run PAUSE between bursts, outside per-key timings."
                        (= (file-attribute-size (file-attributes save)) (buffer-size)))
             (error "Expected an auto-save of the synthetic ASCII buffer")))
         (jit-lock-fontify-now (line-beginning-position) (line-end-position))
-        (setq painted (float-time))
+        (setq menu nil at-window nil tracking t
+              cpu (get-internal-run-time) painted (float-time))
         (redisplay t)
-        (let* ((finish (float-time)) (duration (- finish begin)))
+        (let* ((finish (float-time)) (duration (- finish begin))
+               (draw (- finish painted)) (cpu-end (get-internal-run-time)))
+          (setq tracking nil)
           (when (or (null worst) (> duration (car worst)))
             (setq worst (list duration (- edited begin) (- painted edited)
                               (- finish painted) (- gc-elapsed elapsed))))
@@ -64,10 +89,22 @@ When provided, run PAUSE between bursts, outside per-key timings."
             (push duration regular)
             (push (- edited begin) commands)
             (push (- painted edited) fonts)
-            (push (- finish painted) draws)))))
+            (push draw draws)
+            (when (>= draw 0.05) (cl-incf slow))
+            (when menu (cl-incf menus))
+            (when (> draw longest)
+              (setq longest draw
+                    slowest
+                    (list :key (1+ i) :wall-ms (prettytex-typing--ms draw)
+                          :cpu-ms (prettytex-typing--ms (float-time (time-subtract cpu-end cpu)))
+                          :before-window-ms (when at-window
+                                              (prettytex-typing--ms (- at-window painted)))
+                          :menu menu :focus (frame-focus-state)
+                          :visible (frame-visible-p (selected-frame)))))))))
     (unless (= start (point)) (error "Input site shifted"))
     (list (if math 'math 'text) (prettytex-typing--stats samples)
-          :worst-ms (mapcar (lambda (x) (/ (round (* x 1e6)) 1000.0)) worst)
+          :worst-ms (mapcar #'prettytex-typing--ms worst)
+          :slowest-draw slowest :draws-50ms slow :menu-draws menus
           :ordinary (prettytex-typing--stats regular)
           :input (prettytex-typing--stats commands)
           :jit (prettytex-typing--stats fonts)
@@ -133,20 +170,28 @@ edits with auto-save or GC.  Return aggregate statistics only."
                     '(nil t)))
         (when dir (delete-directory dir t))))))
 
-(defun prettytex-typing-live (count &optional setup pause)
-  "Measure COUNT edits per site in a temporary AUCTeX buffer, off and on.
+(defun prettytex-typing-live (count &optional setup pause orgp)
+  "Measure COUNT edits per site with PrettyTeX disabled and enabled.
+Use temporary AUCTeX buffers, or Org buffers when ORGP is non-nil.
 SETUP may enable local editing modes in both passes.  Skip global
 command hooks and file services.  Optionally call PAUSE between
 48-key bursts in the Pretty pass to simulate idle work without
 sleeping.  Count collections during PAUSE separately in :idle-gcs.
 The :worst-ms row gives total, input, fontification, redisplay and
 overlapping GC for the slowest edit.  Other timing triples give
-median, p95 and maximum in ms."
+median, p95 and maximum in ms.
+
+:slowest-draw excludes edits with GC.  It records process CPU time
+and elapsed time inside redisplay, including any event processing.
+:before-window-ms ends at the first pre-redisplay hook for the selected
+window, or is nil if the hook never ran.  :menu records a menu update
+before or during the window pass.  :draws-50ms and :menu-draws count
+redisplays taking at least 50 ms and those involving menu updates."
   (unless (and (integerp count) (> count 0) (zerop (% count 48)))
     (error "Use a positive multiple of 48"))
   (let ((inhibit-message t) (auto-save-default nil)
         (TeX-parse-self nil) (TeX-auto-save nil) (TeX-mode-hook nil)
-        (LaTeX-mode-hook nil) (prettytex-auto-preview nil)
+        (LaTeX-mode-hook nil) (org-mode-hook nil) (prettytex-auto-preview nil)
         (prettytex-idle-delay nil)
         (line "The next term is $a_i+b_i$ and its square is $x^2$. Compare with $y^2$.\n\n"))
     (save-window-excursion
@@ -154,7 +199,7 @@ median, p95 and maximum in ms."
        (lambda (enabled)
          (with-temp-buffer
            (switch-to-buffer (current-buffer))
-           (LaTeX-mode)
+           (if orgp (org-mode) (LaTeX-mode))
            (dotimes (_ 400) (insert line))
            (visual-line-mode 1)
            (font-lock-mode 1)
@@ -165,7 +210,8 @@ median, p95 and maximum in ms."
            (when setup (funcall setup))
            (when enabled
              (prettytex-set-display 'pretty)
-             (prettytex-latex-appearance-mode 1))
+             (if orgp (prettytex-org-appearance-mode 1)
+               (prettytex-latex-appearance-mode 1)))
            (dolist (hook '(pre-command-hook post-command-hook))
              (let ((local (and (local-variable-p hook) (symbol-value hook))))
                (set (make-local-variable hook) (remq t (copy-sequence local)))))
@@ -175,7 +221,7 @@ median, p95 and maximum in ms."
                   (math (prettytex-typing--series t count nil (and enabled pause))))
              (unless (equal source (buffer-substring-no-properties 1 (point-max)))
                (error "Unexpected edit"))
-             (list (if enabled 'pretty 'auctex) text math))))
+             (list (cond (enabled 'pretty) (orgp 'org) (t 'auctex)) text math))))
        '(nil t)))))
 
 (provide 'typing-bench)

@@ -50,6 +50,36 @@
         (should (length= (plist-get (cddr item) :write) 3))))
     (should-error (prettytex-typing-report nil nil 49))))
 
+(ert-deftest prettytex-scale-redisplay-events ()
+  (skip-unless (locate-library "tex"))
+  (require 'typing-bench)
+  (let ((menu-bar-update-hook nil) (pre-redisplay-functions nil)
+        (original (window-buffer)))
+    (dolist (orgp '(nil t))
+      (let ((phase (if orgp 'before 'during)))
+        ;; Exercise both orders without sleeping or depending on the OS
+        ;; opening a native menu at just the right time.
+        (cl-letf (((symbol-function 'redisplay)
+                   (lambda (&optional _force)
+                     (when (eq phase 'before) (run-hooks 'menu-bar-update-hook))
+                     (run-hook-with-args 'pre-redisplay-functions (selected-window))
+                     (when (eq phase 'during) (run-hooks 'menu-bar-update-hook)))))
+          (let ((report (prettytex-typing-live 48 nil nil orgp)))
+            (should (equal (mapcar #'car report) (list (if orgp 'org 'auctex) 'pretty)))
+            (dolist (pass report)
+              (dolist (site (cdr pass))
+                (let* ((data (cddr site)) (draw (plist-get data :slowest-draw)))
+                  (should (eq (plist-get draw :menu) phase))
+                  (should (<= 1 (plist-get draw :key) 48))
+                  (should (<= 0 (plist-get draw :cpu-ms)))
+                  (should (<= 0 (plist-get draw :before-window-ms)
+                              (plist-get draw :wall-ms)))
+                  (should (= (plist-get draw :wall-ms) (nth 2 (plist-get data :redisplay))))
+                  (should (= (+ (plist-get data :menu-draws) (plist-get data :gc-keys)) 48))))))))
+      (should (eq (window-buffer) original))
+      (should-not menu-bar-update-hook)
+      (should-not pre-redisplay-functions))))
+
 (defun prettytex-scale--typing (orgp rounds lines)
   "Alternate between prose and an inline formula for ROUNDS in LINES lines.
 Use operation counts as regression limits independent of machine speed."
