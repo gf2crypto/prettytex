@@ -173,6 +173,8 @@ edits with auto-save or GC.  Return aggregate statistics only."
 (defun prettytex-typing-live (count &optional setup pause orgp)
   "Measure COUNT edits per site with PrettyTeX disabled and enabled.
 Use temporary AUCTeX buffers, or Org buffers when ORGP is non-nil.
+With ORGP set to `math-only', omit typography and Org markup in both
+passes to match the default Org setup.
 SETUP may enable local editing modes in both passes.  Skip global
 command hooks and file services.  Optionally call PAUSE between
 48-key bursts in the Pretty pass to simulate idle work without
@@ -206,12 +208,12 @@ redisplays taking at least 50 ms and those involving menu updates."
            (unless (memq #'font-lock-fontify-region jit-lock-functions)
              (font-lock-set-defaults)
              (jit-lock-register #'font-lock-fontify-region))
-           (prettytex-typography-mode 1)
+           (unless (eq orgp 'math-only) (prettytex-typography-mode 1))
            (when setup (funcall setup))
            (when enabled
              (prettytex-set-display 'pretty)
-             (if orgp (prettytex-org-appearance-mode 1)
-               (prettytex-latex-appearance-mode 1)))
+             (cond ((not orgp) (prettytex-latex-appearance-mode 1))
+                   ((not (eq orgp 'math-only)) (prettytex-org-appearance-mode 1))))
            (dolist (hook '(pre-command-hook post-command-hook))
              (let ((local (and (local-variable-p hook) (symbol-value hook))))
                (set (make-local-variable hook) (remq t (copy-sequence local)))))

@@ -55,7 +55,7 @@
   (require 'typing-bench)
   (let ((menu-bar-update-hook nil) (pre-redisplay-functions nil)
         (original (window-buffer)))
-    (dolist (orgp '(nil t))
+    (dolist (orgp '(nil t math-only))
       (let ((phase (if orgp 'before 'during)))
         ;; Exercise both orders without sleeping or depending on the OS
         ;; opening a native menu at just the right time.

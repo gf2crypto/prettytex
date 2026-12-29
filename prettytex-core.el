@@ -468,6 +468,12 @@ need not merge relative height attributes on every redisplay."
               (offer (prettytex-adapter-offer prettytex--adapter)))
     (funcall offer fragment)))
 
+(defconst prettytex--math-base-face (list (list :font (font-spec)) 'default)
+  "Use the remapped default attributes without a concrete source font.
+Changing slant or size on a realized font makes Emacs copy its font
+specification for each run on every redisplay.  An empty specification
+lets glyph faces select fonts from the current attributes instead.")
+
 (defun prettytex--show (fragment &optional local-only)
   "Return the math overlay for FRAGMENT, leaving foreign overlays alone.
 Unless LOCAL-ONLY, offer unsupported syntax to the preview adapter."
@@ -502,7 +508,13 @@ Unless LOCAL-ONLY, offer unsupported syntax to the preview adapter."
             (overlay-put ov 'evaporate t)
             ;; Delimiters can have a different font and line height in each
             ;; major mode.  The visible formula starts from the body face.
-            (overlay-put ov 'face 'default)
+            (overlay-put ov 'face
+                         (if (and (eq (prettytex-fragment-kind fragment) 'inline)
+                                  (display-graphic-p)
+                                  ;; Compositions are fitted to one concrete font.
+                                  (not (text-property-not-all 0 (length text) 'composition nil text)))
+                             prettytex--math-base-face
+                           'default))
             (overlay-put ov 'display text)
             (when (eq vertical 'prefix-label)
               (overlay-put ov 'help-echo
