@@ -643,6 +643,7 @@ the display while waiting for that pass or rerendering unchanged math."
     (with-current-buffer buffer
       (setq prettytex--idle-timer nil)
       (when (and prettytex--adapter prettytex-idle-delay
+                 (not (bound-and-true-p multiple-cursors-mode))
                  (memq prettytex-display '(pretty hybrid))
                  (eq (window-buffer) buffer)
                  (not (or (use-region-p) (bound-and-true-p isearch-mode)
@@ -981,8 +982,9 @@ DISCARD skips measurement during cleanup or a programmatic edit."
       (when (and (overlay-get ov 'prettytex-math) (not (eq ov prettytex--idle-overlay)))
         (setq prettytex--current (cons (overlay-start ov) (overlay-end ov)))
         (prettytex--reveal ov)))
-    (when (use-region-p)
-      (prettytex-edit--expose (region-beginning) (region-end)))
+    (cond ((bound-and-true-p isearch-mode) (prettytex-edit--search))
+          ((use-region-p)
+           (prettytex-edit--expose (region-beginning) (region-end))))
     (if (or prettytex--current
             (and (eq prettytex-display 'hybrid)
                  (eq (get-char-property (point) 'prettytex-preview) 'ready)))
@@ -1211,6 +1213,7 @@ functions, including advice pending on an unloaded AUCTeX library."
   "Detach the current adapter and discard only this buffer's display state."
   (when prettytex--adapter
     (prettytex-wide--disable)
+    (prettytex-edit--setup nil)
     (prettytex--release-handlers 'prettytex--core-handlers)
     (remove-hook 'text-scale-mode-hook #'prettytex--recenter t)
     (remove-hook 'window-size-change-functions #'prettytex--resize-math t)
@@ -1246,6 +1249,7 @@ functions, including advice pending on an unloaded AUCTeX library."
   (setq prettytex--adapter adapter
         prettytex--cache (make-hash-table :test #'equal))
   (prettytex--use-handlers 'prettytex--core-handlers)
+  (prettytex-edit--setup t)
   (add-hook 'text-scale-mode-hook #'prettytex--recenter nil t)
   (add-hook 'window-scroll-functions #'prettytex--scroll nil t)
   (add-hook 'prettytex--profile-changed-hook #'prettytex--reset-notation nil t)

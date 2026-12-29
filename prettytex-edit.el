@@ -104,6 +104,7 @@ The renderer retains its normal grouping rules.  No marker enters the buffer."
   (when-let* ((state prettytex-edit--active) (bounds prettytex--current))
     (cond
      ((or (use-region-p) (bound-and-true-p isearch-mode)
+          (bound-and-true-p multiple-cursors-mode)
           (not (<= (point-min) (car bounds) (point) (1- (cdr bounds)) (point-max))))
       (prettytex-edit--uncover))
      ((and (prettytex-edit--inside state (point) (point))
@@ -227,6 +228,54 @@ Do not split a composition or change the actual buffer position."
   (let ((map (make-sparse-keymap)))
     (define-key map [mouse-1] #'prettytex-edit-click)
     map))
+
+(defvar isearch-other-end)
+(defvar isearch-success)
+(declare-function mc/all-fake-cursors "multiple-cursors-core" (&optional start end))
+(declare-function prettytex--resume-editing "prettytex-core" (&optional discard))
+
+(defun prettytex-edit--search ()
+  "Reveal an isearch hit, including a match ending at a math boundary."
+  (prettytex-edit--restore)
+  (when (and (bound-and-true-p isearch-mode) isearch-success isearch-other-end)
+    (prettytex--resume-editing t)
+    (prettytex-edit--uncover)
+    (prettytex-edit--expose (min (point) isearch-other-end)
+                            (max (point) isearch-other-end))))
+
+(defun prettytex-edit--replace ()
+  "Temporarily expose the source offered by query-replace."
+  (when (match-beginning 0)
+    (save-match-data
+      (let ((beg (match-beginning 0)) (end (match-end 0)))
+        (prettytex--resume-editing t)
+        (prettytex-edit--uncover)
+        (prettytex-edit--restore)
+        (prettytex-edit--expose beg end)))))
+
+(defun prettytex-edit--cursors ()
+  "Show source under secondary cursors after their commands have run."
+  (when (and (bound-and-true-p multiple-cursors-mode)
+             (not (bound-and-true-p mc--executing-command-for-fake-cursor))
+             (fboundp 'mc/all-fake-cursors))
+    (prettytex-edit--uncover)
+    (dolist (cursor (mc/all-fake-cursors))
+      (let ((region (overlay-get cursor 'region-overlay)))
+        (when (and (overlayp region) (overlay-buffer region))
+          (prettytex-edit--expose (overlay-start region) (overlay-end region))))
+      (prettytex-edit--expose (overlay-start cursor) (overlay-end cursor)))))
+
+(defconst prettytex-edit--hooks
+  '((isearch-update-post-hook prettytex-edit--search)
+    (isearch-mode-end-hook prettytex-edit--restore)
+    (replace-update-post-hook prettytex-edit--replace)
+    (multiple-cursors-mode-enabled-hook prettytex-edit--cursors)
+    (multiple-cursors-mode-disabled-hook prettytex-edit--restore)
+    (post-command-hook prettytex-edit--cursors 95)))
+
+(defun prettytex-edit--setup (enable)
+  (pcase-dolist (`(,hook ,fn . ,depth) prettytex-edit--hooks)
+    (if enable (add-hook hook fn (car depth) t) (remove-hook hook fn t))))
 
 (provide 'prettytex-edit)
 ;;; prettytex-edit.el ends here
