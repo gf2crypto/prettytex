@@ -394,10 +394,28 @@ A different font may require several rows for a formerly composed fraction."
       (overlay-put ov 'prettytex-row-suffixes (butlast rows))
       (overlay-put ov 'after-string (car (last rows))))))
 
+(defun prettytex--render-for-display (tree graphical standalone)
+  "Render TREE and drop redundant unit scales on inline glyphs.
+Layout needs explicit heights for measuring and composing scripts.
+Once complete, leave ordinary glyphs to their named faces so Emacs
+need not merge relative height attributes on every redisplay."
+  (let ((text (prettytex--render tree graphical (if standalone 'display t))))
+    (when (and text graphical (not standalone))
+      (let ((i 0) (end (length text)))
+        (while (< i end)
+          (let ((face (get-text-property i 'face text))
+                (next (next-single-property-change i 'face text end)))
+            (when (and (equal (car-safe face) '(:height 1.0))
+                       (consp (cdr face)) (null (cddr face))
+                       (memq (cadr face) '(prettytex-variable-face prettytex-operator-face
+                                           prettytex-number-face prettytex-symbol-face)))
+              (put-text-property i next 'face (cdr face) text))
+            (setq i next)))))
+    text))
+
 (defun prettytex--refit-math (ov tree)
   "Recalculate glyph positions in OV from TREE after a font change."
-  (when-let* ((text (prettytex--render tree t
-                                       (if (overlay-get ov 'prettytex-standalone) 'display t))))
+  (when-let* ((text (prettytex--render-for-display tree t (overlay-get ov 'prettytex-standalone))))
     (overlay-put ov 'display text)
     (when (overlay-get ov 'prettytex-lines)
       (prettytex--refit-numbers ov text)
@@ -464,7 +482,7 @@ Unless LOCAL-ONLY, offer unsupported syntax to the preview adapter."
                          (overlays-in beg end)))
       (if-let* ((body (prettytex-fragment-body fragment))
                 (tree (prettytex--parse-cached body beg))
-                (text (prettytex--render tree (display-graphic-p) (if standalone 'display t)))
+                (text (prettytex--render-for-display tree (display-graphic-p) standalone))
                 ((not (string-empty-p text))))
           (let ((ov (make-overlay beg end nil t nil))
                 (vertical (and (eq (caar tree) 'grid-expression) (cadar tree))))
