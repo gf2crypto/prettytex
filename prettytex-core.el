@@ -517,6 +517,9 @@ Unless LOCAL-ONLY, offer unsupported syntax to the preview adapter."
                              prettytex--math-base-face
                            'default))
             (overlay-put ov 'display text)
+            (when (and (eq (prettytex-fragment-kind fragment) 'inline)
+                       (string-search "{" body))
+              (overlay-put ov 'keymap prettytex-edit--map))
             (when (eq vertical 'prefix-label)
               (overlay-put ov 'help-echo
                            "LaTeX expects the expression before the label, e.g. \\underbrace{x}_{n}"))
@@ -953,6 +956,7 @@ DISCARD skips measurement during cleanup or a programmatic edit."
 
 (defun prettytex--move ()
   "Reveal the fragment at point and restore the one just left."
+  (when prettytex-edit--exposed (prettytex-edit--restore))
   ;; A post-command hook can also run without an intervening command.
   (when (and prettytex--idle-overlay
              (not (memq prettytex--idle-overlay (overlays-at (point)))))
@@ -977,6 +981,8 @@ DISCARD skips measurement during cleanup or a programmatic edit."
       (when (and (overlay-get ov 'prettytex-math) (not (eq ov prettytex--idle-overlay)))
         (setq prettytex--current (cons (overlay-start ov) (overlay-end ov)))
         (prettytex--reveal ov)))
+    (when (use-region-p)
+      (prettytex-edit--expose (region-beginning) (region-end)))
     (if (or prettytex--current
             (and (eq prettytex-display 'hybrid)
                  (eq (get-char-property (point) 'prettytex-preview) 'ready)))
@@ -1061,6 +1067,7 @@ For a spanning cell, enter the first column of its span."
 
 (defun prettytex--change (beg end old-length)
   (when (memq prettytex-display '(pretty hybrid))
+    (when prettytex-edit--exposed (prettytex-edit--restore))
     ;; Programmatic edits need not go through the command loop.
     (prettytex--resume-editing t)
     (let ((old prettytex--current))
@@ -1077,6 +1084,7 @@ For a spanning cell, enter the first column of its span."
         (prettytex--invalidate-edit beg end)))))
 
 (defun prettytex--clear (&optional keep-previews)
+  (prettytex-edit--restore)
   (prettytex--cancel-idle)
   (prettytex--resume-editing t)
   (prettytex--clear-edit-space)

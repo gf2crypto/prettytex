@@ -162,5 +162,71 @@ Do not split a composition or change the actual buffer position."
         (put-text-property index (1+ index) 'cursor (- (point) (overlay-start ov)) copy)
         (overlay-put ov 'display copy)))))
 
+(defvar-local prettytex-edit--exposed nil
+  "Original overlay strings suppressed while selecting source.")
+
+(defun prettytex-edit--restore ()
+  (dolist (entry prettytex-edit--exposed)
+    (let ((ov (car entry)))
+      (when (overlay-buffer ov)
+        (overlay-put ov 'display (nth 1 entry))
+        (overlay-put ov 'before-string (nth 2 entry))
+        (overlay-put ov 'after-string (nth 3 entry)))))
+  (setq prettytex-edit--exposed nil))
+
+(defun prettytex-edit--expose (beg end)
+  "Make original math in BEG..END visible without changing the selection."
+  (dolist (ov (overlays-in beg end))
+    (when (and (overlay-get ov 'prettytex-math) (overlay-get ov 'display))
+      (push (list ov (overlay-get ov 'display)
+                  (overlay-get ov 'before-string) (overlay-get ov 'after-string))
+            prettytex-edit--exposed)
+      (overlay-put ov 'display nil)
+      (overlay-put ov 'before-string nil)
+      (overlay-put ov 'after-string nil))))
+
+(defun prettytex-edit--click-position (ov text index)
+  "Map an unambiguous argument in TEXT at INDEX to its source in OV."
+  (when-let* (((stringp text)) ((<= 0 index (1- (length text))))
+              ((not (get-text-property index 'composition text)))
+              (state (prettytex-edit--plan (overlay-start ov) (overlay-end ov))))
+    (let (hits)
+      (dolist (slot (prettytex-edit--state-slots state))
+        (when-let* ((nodes (nth (nth 3 slot) (nth 2 slot)))
+                    (value (prettytex--render nodes (display-graphic-p) t))
+                    ((not (string-empty-p value)))
+                    (start (string-search value text))
+                    ((<= start index (1- (+ start (length value)))))
+                    ((not (string-search value text (1+ start)))))
+          (save-excursion
+            (goto-char (car slot))
+            (when (search-forward "{" (cadr slot) t)
+              (let ((raw (buffer-substring-no-properties (point) (1- (cadr slot)))))
+                (push (+ (point) (if (equal raw value) (- index start) 0)) hits))))))
+      (when (length= hits 1) (car hits)))))
+
+(declare-function prettytex--move "prettytex-core" ())
+(defun prettytex-edit-click (event)
+  "Start editing a visible argument clicked with EVENT."
+  (interactive "e")
+  (let* ((pos (event-start event))
+         (hit (posn-string pos)))
+    (mouse-set-point event)
+    (when (and hit (bound-and-true-p prettytex--adapter))
+      (let* ((text (car hit))
+             (ov (cl-find-if (lambda (item)
+                               (and (overlay-get item 'prettytex-math)
+                                    (eq text (overlay-get item 'display))))
+                             (overlays-in (max (point-min) (1- (point)))
+                                          (min (point-max) (1+ (point))))))
+             (dest (and ov (prettytex-edit--click-position ov text (cdr hit)))))
+        (when dest (goto-char dest))
+        (prettytex--move)))))
+
+(defconst prettytex-edit--map
+  (let ((map (make-sparse-keymap)))
+    (define-key map [mouse-1] #'prettytex-edit-click)
+    map))
+
 (provide 'prettytex-edit)
 ;;; prettytex-edit.el ends here
