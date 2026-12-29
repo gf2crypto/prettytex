@@ -625,9 +625,13 @@ An unmatched delimiter makes the whole sequence unsuitable for reflow."
   "Return the relative font size at DEPTH, including the configured floor."
   (max prettytex-script-minimum (expt prettytex-script-scale depth)))
 
+(defvar prettytex--separate-cases nil
+  "When editing one branch, lay out the branches as distinct display lines.")
+
 (defun prettytex--measured-matrix (rows style fences)
   "Try a short, unruled display matrix with a common mathematical axis."
-  (when (and (<= 2 (length rows) 4) (<= 1 (length (car rows)) 6))
+  (when (and (not (and prettytex--separate-cases (eq style 'cases)))
+             (<= 2 (length rows) 4) (<= 1 (length (car rows)) 6))
     (when (eq prettytex--metric-candidate 'check)
       (setq prettytex--metric-candidate 'found))
     (prettytex-inline--matrix
@@ -1299,6 +1303,7 @@ When AXES is a cons, record which visible lines carry equation numbers."
                 (end (and start (1+ (cl-position-if #'identity rows :from-end t)))))
            (when start
              (when (and axes record)
+               (push (- end start) (cdr axes))
                (let ((axis (/ (1- (length rows)) 2)))
                  (cl-loop for i from start below end do (push (= i axis) (car axes)))))
              (cl-subseq rows start end))))
@@ -1504,7 +1509,9 @@ Leave the original layout alone if an indivisible term cannot fit."
                                          (not (char-displayable-p c)))) text))
       (throw 'unsupported nil))
     (when (cdr (car axes))
-      (put-text-property 0 1 'prettytex-axes (nreverse (car axes)) text))
+      (put-text-property 0 1 'prettytex-axes (nreverse (car axes)) text)
+      (when (and (cddr axes) (cl-some (lambda (h) (> h 1)) (cdr axes)))
+        (put-text-property 0 1 'prettytex-row-heights (nreverse (cdr axes)) text)))
     (when graphical (put-text-property 0 1 'prettytex-grid model text))
     text))
 

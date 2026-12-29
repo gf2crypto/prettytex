@@ -134,6 +134,11 @@ A verified WORD-EDIT cannot split or join runs of punctuation."
     (setq prettytex--algorithm-overlays nil)))
 
 (defun prettytex--clear-equation-numbers ()
+  ;; The original numbered overlay is detached while its row is open.
+  ;; Retire its copied numbers as well, then refit on the next movement.
+  (when (and (prettytex--editing-row-p)
+             (overlay-get (car prettytex--cell-edit) 'prettytex-row-numbered))
+    (prettytex--expose-row))
   (when prettytex--numbered-equations
     (maphash (lambda (ov original)
                (when (overlay-buffer ov)

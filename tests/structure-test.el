@@ -2212,6 +2212,37 @@
         (prettytex--check-files (current-buffer))
         (should-not (prettytex-test-equation-tags))))))
 
+(ert-deftest prettytex-structure-equation-row-edit ()
+  (prettytex-test-project
+    (prettytex-test--write "main.tex"
+      (concat "\\documentclass{article}\n\\begin{document}\nIntro.\n"
+              "\\begin{align}\nx&=\\frac12\\label{x}\\\\\n"
+              "y&=\\beta\\label{y}\\\\\nz&=\\gamma\\label{z}\n"
+              "\\end{align}\n\\end{document}\n"))
+    (prettytex-test--write "main.aux"
+      "\\newlabel{x}{{1}{1}}\n\\newlabel{y}{{2}{1}}\n\\newlabel{z}{{3}{1}}\n")
+    (with-current-buffer (prettytex-test--open "main.tex")
+      (prettytex-latex-appearance-mode 1)
+      (jit-lock-fontify-now)
+      (search-forward "\\beta")
+      (prettytex--move)
+      (should (prettytex--editing-row-p))
+      (let ((left (overlay-get (car prettytex--cell-edit) 'before-string))
+            (right (overlay-get (cadr prettytex--cell-edit) 'before-string)))
+        (should (string-search "(1)" left))
+        (should (string-search "(3)" right))
+        (should-not (string-search "(2)" (concat left right))))
+      (prettytex-test--write "main.aux"
+        "\\newlabel{x}{{11}{1}}\n\\newlabel{y}{{12}{1}}\n\\newlabel{z}{{13}{1}}\n")
+      (prettytex--check-files (current-buffer))
+      (prettytex--move)
+      (should (prettytex--editing-row-p))
+      (should (string-search "(11)" (overlay-get (car prettytex--cell-edit) 'before-string)))
+      (should (string-search "(13)" (overlay-get (cadr prettytex--cell-edit) 'before-string)))
+      (goto-char 1)
+      (prettytex--move)
+      (should (equal (delq nil (prettytex-test-row-tags)) '("(11)" "(12)" "(13)"))))))
+
 (ert-deftest prettytex-display-equation-axes ()
   (prettytex-test-project
     (prettytex-test--write "main.tex"

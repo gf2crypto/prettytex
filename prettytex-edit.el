@@ -127,6 +127,115 @@ The renderer retains its normal grouping rules.  No marker enters the buffer."
   (setq prettytex-edit--active (prettytex-edit--plan beg end))
   (when prettytex-edit--active (prettytex-edit--move)))
 
+(defconst prettytex-edit--row-opener
+  (rx "\\begin{" (group (or "align" "align*" "aligned" "cases")) "}"))
+
+(defun prettytex-edit--row-spec (body tree)
+  "Identify a single supported alignment and its parsed row count."
+  (when (string-match prettytex-edit--row-opener body)
+    (let* ((name (match-string 1 body))
+           (nodes (if (eq (caar tree) 'grid-expression) (nth 2 (car tree)) tree))
+           (node (if (equal name "cases")
+                     (cl-find-if (lambda (item) (and (eq (car item) 'grid)
+                                                     (equal (cadr item) name))) nodes)
+                   (assq 'rows nodes)))
+           (count (length (nth 2 node))))
+      (when (and (> count 1)
+                 (not (cl-some (lambda (item)
+                                 (and (not (eq item node)) (memq (car item) '(rows grid))))
+                               nodes)))
+        (cons name count)))))
+
+(defun prettytex-edit--row-bounds (beg end spec)
+  "Map original source rows to offsets from BEG, before whitespace folding.
+Keep indentation and the row terminator editable.  Require agreement with
+the parsed row count and decline nested environments."
+  (save-excursion
+    (save-match-data
+      (goto-char beg)
+      (let ((case-fold-search nil) (ends (make-hash-table :test #'eql))
+            (close (concat "\\end{" (car spec) "}")) done)
+        (when (search-forward (concat "\\begin{" (car spec) "}") end t)
+          (catch 'ambiguous
+            (while (not done)
+              (when (looking-at "[ \t]*\n") (goto-char (match-end 0)))
+              (let ((start (point)))
+                (unless (re-search-forward
+                         (rx "\\" (or "\\" (seq (or "begin" "end" "substack") "{"))) end t)
+                  (throw 'ambiguous nil))
+                (let* ((boundary (match-beginning 0))
+                       (stop (cond
+                              ((eq (char-before) ?\\)
+                               (when (and (equal (car spec) "cases")
+                                          (looking-at (rx (* blank) "[" (+ digit) (or "pt" "mm") "]")))
+                                 (goto-char (match-end 0)))
+                               (point))
+                              ((progn (goto-char boundary) (looking-at-p (regexp-quote close)))
+                               (setq done t)
+                               (skip-chars-backward " \t\r\n" start)
+                               (point))
+                              (t (throw 'ambiguous nil)))))
+                  (when (< start stop)
+                    (when (save-excursion (goto-char start) (search-forward "\n" stop t))
+                      (throw 'ambiguous nil))
+                    (puthash (- start beg) (- stop beg) ends)))))
+            (when (= (hash-table-count ends) (cdr spec)) ends)))))))
+
+(defun prettytex-edit--row-end (start stop)
+  "Recognize the original terminator or a structural edit in START..STOP."
+  (if (or (not (<= (point-min) start stop (point-max))) (> (- stop start) 4096)) 'changed
+    (save-match-data
+      (save-excursion
+        (goto-char start)
+        (let ((case-fold-search nil))
+          (when (re-search-forward
+                 (rx (or "\n" "%" "\\begin{" "\\end{"
+                         (group "\\\\" (? (* blank) "[" (+ digit) (or "pt" "mm") "]"))))
+                 stop t)
+            (if (and (match-beginning 1) (= (point) stop))
+                (match-string-no-properties 1)
+              'changed)))))))
+
+(defun prettytex-edit--row-prefix (line)
+  "Keep centering and height struts at the start of LINE."
+  (let ((i 0))
+    (while (and (< i (length line))
+                (let ((space (get-text-property i 'display line)))
+                  (and (eq (car-safe space) 'space)
+                       (or (plist-get (cdr space) :align-to)
+                           (equal (plist-get (cdr space) :width) '(0))))))
+      (cl-incf i))
+    (substring line 0 i)))
+
+(defun prettytex-edit--row-parts (text spec index heights)
+  "Split TEXT around logical row INDEX, retaining its neighboring rows.
+HEIGHTS records how many display lines belong to each aligned row.
+Two branches can use a third line solely for the middle of the brace."
+  (let* ((cases (equal (car spec) "cases"))
+         (count (cdr spec))
+         (n (1+ (cl-count ?\n text)))
+         (middle (and cases (= count 2) (= n 3)))
+         (row (cond (heights (apply #'+ (seq-take heights index)))
+                    ((and middle (= index 1)) 2)
+                    (t index)))
+         (height (or (nth index heights) 1)))
+    (when (if heights
+              (and (length= heights count) (= n (apply #'+ heights)))
+            (or middle (= n count)))
+      (let ((start 0))
+        (dotimes (_ row) (setq start (1+ (string-search "\n" text start))))
+        (let* ((end (or (string-search "\n" text start) (length text)))
+               (line (substring text start end))
+               (brace (and cases (string-match "[⎧⎪⎨⎩]" line)))
+               (prefix (if brace (substring line 0 (1+ brace))
+                         (prettytex-edit--row-prefix line)))
+               (above (/ (1- height) 2)))
+          (dotimes (_ (1- height))
+            (setq end (or (string-search "\n" text (1+ end)) (length text))))
+          (when (or (not cases) brace)
+            (cons (concat (substring text 0 start) prefix (make-string above ?\n))
+                  (concat (make-string (- height above 1) ?\n) (substring text end)))))))))
+
 (defun prettytex-edit--cursor-column ()
   "Measure the distance from the formula to point before the idle display."
   (when-let* ((bounds prettytex--current)
@@ -175,8 +284,11 @@ Do not split a composition or change the actual buffer position."
         (overlay-put ov 'after-string (nth 3 entry)))))
   (setq prettytex-edit--exposed nil))
 
+(declare-function prettytex--expose-row "prettytex-core" ())
+
 (defun prettytex-edit--expose (beg end)
   "Make original math in BEG..END visible without changing the selection."
+  (prettytex--expose-row)
   (dolist (ov (overlays-in beg end))
     (when (and (overlay-get ov 'prettytex-math) (overlay-get ov 'display))
       (push (list ov (overlay-get ov 'display)
@@ -206,9 +318,39 @@ Do not split a composition or change the actual buffer position."
                 (push (+ (point) (if (equal raw value) (- index start) 0)) hits))))))
       (when (length= hits 1) (car hits)))))
 
+(defun prettytex-edit--row-click (ov text index)
+  "Return the beginning of a row clicked in OV, including either cover."
+  (when-let* ((spec (overlay-get ov 'prettytex-row-spec))
+              ((not (overlay-get ov 'prettytex-wrapped)))
+              (side (or (overlay-get ov 'prettytex-row-side) 'whole))
+              (start (if (eq side 'whole) (overlay-start ov) (car prettytex--current)))
+              (end (if (eq side 'whole) (overlay-end ov) (cdr prettytex--current)))
+              ((<= (point-min) start end (point-max)))
+              (ends (prettytex-edit--row-bounds start end spec)))
+    (let* ((prefix (overlay-get ov 'before-string))
+           (heights (overlay-get ov 'prettytex-row-heights))
+           (count (cdr spec))
+           (n (or (overlay-get ov 'prettytex-row-count)
+                  (1+ (+ (cl-count ?\n prefix) (cl-count ?\n (overlay-get ov 'display))))))
+           (line (cond ((eq side 'right) (- n 1 (cl-count ?\n text :start index)))
+                       ((eq prefix text) (cl-count ?\n text :end index))
+                       (t (+ (cl-count ?\n prefix) (cl-count ?\n text :end index)))))
+           (row (cond (heights
+                       (cl-loop for h in heights for i from 0
+                                when (< line h) return i else do (cl-decf line h)))
+                      ((= n count) line)
+                      ((and (= count 2) (= n 3) (equal (car spec) "cases"))
+                       (pcase line (0 0) (2 1))))))
+      (when (and row (<= 0 row) (< row count))
+        (let ((offset (nth row (sort (hash-table-keys ends) #'<))))
+          (save-excursion
+            (goto-char (+ start offset))
+            (skip-chars-forward " \t" (+ start (gethash offset ends)))
+            (point)))))))
+
 (declare-function prettytex--move "prettytex-core" ())
 (defun prettytex-edit-click (event)
-  "Start editing a visible argument clicked with EVENT."
+  "Start editing a visible argument or alignment row clicked with EVENT."
   (interactive "e")
   (let* ((pos (event-start event))
          (hit (posn-string pos)))
@@ -216,11 +358,15 @@ Do not split a composition or change the actual buffer position."
     (when (and hit (bound-and-true-p prettytex--adapter))
       (let* ((text (car hit))
              (ov (cl-find-if (lambda (item)
-                               (and (overlay-get item 'prettytex-math)
-                                    (eq text (overlay-get item 'display))))
+                               (or (and (overlay-get item 'prettytex-math)
+                                        (eq text (overlay-get item 'display)))
+                                   (and (overlay-get item 'prettytex-row-spec)
+                                        (eq text (overlay-get item 'before-string)))))
                              (overlays-in (max (point-min) (1- (point)))
                                           (min (point-max) (1+ (point))))))
-             (dest (and ov (prettytex-edit--click-position ov text (cdr hit)))))
+             (dest (and ov (if (overlay-get ov 'prettytex-row-spec)
+                               (prettytex-edit--row-click ov text (cdr hit))
+                             (prettytex-edit--click-position ov text (cdr hit))))))
         (when dest (goto-char dest))
         (prettytex--move)))))
 

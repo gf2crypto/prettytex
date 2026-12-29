@@ -47,9 +47,9 @@ CONFLICT checks for incompatible display properties on BEG through END."
   "End of one local edit awaiting the current command's display pass.")
 (defvar-local prettytex--edit-space nil)
 (defvar-local prettytex--cell-edit nil
-  "While editing a grid, (LEFT RIGHT LENGTH) or cell bounds on markup.
-LEFT and RIGHT cover the source outside the editable cell.  LENGTH
-is the original grid length used by click targets in the display.")
+  "Two covers (LEFT RIGHT LENGTH) or source bounds on grid markup.
+Row edits append the symbol `row' and the original row terminator.
+LENGTH is the original source length used by click targets.")
 (defvar-local prettytex--idle-timer nil)
 (defvar-local prettytex--idle-overlay nil)
 (defvar-local prettytex--pending nil)
@@ -387,15 +387,22 @@ Use the first ascent and last descent, leaving the space between rows alone."
                                (prettytex--strut (+ bottom (- extra above)) nil))))))))
 
 (defun prettytex--equation-source (ov)
-  "Return short multiline source eligible for vertical centering."
+  "Return a short reference string for the vertical extent of OV."
   (when (and (display-graphic-p)
              (overlay-get ov 'prettytex-standalone)
              (not (or (overlay-get ov 'prettytex-table-flow)
                       (overlay-get ov 'prettytex-pseudocode))))
-    (let ((beg (overlay-start ov)) (end (overlay-end ov)))
-      (when (and (<= (point-min) beg end (point-max)) (<= (- end beg) 4096)
-                 (save-excursion (goto-char beg) (search-forward "\n" end t)))
-        (buffer-substring-no-properties beg end)))))
+    (let ((beg (overlay-start ov)) (end (overlay-end ov))
+          (spec (overlay-get ov 'prettytex-row-spec)))
+      (when (and (<= (point-min) beg end (point-max)) (<= (- end beg) 4096))
+        (let ((source (and (save-excursion (goto-char beg) (search-forward "\n" end t))
+                           (buffer-substring-no-properties beg end))))
+          ;; Measured branches share one line.  Reserve enough height to
+          ;; separate them on entry, including the middle of a two-way brace.
+          (if (and (equal (car spec) "cases") (length= (overlay-get ov 'prettytex-lines) 1)
+                   (< (1+ (cl-count ?\n source)) (max 3 (cdr spec))))
+              (mapconcat #'identity (make-list (max 3 (cdr spec)) "M") "\n")
+            source))))))
 
 (defun prettytex--center (ov &optional width)
   "Align OV relative to each window, reusing its original unwrapped display."
@@ -438,7 +445,10 @@ Use the first ascent and last descent, leaving the space between rows alone."
                 (overlay-put ov 'display natural)
                 (overlay-put ov 'before-string (when center (prettytex--formula-space ov size))))))))
       (when source
-        (prettytex--pad-equation ov source)))))
+        (prettytex--pad-equation ov source))
+      (when-let* (((overlay-get ov 'prettytex-row-spec))
+                  (prefix (overlay-get ov 'before-string)))
+        (put-text-property 0 (length prefix) 'keymap prettytex-edit--map prefix)))))
 
 (defun prettytex--refit-numbers (ov text)
   "Keep equation numbers on their axes when TEXT changes row count.
@@ -485,6 +495,8 @@ need not merge relative height attributes on every redisplay."
   "Recalculate glyph positions in OV from TREE after a font change."
   (when-let* ((text (prettytex--render-for-display tree t (overlay-get ov 'prettytex-standalone))))
     (overlay-put ov 'display text)
+    (when (overlay-get ov 'prettytex-row-spec)
+      (overlay-put ov 'prettytex-row-heights (get-text-property 0 'prettytex-row-heights text)))
     (when (overlay-get ov 'prettytex-lines)
       (prettytex--refit-numbers ov text)
       (overlay-put ov 'prettytex-lines (split-string text "\n")))
@@ -494,6 +506,8 @@ need not merge relative height attributes on every redisplay."
 
 (defun prettytex--recenter ()
   "Refresh text alignment and image sizes after a buffer zoom."
+  ;; A row cover contains pixel offsets from the old type size.
+  (prettytex--expose-row)
   (when-let* ((win (get-buffer-window nil t))
               ((eq prettytex-display 'hybrid))
               (resize (prettytex-adapter-resize prettytex--adapter)))
@@ -563,6 +577,10 @@ Unless LOCAL-ONLY, offer unsupported syntax to the preview adapter."
               (overlay-put ov 'prettytex-metric-tree tree))
             (overlay-put ov 'prettytex-source-length (- end beg))
             (overlay-put ov 'prettytex-standalone standalone)
+            (when-let* ((standalone) (spec (prettytex-edit--row-spec body tree)))
+              (overlay-put ov 'prettytex-row-spec spec)
+              (overlay-put ov 'prettytex-row-heights (get-text-property 0 'prettytex-row-heights text))
+              (overlay-put ov 'keymap prettytex-edit--map))
             (when (string-match prettytex--algorithm-opener body)
               (overlay-put ov 'prettytex-pseudocode t)
               (unless (equal (match-string 1 body) "pchstack")
@@ -808,6 +826,62 @@ and other cells intact when a paragraph wraps onto several lines."
                     (prettytex--cell-cover stop end (cdr parts) t)
                     (- end beg)))))))
 
+(defun prettytex--row-source-p ()
+  "Whether the whole source is needed for an operation across rows."
+  (or (use-region-p) (bound-and-true-p isearch-mode)
+      (bound-and-true-p multiple-cursors-mode)))
+
+(defun prettytex--editing-row-p ()
+  (and (consp prettytex--cell-edit) (eq (nth 3 prettytex--cell-edit) 'row)))
+
+(defun prettytex--expose-row ()
+  "Reveal all rows until ordinary movement resumes."
+  (when (prettytex--editing-row-p)
+    (prettytex--clear-edit-space)
+    (setq prettytex--cell-edit 'rows)))
+
+(defun prettytex--reveal-row (ov)
+  "Keep formatted neighbors around a single editable source row in OV."
+  (when-let* ((spec (overlay-get ov 'prettytex-row-spec))
+              ((not (overlay-get ov 'prettytex-wrapped)))
+              (beg (overlay-start ov)) (end (overlay-end ov))
+              ((<= (point-min) beg (point) end (point-max)))
+              (ends (prettytex-edit--row-bounds beg end spec)))
+    ;; Entering the opener first should still let the next movement
+    ;; reveal a row.  The same applies after deactivating a selection.
+    (setq prettytex--cell-edit ends)
+    (when-let* (((not (prettytex--row-source-p)))
+                (offset (prettytex--cell-at ends (- (point) beg)))
+                (stop (+ beg (gethash offset ends))))
+      (when-let* (((equal (car spec) "cases"))
+                  ((length= (overlay-get ov 'prettytex-lines) 1))
+                  (tree (overlay-get ov 'prettytex-metric-tree)))
+        ;; A measured column is one composition, indivisible at a row break.
+        (let ((prettytex--separate-cases t))
+          (prettytex--refit-math ov tree)
+          (prettytex--center ov)))
+      (let* ((index (cl-count-if (lambda (k) (< k offset)) (hash-table-keys ends)))
+             (text (concat (overlay-get ov 'before-string) (overlay-get ov 'display)
+                           (overlay-get ov 'after-string)))
+             (heights (overlay-get ov 'prettytex-row-heights))
+             (parts (prettytex-edit--row-parts text spec index heights))
+             (trailer (prettytex-edit--row-end (+ beg offset) stop)))
+        (if (or (not parts) (eq trailer 'changed)) (setq prettytex--cell-edit nil)
+          (let ((left (prettytex--cell-cover beg (+ beg offset) (car parts) nil))
+                (right (prettytex--cell-cover stop end (cdr parts) t))
+                (count (1+ (cl-count ?\n text))))
+            (dolist (part (list left right))
+              (overlay-put part 'prettytex-row-spec spec)
+              (overlay-put part 'prettytex-row-side (if (eq part left) 'left 'right))
+              (overlay-put part 'prettytex-row-count count)
+              (overlay-put part 'prettytex-row-heights heights)
+              (let ((s (overlay-get part 'before-string)))
+                (put-text-property 0 (length s) 'keymap prettytex-edit--map s)))
+            (when (or (overlay-get ov 'after-string) (overlay-get ov 'prettytex-row-suffixes))
+              (overlay-put left 'prettytex-row-numbered t))
+            (delete-overlay ov)
+            (setq prettytex--cell-edit (list left right (- end beg) 'row trailer))))))))
+
 (defun prettytex--cell-contains-p (start end)
   (and (consp prettytex--cell-edit)
        (<= (overlay-end (car prettytex--cell-edit)) start end
@@ -817,20 +891,25 @@ and other cells intact when a paragraph wraps onto several lines."
                 always (= (- (overlay-end part) (overlay-start part))
                           (overlay-get part 'prettytex-cell-part)))))
 
-(defun prettytex--move-cell ()
-  "Recompute the display on a change of cell, never per keystroke."
-  (unless (or (and (not (use-region-p)) (not (bound-and-true-p isearch-mode))
+(defun prettytex--move-cell (&optional during-jit)
+  "Refresh on a change of cell or row.  Avoid window measurement DURING-JIT."
+  (when (prettytex--row-source-p) (prettytex--expose-row))
+  (unless (or (and (eq prettytex--cell-edit 'rows) (prettytex--row-source-p))
+              (and (not (use-region-p)) (not (bound-and-true-p isearch-mode))
                    (prettytex--cell-contains-p (point) (point)))
               (and (hash-table-p prettytex--cell-edit) prettytex--current
-                   (not (prettytex--cell-at prettytex--cell-edit (- (point) (car prettytex--current))))))
-    (prettytex--clear-cell-edit)
+                   (or (prettytex--row-source-p)
+                       (not (prettytex--cell-at prettytex--cell-edit (- (point) (car prettytex--current)))))))
+    (prettytex--clear-edit-space)
     (when-let* ((bounds prettytex--current)
                 ((<= (point-min) (car bounds) (point)))
                 ((< (point) (cdr bounds)))
                 ((<= (cdr bounds) (point-max)))
                 (fragment (prettytex--matching-fragment (car bounds) (cdr bounds)))
                 (ov (prettytex--show fragment t)))
-      (unless (prettytex--reveal-cell ov) (delete-overlay ov)))))
+      (if (overlay-get ov 'prettytex-row-spec)
+          (if during-jit (prettytex--open-source ov) (prettytex--reveal-source ov))
+        (unless (prettytex--reveal-cell ov) (delete-overlay ov))))))
 
 (defun prettytex--clear-edit-space ()
   "Remove the temporary presentation belonging to the open fragment."
@@ -860,9 +939,10 @@ Measure the local lines on entry, never during typing or JIT fontification."
     (prettytex--reveal-source ov)))
 
 (defun prettytex--open-source (ov)
-  (let ((beg (overlay-start ov)) (end (overlay-end ov)))
-    (delete-overlay ov)
-    (unless prettytex--cell-edit (prettytex-edit--enter beg end))))
+  (unless (prettytex--reveal-row ov)
+    (let ((beg (overlay-start ov)) (end (overlay-end ov)))
+      (delete-overlay ov)
+      (unless prettytex--cell-edit (prettytex-edit--enter beg end)))))
 
 (defun prettytex--reveal-source (ov)
   (if-let* ((lines (prettytex--edit-lines ov)))
@@ -896,6 +976,14 @@ Measure the local lines on entry, never during typing or JIT fontification."
                       (when line-spacing
                         (overlay-put space 'line-spacing
                                      (max 0 (+ delta (- old (height win))))))
+                      ;; An overlay string can supply the last visible
+                      ;; newline.  In a single view compensate on the
+                      ;; editable row itself if the source newline is ignored.
+                      (when (and (prettytex--editing-row-p) (length= heights 1))
+                        (let ((suffix (overlay-get (cadr prettytex--cell-edit) 'before-string))
+                              (missing (- old (height win))))
+                          (when (and (> missing 0) (string-prefix-p "\n" suffix))
+                            (put-text-property 0 1 'line-spacing missing suffix))))
                       ;; A truncated row never displays its newline.  In
                       ;; that case reserve descent at the visible start.
                       (when (and truncate-lines (< (height win) old)
@@ -994,12 +1082,15 @@ DISCARD skips measurement during cleanup or a programmatic edit."
                   (if (and (<= beg cursor) (< cursor finish))
                       (progn
                         (setq prettytex--current (cons beg finish))
-                        (when (and (eq (prettytex-fragment-kind fragment) 'environment)
-                                   (or (string-match-p prettytex--table-opener (prettytex-fragment-body fragment))
-                                       (string-match-p prettytex--algorithm-opener (prettytex-fragment-body fragment))))
+                        (when (let ((body (prettytex-fragment-body fragment)))
+                                (or (and (eq (prettytex-fragment-kind fragment) 'environment)
+                                         (or (string-match-p prettytex--table-opener body)
+                                             (string-match-p prettytex--algorithm-opener body)))
+                                    (and (memq (prettytex-fragment-kind fragment) '(environment display))
+                                         (string-match-p prettytex-edit--row-opener body))))
                           (save-excursion
                             (goto-char cursor)
-                            (prettytex--move-cell)))
+                            (prettytex--move-cell t)))
                         (prettytex--schedule-idle))
                     (prettytex--show fragment))
                   (goto-char finish))))
@@ -1203,8 +1294,14 @@ at most 4096 characters on each side even when the window is stale."
           ;; and let `prettytex--move' check its new bounds on exit.
           (progn
             (when prettytex-edit--active (prettytex-edit--changed beg end))
-            (when (and prettytex--cell-edit (not (prettytex--cell-contains-p beg end)))
-              (prettytex--clear-cell-edit))
+            (when (and prettytex--cell-edit
+                       (or (not (prettytex--cell-contains-p beg end))
+                           (and (prettytex--editing-row-p)
+                                (not (equal (nth 4 prettytex--cell-edit)
+                                            (prettytex-edit--row-end
+                                             (overlay-end (car prettytex--cell-edit))
+                                             (overlay-start (cadr prettytex--cell-edit))))))))
+              (prettytex--clear-edit-space))
             (setq prettytex--current (cons (car old) (+ (cdr old) (- end beg old-length)))))
         (prettytex--clear-edit-space)
         (setq prettytex--current nil)
