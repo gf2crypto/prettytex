@@ -126,5 +126,41 @@ The renderer retains its normal grouping rules.  No marker enters the buffer."
   (setq prettytex-edit--active (prettytex-edit--plan beg end))
   (when prettytex-edit--active (prettytex-edit--move)))
 
+(defun prettytex-edit--cursor-column ()
+  "Measure the distance from the formula to point before the idle display."
+  (when-let* ((bounds prettytex--current)
+              ((display-graphic-p))
+              ((eq (window-buffer) (current-buffer)))
+              ((<= (max (point-min) (line-beginning-position) (window-start))
+                   (car bounds) (point) (1- (cdr bounds)) (line-end-position)))
+              ((<= (- (cdr bounds) (car bounds)) 1024))
+              ((save-excursion
+                 (goto-char (car bounds))
+                 (looking-at-p (rx (or "\\(" (seq "$" (not "$"))))))))
+    (if (= (point) (car bounds)) 0
+      (car (window-text-pixel-size nil (car bounds) (point) t nil nil t)))))
+
+(defun prettytex-edit--anchor (ov column)
+  "Keep the idle cursor at the nearest available glyph to COLUMN.
+Do not split a composition or change the actual buffer position."
+  (when-let* ((column)
+              ((overlay-get ov 'prettytex-math))
+              (text (overlay-get ov 'display))
+              ((and (stringp text) (< 1 (length text) 1025)
+                    (not (string-search "\n" text))
+                    (not (text-property-not-all 0 (length text) 'composition nil text))))
+              (limit (length text)))
+    (let ((lo 0) (hi limit) (left 0) (right nil))
+      (while (> (- hi lo) 1)
+        (let* ((mid (/ (+ lo hi) 2))
+               (width (string-pixel-width (substring text 0 mid))))
+          (if (<= width column)
+              (setq lo mid left width)
+            (setq hi mid right width))))
+      (let ((index (if (and right (< (- right column) (- column left))) hi lo))
+            (copy (copy-sequence text)))
+        (put-text-property index (1+ index) 'cursor (- (point) (overlay-start ov)) copy)
+        (overlay-put ov 'display copy)))))
+
 (provide 'prettytex-edit)
 ;;; prettytex-edit.el ends here

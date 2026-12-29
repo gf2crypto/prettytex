@@ -646,8 +646,10 @@ the display while waiting for that pass or rerendering unchanged math."
                           (invisible-p (point)) prettytex--idle-overlay)))
         (save-excursion
           (save-match-data
-            (when (setq prettytex--idle-overlay (prettytex--idle-display))
-              (prettytex--clear-edit-space))))))))
+            (let ((column (prettytex-edit--cursor-column)))
+              (when (setq prettytex--idle-overlay (prettytex--idle-display))
+                (prettytex-edit--anchor prettytex--idle-overlay column)
+                (prettytex--clear-edit-space)))))))))
 
 (defun prettytex--cancel-idle ()
   (when prettytex--idle-timer
