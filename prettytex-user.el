@@ -26,6 +26,58 @@ Each buffer still needs an explicit grant from `prettytex-trust-build'."
 
 (add-hook 'LaTeX-mode-hook #'prettytex-user--latex-preview-defaults 85)
 
+;; Org already delegates the last TAB to CDLaTeX.  In AUCTeX a
+;; snippet ending in $0 has no active field left at that point.
+(declare-function texmathp "texmathp" ())
+(declare-function TeX-escaped-p "tex" (&optional pos))
+(declare-function TeX-in-comment "tex" ())
+(declare-function TeX-verbatim-p "tex" (&optional pos))
+(defvar texmathp-why)
+
+(defun prettytex-user--math-tab-target ()
+  "Return the position after the next closing group or math delimiter."
+  (save-match-data
+    (save-excursion
+      (skip-chars-forward " \t")
+      (when (and (derived-mode-p 'LaTeX-mode)
+                 (memq (char-after) '(?} ?\\ ?$))
+                 (not (TeX-escaped-p (point)))
+                 (not (TeX-in-comment)) (not (TeX-verbatim-p))
+                 (texmathp))
+        (let ((open (nth 1 (syntax-ppss)))
+              (start (cdr texmathp-why))
+              (close (cdr (assoc (car texmathp-why)
+                                 '(("\\(" . "\\)") ("\\[" . "\\]") ("$" . "$") ("$$" . "$$"))))))
+          (cond ((and open start (> open start) (eq (char-after open) ?{)
+                      (eq (char-after) ?}))
+                 (1+ (point)))
+                ((and close (not (and open start (> open start)))
+                      (looking-at-p (regexp-quote close)))
+                 (+ (point) (length close)))))))))
+
+(defun prettytex-user--math-tab-filter (command)
+  "Leave ordinary indentation, region commands and other TAB bindings alone."
+  (and (not (use-region-p)) (not current-prefix-arg)
+       (prettytex-user--math-tab-target) command))
+
+(defun prettytex-user-math-tab ()
+  "Step past one closing brace or the end of the current formula."
+  (interactive)
+  (when-let* ((target (prettytex-user--math-tab-target)))
+    (goto-char target)))
+
+(define-minor-mode prettytex-user-math-tab-mode
+  "Use the indentation fallback of TAB to leave a completed LaTeX group.
+YASnippet expansion and field navigation keep their own bindings."
+  :lighter nil
+  :keymap (let ((map (make-sparse-keymap)))
+            (define-key map [remap indent-for-tab-command]
+                        '(menu-item "" prettytex-user-math-tab
+                                    :filter prettytex-user--math-tab-filter))
+            map))
+
+(add-hook 'LaTeX-mode-hook #'prettytex-user-math-tab-mode)
+
 (defvar prettytex-org-preview-template-function)
 (declare-function prettytex-org--queue-preamble "prettytex-org-auto" ())
 
