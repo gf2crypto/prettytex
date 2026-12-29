@@ -324,7 +324,10 @@
       (switch-to-buffer (current-buffer))
       (prettytex-select-font-preset 'latex)
       (redisplay t)
-      (let* ((a (string-search "1000" prettytex-test-table))
+      ;; Pixel searches can outlast the idle delay in a scripted run.
+      ;; Test both clicks during the same continuous edit.
+      (let* ((prettytex-idle-delay nil)
+             (a (string-search "1000" prettytex-test-table))
              (b (string-search "0111" prettytex-test-table))
              (before (prettytex-test-stable-y (- (point-max) 4)))
              (hit (prettytex-test-cell-hit a)))

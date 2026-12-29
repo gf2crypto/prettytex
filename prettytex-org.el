@@ -80,22 +80,35 @@
                        'display 'inline)
            (and (<= (length value) 4100) (substring-no-properties value n (- n))))))))))
 
+(defvar-local prettytex-org--paragraph-start nil
+  "One verified paragraph start that cannot be inside earlier math.")
+
+(defvar-local prettytex-org--paragraph-tick nil)
+
 (defun prettytex-org--rewind ()
   "Find a fragment spanning the beginning of a JIT region."
-  (let* ((item (save-excursion
-                 (when (looking-at-p (rx (* blank) (or "\\]" "$$") (* blank) eol))
-                   (forward-line -1))
-                 (org-element-context)))
-         (beg (pcase (org-element-type item)
-                ('latex-environment (org-element-property :post-affiliated item))
-                ('latex-fragment (org-element-property :begin item)))))
-    (when (and beg (<= (point-min) beg) (<= beg (point)))
-      (goto-char beg)
-      (when (and (eq (org-element-type item) 'latex-environment)
-                 (not (bobp)))
-        (forward-line -1)
-        (unless (looking-at-p (rx (* blank) (or "\\[" "$$") (* blank) eol))
-          (goto-char beg))))))
+  (unless (and (eq (point) prettytex-org--paragraph-start)
+               (eq (buffer-chars-modified-tick) prettytex-org--paragraph-tick)
+               (not (buffer-narrowed-p)))
+    (let* ((item (save-excursion
+                   (when (looking-at-p (rx (* blank) (or "\\]" "$$") (* blank) eol))
+                     (forward-line -1))
+                   (org-element-context)))
+           (beg (pcase (org-element-type item)
+                  ('latex-environment (org-element-property :post-affiliated item))
+                  ('latex-fragment (org-element-property :begin item)))))
+      (setq prettytex-org--paragraph-start
+            (and (eq (org-element-type item) 'paragraph)
+                 (eq (point) (org-element-property :contents-begin item))
+                 (not (buffer-narrowed-p)) (point))
+            prettytex-org--paragraph-tick (buffer-chars-modified-tick))
+      (when (and beg (<= (point-min) beg) (<= beg (point)))
+        (goto-char beg)
+        (when (and (eq (org-element-type item) 'latex-environment)
+                   (not (bobp)))
+          (forward-line -1)
+          (unless (looking-at-p (rx (* blank) (or "\\[" "$$") (* blank) eol))
+            (goto-char beg)))))))
 
 (defun prettytex-org--unfold-block (beg end hide &optional spec)
   "Invalidate skipped math in an Org block revealed between BEG and END.
@@ -199,29 +212,57 @@ turn the intervening prose into verbatim text before Org fontifies LaTeX."
                  font-lock-keywords)))
     (apply fontify args)))
 
-(defvar-local prettytex-org--word-edit nil)
+(defvar-local prettytex-org--word-edit nil
+  "Kind of local edit, either prose, math or nil for a possible syntax change.")
+
+(defun prettytex-org--letters-p (beg end)
+  (and (<= (- end beg) 512)
+       (progn (goto-char beg)
+              (skip-chars-forward "[:alpha:] \t" end)
+              (= (point) end))))
+
+(defun prettytex-org--local-edit (beg end)
+  "Classify edits with an unchanged letter to the left of BEG."
+  (when (prettytex-org--letters-p beg end)
+    (goto-char beg)
+    (let ((limit (max (point-min) (- beg 512))))
+      (skip-chars-backward " \t" limit)
+      (when (< (skip-chars-backward "[:alpha:]" limit) 0)
+        (cond
+         ;; An open formula needs checking on exit.  Avoid extending
+         ;; a control word or an environment name.
+         ((and prettytex--current (< (car prettytex--current) beg)
+               (< end (cdr prettytex--current)) (> (point) limit)
+               (memq (char-before) '(?$ ?\( ?+ ?- ?= ?\s ?\t)))
+          'math)
+         ;; Preserve the boundary before the first markup on this line.
+         ((and (progn (skip-chars-backward "[:alpha:] \t" limit) (bolp))
+               (progn (goto-char end)
+                      (skip-chars-forward "[:alpha:]" (min (point-max) (+ end 512)))
+                      (memq (char-after) '(?\s ?\t))))
+          'prose))))))
 
 (defun prettytex-org--before-change (beg end)
-  "Recognize edits within a plain word before any Org markup.
-Only letters may change.  Keep an initial letter and the trailing
-space intact, so a link, keyword or inline source cannot be formed."
+  (unless (eq (buffer-chars-modified-tick) prettytex-org--paragraph-tick)
+    (setq prettytex-org--paragraph-start nil))
+  (setq prettytex-org--word-edit (save-excursion (prettytex-org--local-edit beg end))))
+
+(defun prettytex-org--after-change (beg end _old-length)
+  "Retain only a previously verified start on the same line."
   (save-excursion
-    (goto-char beg)
-    (setq prettytex-org--word-edit
-          (and (not (bobp))
-               (< (skip-chars-backward "[:alpha:]" (1- beg)) 0)
-               (progn (skip-chars-backward "[:alpha:] \t" (max (point-min) (- beg 512)))
-                      (bolp))
-               (progn (goto-char beg)
-                      (skip-chars-forward "[:alpha:]" (min (point-max) (+ beg 512)))
-                      (and (>= (point) end) (memq (char-after) '(?\s ?\t))))))))
+    (unless (and prettytex-org--word-edit (prettytex-org--letters-p beg end))
+      (setq prettytex-org--word-edit nil))
+    (if (and prettytex-org--word-edit prettytex-org--paragraph-start
+             (not (buffer-narrowed-p))
+             (= prettytex-org--paragraph-start (line-beginning-position)))
+        (setq prettytex-org--paragraph-tick (buffer-chars-modified-tick))
+      (setq prettytex-org--paragraph-start nil))))
 
 (defun prettytex-org--change-region (_from _to beg end)
-  "Keep neighboring displays only if both versions are plain words."
-  (when (and prettytex-org--word-edit (<= (- end beg) 512))
-    (goto-char beg)
-    (skip-chars-forward "[:alpha:]" end)
-    (when (= (point) end) 'local)))
+  "Keep neighboring displays during plain prose edits."
+  (when (and (eq prettytex-org--word-edit 'prose)
+             (prettytex-org--letters-p beg end))
+    'local))
 
 (defconst prettytex-org--adapter
   (make-prettytex-adapter
@@ -243,6 +284,9 @@ space intact, so a link, keyword or inline source cannot be formed."
   (remove-hook 'org-cycle-hook #'prettytex-org--cycle t)
   (remove-hook 'prettytex--inline-shown-hook #'prettytex-org--table-math t)
   (remove-hook 'before-change-functions #'prettytex-org--before-change t)
+  (remove-hook 'after-change-functions #'prettytex-org--after-change t)
+  (setq prettytex-org--word-edit nil prettytex-org--paragraph-start nil
+        prettytex-org--paragraph-tick nil)
   (remove-hook 'before-change-functions #'prettytex-org--preview-invalidate t)
   (remove-hook 'after-change-functions #'prettytex-org--preview-invalidate t)
   (remove-hook 'change-major-mode-hook #'prettytex-org--disable t)
@@ -269,6 +313,7 @@ space intact, so a link, keyword or inline source cannot be formed."
     (add-function :around (local 'font-lock-fontify-region-function)
                   #'prettytex-org--font-lock)
     (add-hook 'before-change-functions #'prettytex-org--before-change nil t)
+    (add-hook 'after-change-functions #'prettytex-org--after-change -5 t)
     (add-hook 'before-change-functions #'prettytex-org--preview-invalidate nil t)
     (add-hook 'after-change-functions #'prettytex-org--preview-invalidate nil t)
     (add-hook 'org-cycle-hook #'prettytex-org--cycle nil t)

@@ -414,9 +414,10 @@ in different orders.  Reuse both hits and gaps in the scanned span."
 An unchanged letter keeps the line nonempty.  A preceding command
 might introduce verbatim text with an arbitrary delimiter."
   (goto-char beg)
+  (skip-chars-backward " \t")
   (and (not (bolp)) (eq (char-syntax (char-before)) ?w)
-       (not (save-excursion (search-backward "\\" (line-beginning-position) t)))
-       (progn (skip-chars-forward "[:alpha:] \t" end) (= (point) end))))
+       (not (search-backward "\\" (line-beginning-position) t))
+       (progn (goto-char beg) (skip-chars-forward "[:alpha:] \t" end) (= (point) end))))
 
 (defun prettytex-latex--before-change (beg end)
   (save-excursion

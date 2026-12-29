@@ -360,11 +360,17 @@
 (defun prettytex-org--appearance-change (beg end _len)
   (save-excursion
     (goto-char beg)
-    (let ((from (line-beginning-position (if (memq 'prose prettytex-org-appearance-features) 0 1))))
+    (let* ((local (and (bound-and-true-p prettytex-org-mode)
+                       (bound-and-true-p prettytex-org--word-edit)))
+           (from (line-beginning-position
+                  (if (and (not local) (memq 'prose prettytex-org-appearance-features)) 0 1))))
       (goto-char end)
       (let* ((block (and (memq 'blocks prettytex-org-appearance-features)
                          (org-element-lineage (org-element-at-point) 'special-block t)))
+             ;; Fontification already includes the newline.  Marking
+             ;; it separately can trigger another JIT pass at redisplay.
              (to (or (and block (org-element-property :end block))
+                     (and local (line-end-position))
                      (min (point-max) (1+ (line-end-position))))))
         ;; JIT replaces the surrounding lines together.  Until then keep
         ;; their height and the block border, but never hide inserted text.
