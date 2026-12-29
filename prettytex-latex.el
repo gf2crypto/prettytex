@@ -52,6 +52,7 @@
   "Matched environment boundaries in buffer order.")
 (defvar-local prettytex-latex--structure-changed nil)
 (defvar-local prettytex-latex--delimiter-changed nil)
+(defvar-local prettytex-latex--word-edit nil)
 
 (defun prettytex-latex--skip-space ()
   "Skip whitespace and TeX comments between declaration arguments."
@@ -408,10 +409,20 @@ in different orders.  Reuse both hits and gaps in the scanned span."
   (or (eq (char-before) ?\\)
       (re-search-forward (rx (any "$%\\\n")) end t)))
 
+(defun prettytex-latex--word-edit-p (beg end)
+  "Recognize letters and spaces following a word on a simple line.
+An unchanged letter keeps the line nonempty.  A preceding command
+might introduce verbatim text with an arbitrary delimiter."
+  (goto-char beg)
+  (and (not (bolp)) (eq (char-syntax (char-before)) ?w)
+       (not (save-excursion (search-backward "\\" (line-beginning-position) t)))
+       (progn (skip-chars-forward "[:alpha:] \t" end) (= (point) end))))
+
 (defun prettytex-latex--before-change (beg end)
   (save-excursion
     (save-match-data
-      (setq prettytex-latex--delimiter-changed (prettytex-latex--delimiter-edit-p beg end)
+      (setq prettytex-latex--word-edit (prettytex-latex--word-edit-p beg end)
+            prettytex-latex--delimiter-changed (prettytex-latex--delimiter-edit-p beg end)
             prettytex-latex--structure-changed
             (prettytex-latex--structural-edit-p
              (progn (goto-char beg) (line-beginning-position))
@@ -456,8 +467,9 @@ The core defers math repair for that formula until point leaves it."
 (defun prettytex-latex--change-region (from to beg end)
   "Repair delimiter pairing across lines, including a deleted closing marker."
   (let ((structural prettytex-latex--structure-changed))
-    (when (or structural prettytex-latex--delimiter-changed
-              (prettytex-latex--delimiter-edit-p beg end))
+    (cond
+     ((or structural prettytex-latex--delimiter-changed
+          (prettytex-latex--delimiter-edit-p beg end))
       ;; Ordinary environment edits change pairing, but math cannot
       ;; cross a paragraph.  Protected regions can extend to EOF.
       (cons (if (eq structural 'preamble)
@@ -466,7 +478,9 @@ The core defers math repair for that formula until point leaves it."
               (prettytex-latex--start))
             (if (and structural (not (eq structural 'environment))) (point-max)
               (goto-char to)
-              (prettytex-latex--finish))))))
+              (prettytex-latex--finish))))
+     ((and prettytex-latex--word-edit (prettytex-latex--word-edit-p beg end))
+      'local))))
 
 (defun prettytex-latex--conflict (beg end)
   "Keep folds, preview-latex and composed symbols in control of their text."

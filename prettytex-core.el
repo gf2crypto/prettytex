@@ -26,7 +26,8 @@ a preview whose syntax was invalidated by an edit in its vicinity.
 CLEAR accepts an optional flag to retain unchanged drawings.  MOVE and
 RESIZE maintain previews.  RESCAN queues a new notation scan after a
 change to registered rules.  CHANGE-REGION receives
-line bounds and edit bounds and can return wider syntax boundaries.
+line bounds and edit bounds and can return wider syntax boundaries
+or 'local when only displays touching the edit can be affected.
 CONFLICT checks for incompatible display properties on BEG through END."
   regexp rewind fragment offer preview-property clear move resize rescan
   change-region conflict discard)
@@ -962,7 +963,11 @@ For a spanning cell, enter the first column of its span."
            (range (and extend (save-excursion
                                 (save-match-data (funcall extend from to beg end)))))
            affected)
-      (when range (setq from (car range) to (cdr range)))
+      (cond ((eq range 'local)
+             ;; Include both edges of a deletion.  Do not clear any
+             ;; pending validation left by a previous delimiter edit.
+             (setq from (max from (1- beg)) to (min to (1+ end)) range nil))
+            (range (setq from (car range) to (cdr range))))
       ;; Removing only the intersecting part can split a display overlay
       ;; when a delimiter occupies a separate line.
       (let ((preview (prettytex-adapter-preview-property prettytex--adapter))

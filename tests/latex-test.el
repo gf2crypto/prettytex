@@ -28,6 +28,28 @@
   "Return the current window Y coordinate of POS."
   (cdr (posn-x-y (posn-at-point pos))))
 
+(ert-deftest prettytex-latex-scan-word-edit ()
+  (prettytex-test-latex "Text here $a$ and $b$.\n"
+    (search-forward "Text")
+    (let ((first (cdr (get-char-property-and-overlay 12 'prettytex-math))))
+      (should first)
+      (dotimes (_ 10)
+        (insert " ещё")
+        (should-not (overlay-get first 'prettytex-recheck))
+        (delete-char -4)
+        (should-not (overlay-get first 'prettytex-recheck)))
+      (insert "%")
+      (should (overlay-get first 'prettytex-recheck))
+      (delete-char -1)
+      (insert "more")
+      (should (overlay-get first 'prettytex-recheck))
+      (jit-lock-fontify-now)
+      (should (overlay-buffer first))
+      (should-not (overlay-get first 'prettytex-recheck))
+      (goto-char (+ (overlay-start first) 2))
+      (insert "c")
+      (should-not (overlay-buffer first)))))
+
 (ert-deftest prettytex-stable-edit-window ()
   (skip-unless (and (display-graphic-p) (locate-library "tex")))
   (require 'tex)
