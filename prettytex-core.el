@@ -41,6 +41,10 @@ CONFLICT checks for incompatible display properties on BEG through END."
 (defvar-local prettytex-display 'pretty)
 (defvar-local prettytex--cache nil)
 (defvar-local prettytex--current nil)
+(defvar-local prettytex--rows-seen nil
+  "Non-nil once a row layout has been installed since the last refresh.")
+(defvar-local prettytex--prose-end nil
+  "End of one local edit awaiting the current command's display pass.")
 (defvar-local prettytex--edit-space nil)
 (defvar-local prettytex--cell-edit nil
   "While editing a grid, (LEFT RIGHT LENGTH) or cell bounds on markup.
@@ -254,6 +258,35 @@ alignment rows, paragraph math and indivisible terms alone."
 (defun prettytex--formula-space (ov width)
   (prettytex--center-space (+ (/ width 2) (or (overlay-get ov 'prettytex-shift) 0))))
 
+(defconst prettytex--math-base-face (list (list :font (font-spec)) 'default)
+  "Use the remapped default attributes without a concrete source font.
+Changing slant or size on a realized font makes Emacs copy its font
+specification for each run on every redisplay.  An empty specification
+lets glyph faces select fonts from the current attributes instead.")
+
+(defun prettytex--row-faces (text)
+  "Prepare ordinary glyphs on a newly assembled row string for redisplay.
+An overlay's before-string does not inherit its base face.  Supply the
+same empty font specification as for inline math on the individual runs.
+Keep measured compositions, explicit fonts and equation tags intact."
+  (let ((i 0) (end (length text)) (faces (make-hash-table :test #'equal)))
+    (while (< i end)
+      (let* ((next (next-single-property-change i 'face text end))
+             (face (get-text-property i 'face text))
+             (name (pcase face
+                     (`((:height ,_) ,base) base)
+                     (`((:height ,_) prettytex-script-face ,base) base))))
+        (when (and (memq name '(prettytex-variable-face prettytex-operator-face
+                                prettytex-number-face prettytex-symbol-face))
+                   (not (text-property-not-all i next 'composition nil text)))
+          (put-text-property i next 'face
+                             (or (gethash face faces)
+                                 (puthash face (append face (list (car prettytex--math-base-face)))
+                                          faces))
+                             text))
+        (setq i next))))
+  text)
+
 (defun prettytex--layout-rows (ov lines center measure limit &optional flow)
   "Align LINES in pixels, keeping OV a single editing target."
   (let* ((grid (and lines (get-text-property 0 'prettytex-grid (car lines))))
@@ -312,9 +345,12 @@ alignment rows, paragraph math and indivisible terms alone."
             (push (propertize " " 'face 'default 'display (list 'space :width (list (car cell)))) parts)))
           (push (cdr cell) parts))))
     (overlay-put ov 'display (pop parts))
-    (overlay-put ov 'before-string
-                 (apply #'concat (car (overlay-get ov 'prettytex-breaks))
-                        (nreverse parts)))))
+    (let ((prefix (apply #'concat (car (overlay-get ov 'prettytex-breaks)) (nreverse parts))))
+      (when (string-search "\n" prefix)
+        (with-current-buffer (overlay-buffer ov) (setq prettytex--rows-seen t))
+        (unless (or table (overlay-get ov 'prettytex-pseudocode))
+          (prettytex--row-faces prefix)))
+      (overlay-put ov 'before-string prefix))))
 
 (defun prettytex--strut (height above)
   "Reserve HEIGHT pixels above or below the baseline without adding width."
@@ -499,12 +535,6 @@ need not merge relative height attributes on every redisplay."
   (when-let* (((eq prettytex-display 'hybrid))
               (offer (prettytex-adapter-offer prettytex--adapter)))
     (funcall offer fragment)))
-
-(defconst prettytex--math-base-face (list (list :font (font-spec)) 'default)
-  "Use the remapped default attributes without a concrete source font.
-Changing slant or size on a realized font makes Emacs copy its font
-specification for each run on every redisplay.  An empty specification
-lets glyph faces select fonts from the current attributes instead.")
 
 (defun prettytex--show (fragment &optional local-only)
   "Return the math overlay for FRAGMENT, leaving foreign overlays alone.
@@ -1080,15 +1110,17 @@ For a spanning cell, enter the first column of its span."
       (prettytex--move))))
 
 (defun prettytex--invalidate-edit (beg end)
-  "Invalidate changed source in BEG..END, retaining neighboring displays."
+  "Invalidate changed source in BEG..END, retaining neighboring displays.
+Return non-nil for a local edit that touched no math or preview."
   (save-excursion
     (let* ((from (save-excursion (goto-char beg) (line-beginning-position)))
            (to (save-excursion (goto-char end) (line-end-position)))
            (extend (prettytex-adapter-change-region prettytex--adapter))
            (range (and extend (save-excursion
                                 (save-match-data (funcall extend from to beg end)))))
+           (local (eq range 'local))
            affected)
-      (cond ((eq range 'local)
+      (cond (local
              ;; Include both edges of a deletion.  Do not clear any
              ;; pending validation left by a previous delimiter edit.
              (setq from (max from (1- beg)) to (min to (1+ end)) range nil))
@@ -1117,9 +1149,50 @@ For a spanning cell, enter the first column of its span."
       ;; A delayed jit-lock-force-redisplay can mark the line fontified
       ;; without running our matcher.  Keep the invalidated range until
       ;; math has had a chance to run, even if ordinary font lock skips it.
-      (when (or affected range) (prettytex--queue-region from to)))))
+      (when (or affected range) (prettytex--queue-region from to))
+      (and local (not affected)))))
+
+(defun prettytex--can-fontify-edit-p ()
+  "Whether the selected buffer should run JIT before redisplay."
+  (and jit-lock-mode (not jit-lock-defer-time) (not memory-full)
+       (memq this-command '(self-insert-command org-self-insert-command
+                            delete-backward-char backward-delete-char-untabify delete-char))
+       (not (or (bound-and-true-p multiple-cursors-mode) (use-region-p)
+                (bound-and-true-p isearch-mode)))
+       (eq (current-buffer) (window-buffer)) (display-graphic-p)))
+
+(defun prettytex--displayed-rows-p (ov)
+  "Whether OV still shows multiple rows in the accessible buffer."
+  (and (or (cdr (overlay-get ov 'prettytex-lines)) (overlay-get ov 'prettytex-wrapped))
+       (overlay-get ov 'before-string)
+       (<= (point-min) (overlay-start ov))
+       (not (invisible-p (overlay-start ov)))))
+
+(defun prettytex--fontify-near-rows ()
+  "Finish a small prose edit before drawing nearby multiline math.
+Use the previous window bounds without forcing a redisplay.  Inspect
+at most 4096 characters on each side even when the window is stale."
+  (when-let* ((end prettytex--prose-end))
+    (setq prettytex--prose-end nil)
+    (when-let* (((= end (point)))
+                ((not prettytex--current))
+                ((prettytex--can-fontify-edit-p))
+                (stop (window-end))
+                ((<= (window-start) end stop))
+                (line (line-beginning-position))
+                ((<= (- end line) 1024))
+                (from (max line (- end 2)))
+                (to (min (line-end-position) (1+ end)))
+                ((text-property-any from to 'fontified nil))
+                ((not (text-property-not-all line from 'fontified t)))
+                ((cl-some #'prettytex--displayed-rows-p
+                          (overlays-in (max (point-min) (window-start) (- end 4096))
+                                       (min (point-max) stop (+ end 4096)))))
+                ((not (input-pending-p))))
+      (jit-lock-fontify-now line to))))
 
 (defun prettytex--change (beg end old-length)
+  (setq prettytex--prose-end nil)
   (when (memq prettytex-display '(pretty hybrid))
     (when prettytex-edit--exposed (prettytex-edit--restore))
     ;; Programmatic edits need not go through the command loop.
@@ -1145,7 +1218,9 @@ For a spanning cell, enter the first column of its span."
             (when (< a b)
               (jit-lock-refontify a b)
               (prettytex--queue-region a b))))
-        (prettytex--invalidate-edit beg end)))))
+        (when (and (prettytex--invalidate-edit beg end) prettytex--rows-seen
+                   (= (+ old-length (- end beg)) 1))
+          (setq prettytex--prose-end end))))))
 
 (defun prettytex--clear (&optional keep-previews)
   (prettytex-edit--restore)
@@ -1159,7 +1234,7 @@ For a spanning cell, enter the first column of its span."
   (setq prettytex--scroll-timer nil)
   (when prettytex--resume-timer (cancel-timer prettytex--resume-timer))
   (setq prettytex--pending nil prettytex--pending-tail nil prettytex--resume-timer nil)
-  (setq prettytex--current nil)
+  (setq prettytex--current nil prettytex--prose-end nil prettytex--rows-seen nil)
   (when prettytex--flow-overlays (clrhash prettytex--flow-overlays))
   (save-restriction
     (widen)
@@ -1305,6 +1380,7 @@ functions, including advice pending on an unloaded AUCTeX library."
     (remove-hook 'prettytex--profile-changed-hook #'prettytex--reset-notation t)
     (remove-hook 'pre-command-hook #'prettytex--resume-editing t)
     (remove-hook 'post-command-hook #'prettytex--move t)
+    (remove-hook 'post-command-hook #'prettytex--fontify-near-rows t)
     (remove-hook 'after-change-functions #'prettytex--change t)
     (remove-hook 'change-major-mode-hook #'prettytex-core-stop t)
     (remove-hook 'kill-buffer-hook #'prettytex-core-stop t)
@@ -1336,6 +1412,7 @@ functions, including advice pending on an unloaded AUCTeX library."
   (add-hook 'prettytex--profile-changed-hook #'prettytex--reset-notation nil t)
   (add-hook 'pre-command-hook #'prettytex--resume-editing -90 t)
   (add-hook 'post-command-hook #'prettytex--move nil t)
+  (add-hook 'post-command-hook #'prettytex--fontify-near-rows 96 t)
   (add-hook 'after-change-functions #'prettytex--change nil t)
   (add-hook 'change-major-mode-hook #'prettytex-core-stop nil t)
   (add-hook 'kill-buffer-hook #'prettytex-core-stop nil t)

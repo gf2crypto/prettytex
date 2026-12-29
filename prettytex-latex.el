@@ -455,12 +455,7 @@ an open inline formula we can start after its known delimiter."
 Leave pending input, deferred fontification and larger changes to Emacs."
   (when (and prettytex-edit--active prettytex-latex--word-edit
              (not prettytex-latex--structure-changed)
-             jit-lock-mode (not jit-lock-defer-time) (not memory-full)
-             (not (or (bound-and-true-p multiple-cursors-mode) (use-region-p)
-                      (bound-and-true-p isearch-mode)))
-             (eq (current-buffer) (window-buffer)) (display-graphic-p)
-             (memq this-command '(self-insert-command delete-backward-char
-                                  backward-delete-char-untabify delete-char)))
+             (prettytex--can-fontify-edit-p))
     (let ((pos (if (eq this-command 'self-insert-command) (1- (point)) (point)))
           (line (line-beginning-position)))
       (when (and (< line pos (point-max)) (<= (- pos line) 1024)
