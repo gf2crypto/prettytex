@@ -409,6 +409,27 @@ in different orders.  Reuse both hits and gaps in the scanned span."
   (or (eq (char-before) ?\\)
       (re-search-forward (rx (any "$%\\\n")) end t)))
 
+(defun prettytex-latex--argument-edit-p (beg end)
+  "Recognize a plain character edit inside an exposed braced argument.
+Check both the old and new text via `prettytex-latex--word-edit-p'.
+The opening punctuation keeps the line nonempty, even at the
+first digit of an exponent.  Commands inside the group need the
+usual checks, but a command before it cannot consume these digits."
+  (when-let* ((state prettytex-edit--active)
+              ((<= (- end beg) 1))
+              ((prettytex-edit--inside state beg end))
+              (left (overlay-end (prettytex-edit--state-left state)))
+              (right (overlay-start (prettytex-edit--state-right state))))
+    (and (<= (point-min) left) (< left beg) (< end right) (<= right (point-max))
+         (<= (- right left) 1024)
+         (eq (char-before right) ?})
+         (save-excursion
+           (goto-char left)
+           (skip-chars-forward "_^ \t" beg)
+           (and (< (point) beg) (eq (char-after) ?{)
+                (not (save-match-data (search-forward "\\" right t)))
+                (progn (goto-char beg) (skip-chars-forward "[:alnum:]" end) (= (point) end)))))))
+
 (defun prettytex-latex--word-edit-p (beg end)
   "Recognize letters and spaces following a word on a simple line.
 An unchanged letter keeps the line nonempty.  A preceding command
@@ -416,17 +437,41 @@ might introduce verbatim text with an arbitrary delimiter.  Inside
 an open inline formula we can start after its known delimiter."
   (goto-char beg)
   (skip-chars-backward " \t")
-  (and (not (bolp)) (eq (char-syntax (char-before)) ?w)
-       ;; A local syntax table can treat hyphens as word constituents.
-       (not (eq (char-before) ?-))
-       (let ((start (line-beginning-position))
-             (open (car prettytex--current)))
-         (when (and open (<= start open) (< (1+ open) (point) (cdr prettytex--current)))
-           (cond ((eq (char-after open) ?$) (setq start (1+ open)))
-                 ((and (eq (char-after open) ?\\) (eq (char-after (1+ open)) ?\())
-                  (setq start (+ open 2)))))
-         (not (search-backward "\\" start t)))
-       (progn (goto-char beg) (skip-chars-forward "[:alpha:] \t" end) (= (point) end))))
+  (or (prettytex-latex--argument-edit-p beg end)
+      (and (not (bolp)) (eq (char-syntax (char-before)) ?w)
+           ;; A local syntax table can treat hyphens as word constituents.
+           (not (eq (char-before) ?-))
+           (let ((start (line-beginning-position))
+                 (open (car prettytex--current)))
+             (when (and open (<= start open) (< (1+ open) (point) (cdr prettytex--current)))
+               (cond ((eq (char-after open) ?$) (setq start (1+ open)))
+                     ((and (eq (char-after open) ?\\) (eq (char-after (1+ open)) ?\())
+                      (setq start (+ open 2)))))
+             (not (search-backward "\\" start t)))
+           (progn (goto-char beg) (skip-chars-forward "[:alpha:] \t" end) (= (point) end)))))
+
+(defun prettytex-latex--fontify-argument ()
+  "Let JIT finish a single changed character before drawing the window.
+Leave pending input, deferred fontification and larger changes to Emacs."
+  (when (and prettytex-edit--active prettytex-latex--word-edit
+             (not prettytex-latex--structure-changed)
+             jit-lock-mode (not jit-lock-defer-time) (not memory-full)
+             (not (or (bound-and-true-p multiple-cursors-mode) (use-region-p)
+                      (bound-and-true-p isearch-mode)))
+             (eq (current-buffer) (window-buffer)) (display-graphic-p)
+             (memq this-command '(self-insert-command delete-backward-char
+                                  backward-delete-char-untabify delete-char)))
+    (let ((pos (if (eq this-command 'self-insert-command) (1- (point)) (point)))
+          (line (line-beginning-position)))
+      (when (and (< line pos (point-max)) (<= (- pos line) 1024)
+                 (not (get-text-property pos 'fontified))
+                 (eq (get-text-property (1+ pos) 'fontified) t)
+                 (not (text-property-not-all line pos 'fontified t))
+                 (prettytex-latex--argument-edit-p pos (point))
+                 (not (input-pending-p)))
+        ;; JIT skips the clean prefix.  Including it in the request lets
+        ;; Font Lock extend back to BOL without scheduling another redraw.
+        (jit-lock-fontify-now line (1+ pos))))))
 
 (defun prettytex-latex--before-change (beg end)
   (save-excursion
@@ -659,6 +704,7 @@ Keep the original report on an unfamiliar format or a source mismatch."
   (remove-hook 'prettytex--before-refresh-hook #'prettytex-latex--reset-scan t)
   (remove-hook 'before-change-functions #'prettytex-latex--before-change t)
   (remove-hook 'after-change-functions #'prettytex-latex--after-change t)
+  (remove-hook 'post-command-hook #'prettytex-latex--fontify-argument t)
   (remove-hook 'change-major-mode-hook #'prettytex-latex--disable t)
   (prettytex-core-stop)
   (prettytex--preview-disable)
@@ -692,6 +738,7 @@ Use `prettytex-set-display' to switch between Pretty, Hybrid and Source."
     (add-hook 'prettytex--before-refresh-hook #'prettytex-latex--reset-scan nil t)
     (add-hook 'before-change-functions #'prettytex-latex--before-change nil t)
     (add-hook 'after-change-functions #'prettytex-latex--after-change -5 t)
+    (add-hook 'post-command-hook #'prettytex-latex--fontify-argument 96 t)
     (add-hook 'change-major-mode-hook #'prettytex-latex--disable nil t)
     (condition-case err
         (progn
