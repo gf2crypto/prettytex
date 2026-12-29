@@ -725,28 +725,24 @@ and other cells intact when a paragraph wraps onto several lines."
 (defun prettytex--clear-edit-space ()
   "Remove the temporary presentation belonging to the open fragment."
   (prettytex--clear-cell-edit)
-  (when prettytex--edit-space
-    (delete-overlay prettytex--edit-space)
-    (setq prettytex--edit-space nil)))
+  (mapc #'delete-overlay prettytex--edit-space)
+  (setq prettytex--edit-space nil))
 
 (defun prettytex--edit-lines (ov)
   "Return the local range to measure for OV, ending on its last newline."
   (let ((beg (overlay-start ov)) (end (overlay-end ov)))
     (when (and (display-graphic-p)
                (eq (current-buffer) (window-buffer))
-               (<= (point-min) (window-start) beg end (point-max))
-               (<= end (or (window-end) 0)) (<= (- end beg) 4096))
+               (<= (point-min) beg end (point-max)) (<= (- end beg) 4096))
       (save-excursion
         (goto-char beg)
         (let ((start (line-beginning-position))
               (stop (progn (goto-char end) (line-end-position))))
-          (when (and (< stop (point-max)) (<= (- stop start) 4096)
-                     (not (get-char-property stop 'line-spacing (selected-window)))
-                     (not (get-char-property stop 'line-height (selected-window))))
+          (when (and (< stop (point-max)) (<= (- stop start) 4096))
             (cons start stop)))))))
 
 (defun prettytex--reveal (ov)
-  "Reveal OV, retaining its height only in the selected window.
+  "Reveal OV, retaining its height in each window showing the fragment.
 Measure the local lines on entry, never during typing or JIT fontification."
   (prettytex--clear-edit-space)
   (unless (prettytex--reveal-cell ov)
@@ -756,28 +752,56 @@ Measure the local lines on entry, never during typing or JIT fontification."
   (if-let* ((lines (prettytex--edit-lines ov)))
       (save-excursion
         (save-match-data
-          (let ((stop (cdr lines)) (limit (window-body-height nil t)))
-            (cl-flet ((height ()
-                        (cdr (window-text-pixel-size nil (car lines) (1+ stop)
-                                                     nil limit nil t))))
-              (let* ((old (unwind-protect (height) (delete-overlay ov)))
-                     (delta (and (< old limit) (- old (height)))))
-                (when (and delta (> delta 0))
-                  (setq prettytex--edit-space (make-overlay stop (1+ stop) nil t nil))
-                  (overlay-put prettytex--edit-space 'window (selected-window))
-                  (overlay-put prettytex--edit-space 'evaporate t)
-                  (overlay-put prettytex--edit-space 'line-spacing delta)
-                  ;; A property replaces the buffer's spacing, which can be
-                  ;; relative to the font.  Recover the difference in pixels.
-                  (when line-spacing
-                    (overlay-put prettytex--edit-space 'line-spacing
-                                 (max 0 (+ delta (- old (height))))))))))))
+          (let ((stop (cdr lines)) heights)
+            (cl-flet ((height (win)
+                        (cdr (window-text-pixel-size win (car lines) (1+ stop)
+                                                     nil (window-body-height win t) nil t))))
+              ;; The source is shared, so measure all views before revealing it.
+              (unwind-protect
+                  (dolist (win (get-buffer-window-list nil nil 'visible))
+                    (when (and (display-graphic-p (window-frame win))
+                               (<= (window-start win) (overlay-start ov)
+                                   (overlay-end ov) (or (window-end win) 0))
+                               (not (get-char-property stop 'line-spacing win))
+                               (not (get-char-property stop 'line-height win)))
+                      (let ((old (height win)))
+                        (when (< old (window-body-height win t))
+                          (push (cons win old) heights)))))
+                (delete-overlay ov))
+              (pcase-dolist (`(,win . ,old) heights)
+                (let ((delta (- old (height win))))
+                  (when (> delta 0)
+                    (let ((space (make-overlay stop (1+ stop) nil t nil)))
+                      (push space prettytex--edit-space)
+                      (overlay-put space 'window win)
+                      (overlay-put space 'evaporate t)
+                      (overlay-put space 'line-spacing delta)
+                      ;; A property replaces the buffer's relative spacing.
+                      (when line-spacing
+                        (overlay-put space 'line-spacing
+                                     (max 0 (+ delta (- old (height win))))))
+                      ;; A truncated row never displays its newline.  In
+                      ;; that case reserve descent at the visible start.
+                      (when (and truncate-lines (< (height win) old)
+                                 (= (car lines) (progn (goto-char stop)
+                                                       (line-beginning-position))))
+                        (overlay-put space 'line-spacing nil)
+                        (move-overlay space (car lines) stop)
+                        (overlay-put space 'before-string (prettytex--strut old nil))
+                        (let ((depth (- (* 2 old) (height win))))
+                          (overlay-put space 'before-string
+                                       (prettytex--strut (max 1 depth) nil))))))))))))
     (delete-overlay ov)))
 
 (defun prettytex--resume-editing (&optional discard)
   "Expose source before the command operates on the original point.
 DISCARD skips measurement during cleanup or a programmatic edit."
-  (when-let* ((ov prettytex--idle-overlay))
+  (when-let* ((ov prettytex--idle-overlay)
+              ;; Switching views does not require the source.  Programmatic
+              ;; changes and cleanup must always discard the idle overlay.
+              ((or discard (not (memq this-command
+                                      '(other-window other-frame mouse-select-window
+                                        windmove-left windmove-right windmove-up windmove-down))))))
     (setq prettytex--idle-overlay nil)
     (when (overlay-buffer ov)
       (if (overlay-get ov 'prettytex-math)
