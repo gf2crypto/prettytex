@@ -371,12 +371,35 @@ Use the first ascent and last descent, leaving the space between rows alone."
       (when source
         (prettytex--pad-equation ov source)))))
 
+(defun prettytex--refit-numbers (ov text)
+  "Keep equation numbers on their axes when TEXT changes row count.
+A different font may require several rows for a formerly composed fraction."
+  (when-let* ((old (car (overlay-get ov 'prettytex-lines)))
+              ((not (overlay-get ov 'prettytex-breaks)))
+              ((or (overlay-get ov 'prettytex-row-suffixes)
+                   (overlay-get ov 'prettytex-equation-tag)
+                   (overlay-get ov 'after-string)))
+              (before (get-text-property 0 'prettytex-axes old))
+              (after (get-text-property 0 'prettytex-axes text))
+              ((not (equal before after)))
+              ((= (cl-count t before) (cl-count t after))))
+    (let* ((tag (overlay-get ov 'prettytex-equation-tag))
+           (labels (if tag (list tag)
+                     (cl-loop for axis in before
+                              for suffix in (append (overlay-get ov 'prettytex-row-suffixes)
+                                                    (list (overlay-get ov 'after-string)))
+                              when axis collect suffix)))
+           (rows (mapcar (lambda (axis) (and axis (pop labels))) after)))
+      (overlay-put ov 'prettytex-row-suffixes (butlast rows))
+      (overlay-put ov 'after-string (car (last rows))))))
+
 (defun prettytex--refit-math (ov tree)
   "Recalculate glyph positions in OV from TREE after a font change."
   (when-let* ((text (prettytex--render tree t
                                        (if (overlay-get ov 'prettytex-standalone) 'display t))))
     (overlay-put ov 'display text)
     (when (overlay-get ov 'prettytex-lines)
+      (prettytex--refit-numbers ov text)
       (overlay-put ov 'prettytex-lines (split-string text "\n")))
     (when (overlay-get ov 'prettytex-natural)
       (overlay-put ov 'prettytex-natural text)

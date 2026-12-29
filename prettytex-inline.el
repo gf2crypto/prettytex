@@ -8,6 +8,8 @@
 ;;; Code:
 (require 'cl-lib)
 (declare-function prettytex--inline-chars "prettytex-render" (nodes &optional spaced))
+(declare-function prettytex--space-list "prettytex-render" (nodes script &optional aligned))
+(defvar prettytex-math-spacing-scale)
 (defvar prettytex-paired-scripts)
 (defvar prettytex-subscript-lower)
 (defvar prettytex-superscript-raise)
@@ -60,12 +62,17 @@ The full face includes the current size and any nested scaling."
              (cl-incf x (aref g 4)))
     (prettytex-inline--box x (nreverse entries))))
 
-(defun prettytex-inline--operand (nodes font height &optional stroke depth)
+(defun prettytex-inline--operand (nodes font height &optional stroke depth display)
   "Place an operand with its scripts and any inner fractions.
-STROKE is the extender shared by all bars.  DEPTH counts enclosing bars."
+STROKE is the extender shared by all bars.  DEPTH counts enclosing bars.
+DISPLAY enables ordinary binary operator spacing in full-size operands."
   (unless (<= 1 (length nodes) 12) (throw 'no-fit nil))
+  (when display (setq nodes (prettytex--space-list nodes nil)))
   (let ((x 0) entries previous)
     (while nodes
+      (when (and display (eq (caar nodes) 'gap))
+        (unless (and (equal (pop nodes) '(gap " ")) nodes) (throw 'no-fit nil))
+        (cl-incf x (round (* (/ 4.0 18) (font-get font :size) prettytex-math-spacing-scale))))
       (let* ((atom (pop nodes))
              (base
               (if (eq (car atom) 'fraction)
@@ -89,7 +96,10 @@ STROKE is the extender shared by all bars.  DEPTH counts enclosing bars."
         (while (eq (caar nodes) 'script)
           (let* ((node (pop nodes))
                  (text (prettytex--inline-chars (nth 2 node))))
-            (unless (and text (<= (length text) 3)) (throw 'no-fit nil))
+            ;; At full size only small figures have a distinct script size.
+            (unless (and text (<= (length text) 3)
+                         (or (not display) (string-match-p (rx bos (+ (in "0-9")) eos) text)))
+              (throw 'no-fit nil))
             (if (eq (cadr node) ?_)
                 (if lo (throw 'no-fit nil) (setq lo text))
               (if hi (throw 'no-fit nil) (setq hi text)))))
@@ -116,9 +126,17 @@ STROKE is the extender shared by all bars.  DEPTH counts enclosing bars."
         (when (> x (* 4 height)) (throw 'no-fit nil))))
     (prettytex-inline--box x entries)))
 
-(defun prettytex-inline--fraction (above below stroke height &optional inner)
-  "Center ABOVE and BELOW around a bar made of overlapping STROKE glyphs."
-  (let* ((gap (max 1 (round (* height 0.075))))
+(defun prettytex-inline--bar (stroke left right y)
+  "Overlap adjacent segments by one pixel to avoid seams at high zoom."
+  (let* ((unit (aref stroke 4)) (last (- right unit)))
+    (nconc (cl-loop for x from left below last by (max 1 (1- unit))
+                    collect (list stroke x y))
+           (list (list stroke last y)))))
+
+(defun prettytex-inline--fraction (above below stroke height &optional inner display)
+  "Center ABOVE and BELOW around a bar made of overlapping STROKE glyphs.
+Leave more clearance in DISPLAY than in a paragraph or an INNER fraction."
+  (let* ((gap (max 1 (round (* height (if display 0.135 0.075)))))
          (unit (aref stroke 4))
          ;; A fraction over another fraction needs a visibly longer
          ;; principal bar even when all four operands are single digits.
@@ -135,8 +153,9 @@ STROKE is the extender shared by all bars.  DEPTH counts enclosing bars."
       (throw 'no-fit nil))
     (prettytex-inline--box
      width
-     (nconc (cl-loop for x from 0 below width by unit
-                     collect (list stroke (min x (- width unit)) 0))
+     (nconc (if display (prettytex-inline--bar stroke 0 width 0)
+              (cl-loop for x from 0 below width by unit
+                       collect (list stroke (min x (- width unit)) 0)))
             ;; Grow outwards from the bar so a tall script can serve as
             ;; the reference for the next glyph, even in the denominator.
             (cl-stable-sort
@@ -145,6 +164,59 @@ STROKE is the extender shared by all bars.  DEPTH counts enclosing bars."
             (cl-stable-sort
              (prettytex-inline--move below (/ (- width (prettytex-inline--box-width below)) 2) bottom)
              #'> :key (lambda (p) (+ (nth 2 p) (aref (car p) 7))))))))
+
+(defun prettytex-inline--radical (base font stroke height)
+  "Cover the ink of BASE using a radical foot, vertical extender and bar."
+  (let* ((pieces (font-get-glyphs font 0 2 "⎷⏐"))
+         (foot (aref pieces 0)) (stem (aref pieces 1))
+         (gap (max 2 (round (* height 0.1))))
+         (bottom (- (prettytex-inline--box-bottom base) gap))
+         (unit (aref stroke 4)))
+    (unless (and foot stem (> unit 0) (<= (aref stroke 5) 0) (>= (aref stroke 6) unit))
+      (throw 'no-fit nil))
+    (let* ((x (1- (aref foot 6)))
+           (left (+ x gap 1))
+           (width (max (+ x unit) (+ left (prettytex-inline--box-width base) gap)))
+           (y (+ bottom (aref foot 8)))
+           (joint (+ y (aref foot 7)))
+           (top (max joint (+ gap (prettytex-inline--box-top base))))
+           (step (1- (+ (aref stem 7) (aref stem 8))))
+           (dx (- x (/ (+ (aref stem 5) (aref stem 6)) 2)))
+           (entries (list (list foot 0 y))))
+      (unless (and (> step 1) (>= dx 0)) (throw 'no-fit nil))
+      (when (> top joint)
+        ;; Overlap by one pixel at both ends of each extender.
+        (cl-loop for edge downfrom (1+ top) above joint by step
+                 do (push (list stem dx (- edge (aref stem 7))) entries)))
+      (prettytex-inline--box
+       width (nconc entries (prettytex-inline--bar stroke x width (+ top (aref stroke 8)))
+                    (prettytex-inline--move base left 0))))))
+
+(defun prettytex-inline--display-box (node font height stroke)
+  "Measure one centered display fraction, optionally combined with a root."
+  (cl-labels
+      ((flat (nodes)
+         ;; Parenthesized operands need the ordinary delimiter checks.
+         (when (cl-some (lambda (item) (member (cadr item) '("(" ")"))) nodes)
+           (throw 'no-fit nil))
+         (prettytex-inline--operand nodes font height nil nil t))
+       (root (item base)
+         (when (nth 3 item) (throw 'no-fit nil))
+         (prettytex-inline--radical base font stroke height))
+       (term (nodes)
+         (if (and (length= nodes 1) (eq (caar nodes) 'root))
+             (root (car nodes) (flat (nth 2 (car nodes))))
+           (flat nodes)))
+       (ratio (item)
+         (unless (and (eq (car item) 'fraction) (member (cadr item) '("frac" "dfrac"))
+                      (null (nth 4 item)))
+           (throw 'no-fit nil))
+         (prettytex-inline--fraction (term (nth 2 item)) (term (nth 3 item)) stroke height nil t)))
+    (if (eq (car node) 'root)
+        (let ((body (nth 2 node)))
+          (unless (length= body 1) (throw 'no-fit nil))
+          (root node (ratio (car body))))
+      (ratio node))))
 
 (defun prettytex-inline--anchor (target global local height)
   "Find reference points that place TARGET exactly on one axis.
@@ -183,6 +255,37 @@ Emacs truncates offsets in units of 1/256 of the font height."
               top (max top (+ y (aref g 7)))
               bottom (min bottom (- y d)))))
     (vconcat (nreverse rules))))
+
+(defun prettytex-inline--display-ratio (node scale)
+  "Fit NODE on one baseline at full size, or return nil for grid layout."
+  (catch 'no-fit
+    (let ((face (list (list :height (float scale)) 'prettytex-symbol-face)))
+      (when-let* ((font (prettytex--math-font face))
+                  (family (font-get font :family))
+                  (info (font-info font))
+                  (height (aref info 3)) ((>= height 4))
+                  (stroke (aref (font-get-glyphs font 0 1 "⎯") 0))
+                  (box (prettytex-inline--display-box node font height stroke))
+                  (entries (prettytex-inline--box-entries box))
+                  ((<= (length entries) 64))
+                  (space (aref (font-get-glyphs font 0 1 " ") 0)))
+        ;; Grow from the baseline outwards, then from left to right.
+        ;; A radical foot below the line can exceed the 100/256 offset
+        ;; limit if only the fraction bar is available as an anchor.
+        (let ((step (/ height 3)))
+          (setf (prettytex-inline--box-entries box)
+                (append (list (list space 0 0))
+                        (when (< (prettytex-inline--box-bottom box) (- step))
+                          (list (list space 0 (- step))))
+                        (when (> (prettytex-inline--box-top box) step)
+                          (list (list space 0 step)))
+                        (cl-stable-sort entries #'< :key #'cadr))))
+        (let ((s (propertize (if (eq (car node) 'root) "√" "⁄")
+                             'face (cons (list :family (format "%s" family)) face)
+                             'prettytex-display-ratio t
+                             'prettytex-inline-bounds (cons (prettytex-inline--box-top box)
+                                                           (prettytex-inline--box-bottom box)))))
+          (compose-string s 0 1 (prettytex-inline--rules box height)))))))
 
 (defun prettytex-inline--overline (text)
   "Attach a bar to the ink of a short uniform TEXT, including a shifted script."

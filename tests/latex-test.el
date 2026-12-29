@@ -49,6 +49,8 @@
                         "\\[\nf(x)=\\begin{cases}\n0,&x<0\\\\\nx,&x\\ge0\n\\end{cases}\n\\]"
                         "\\[\n \\frac{\n   a+b\n }{\n   c+d\n }\n\\]"
                         "\\[\n  S_{n}=\n  a+b+c+d+e+f+g+\n  h+i+j+k+l+m+n+\n  o+p+q+r+s+t+u\n\\]"
+                        "\\[\\frac{a+b}{\\sqrt{x^2+y^2}}\\]"
+                        "\\[\\left(1+\\sqrt{\\frac{a}{b}}\\right)^2\\]"
                         "\\[\\frac{x}{y}\\]"))
           (with-temp-buffer
             (switch-to-buffer (current-buffer))
@@ -578,6 +580,48 @@
             (dolist (text strings)
               (should (get-text-property 1 'prettytex-pair text)))))
         (should (= tick (buffer-chars-modified-tick)))))))
+
+(ert-deftest prettytex-display-stacks-measured-radicals ()
+  (skip-unless (display-graphic-p))
+  (require 'prettytex-typography)
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (org-mode)
+      (let ((prettytex-display-stacks t) (prettytex-fraction-style 'compact)
+            (prettytex-math-spacing 'tex))
+        (prettytex-set-font-size 14)
+        (prettytex-select-font-preset 'latex)
+        (redisplay t)
+        (let ((font (prettytex--math-font '(prettytex-symbol-face))))
+          (skip-unless (and font (cl-every #'identity (font-get-glyphs font 0 3 "⎷⏐⎯")))))
+        (dolist (body '("\\frac{a+b}{\\sqrt{x^2+y^2}}"
+                        "\\left(1+\\sqrt{\\frac{a}{b}}\\right)^2"))
+          (let* ((tree (prettytex--parse body))
+                 (copy (copy-tree tree))
+                 (prettytex--metric-candidate 'check)
+                 (text (prettytex--render tree t 'display))
+                 (pos (text-property-not-all 0 (length text) 'prettytex-display-ratio nil text)))
+            (should pos)
+            (should (eq prettytex--metric-candidate 'found))
+            (should-not (string-search "\n" text))
+            (let ((rules (nth 2 (find-composition pos nil text t)))
+                  (edges (prettytex-inline--bounds text)))
+              (should (cl-find ?⎷ rules))
+              (should (cl-find ?⎯ rules))
+              (should (> (car edges) 0 (cdr edges))))
+            (when (string-prefix-p "\\left" body)
+              (should (get-text-property 0 'prettytex-inline-fence text))
+              (should (get-text-property (- (length text) 2) 'prettytex-inline-fence text))
+              (should (eq 'raise (car (get-text-property (1- (length text)) 'display text)))))
+            (cl-letf (((symbol-function 'prettytex--math-font) #'ignore))
+              (should (string-search "\n" (prettytex--render tree t 'display))))
+            (should (equal tree copy))))
+        (dolist (body '("\\sqrt[3]{\\frac{a}{b}}" "\\frac{x_i}{n}"
+                        "\\frac{1}{1+\\frac{a}{b}}" "\\frac{\\text{word}}{n}"))
+          (should (string-search "\n" (prettytex--render (prettytex--parse body) t 'display))))
+        (let ((prettytex-fraction-style 'linear))
+          (should (string-search "/" (prettytex--render (prettytex--parse "\\frac{a}{b}") t 'display))))))))
 
 (ert-deftest prettytex-display-stacks-in-both-adapters ()
   (skip-unless (locate-library "tex"))
