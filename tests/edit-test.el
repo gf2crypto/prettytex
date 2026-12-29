@@ -2,6 +2,7 @@
 
 (require 'ert)
 (require 'prettytex-org)
+(defvar prettytex-typing-jit-on-redisplay)
 
 (defmacro prettytex-test-edit (source &rest body)
   (declare (indent 1))
@@ -217,8 +218,12 @@
       (goto-char 5)
       (let ((source (buffer-string)) (tick (buffer-chars-modified-tick))
             (history buffer-undo-list))
-        (dolist (pass (prettytex-typing-buffer (current-buffer) 48))
-          (should (equal (mapcar #'car (cdr pass)) '(text math argument))))
+        (let ((prettytex-typing-jit-on-redisplay (display-graphic-p)))
+          (dolist (pass (prettytex-typing-buffer (current-buffer) 48))
+            (should (equal (mapcar #'car (cdr pass)) '(text math argument)))
+            (when prettytex-typing-jit-on-redisplay
+              (dolist (site (cdr pass))
+                (should-not (plist-get (cddr site) :jit))))))
         (should (= (point) 5))
         (should (= tick (buffer-chars-modified-tick)))
         (should (eq history buffer-undo-list))

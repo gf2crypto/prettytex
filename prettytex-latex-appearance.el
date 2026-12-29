@@ -113,11 +113,13 @@
             ;; Inserting or exposing a bracket after spaces can add a label.
             (not (looking-at-p "[ \t]*\\[")))))))
 
-(defun prettytex--structure-discard (beg end &optional edit)
+(defun prettytex--structure-discard (beg end &optional edit word-edit)
   "Retire whole commands even when a fold only covers one delimiter.
-For a line edit at EDIT, retain an unchanged prefix before it."
+For a line edit at EDIT, retain an unchanged prefix before it.
+A verified WORD-EDIT cannot split or join runs of punctuation."
   (dolist (ov (overlays-in beg end))
     (when (and (overlay-buffer ov) (overlay-get ov 'prettytex-structure)
+               (not (and word-edit (eq (overlay-get ov 'prettytex-structure) 'punctuation)))
                (not (and edit (prettytex--unchanged-prefix-p ov edit))))
       (jit-lock-refontify (overlay-start ov) (overlay-end ov))
       (prettytex--structure-drop ov))))
@@ -1030,14 +1032,19 @@ An incomplete inner environment can also break an enclosing pair."
         (let* ((from (progn (goto-char beg) (line-beginning-position)))
                (to (progn (goto-char end) (line-end-position)))
                (old prettytex-latex--pairs)
-               (range (prettytex-beamer--change-region from to)))
+               (range (prettytex-beamer--change-region from to))
+               (word-edit (and (not range) (not prettytex-latex--structure-changed)
+                               prettytex-latex--word-edit
+                               (prettytex-latex--word-edit-p beg end))))
           (when (eq prettytex-latex--structure-changed 'environment)
             (prettytex-latex--excluded-end beg)
             (prettytex--structure-repair-pairs old prettytex-latex--pairs))
           (when range
             (setq from (car range) to (cdr range)))
-          (prettytex--structure-discard from to (unless range beg))
-          (jit-lock-refontify from to)
+          (prettytex--structure-discard from to (unless range beg) word-edit)
+          ;; JIT already marks the edit, and discarded commands request
+          ;; their own spans.  Our matcher expands to line boundaries.
+          (unless word-edit (jit-lock-refontify from to))
           ;; Proof marks can be added or removed anywhere in the body.
           (when (or prettytex--proof-dirty (prettytex--proof-edit-p beg end))
             (dolist (owner prettytex--proof-ends)

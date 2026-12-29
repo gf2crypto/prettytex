@@ -7,6 +7,11 @@
 (require 'org)
 (require 'org-element)
 
+(defvar prettytex-typing-jit-on-redisplay nil
+  "When non-nil, leave fontification to the graphical redisplay engine.
+Bind this only for graphical tests.  The :redisplay timings then include
+JIT work and the separate :jit timings are omitted.")
+
 (defun prettytex-typing--ms (seconds)
   (when seconds (/ (round (* 1e6 seconds)) 1000.0)))
 
@@ -81,7 +86,8 @@ When provided, run PAUSE between bursts, outside per-key timings."
           (unless (and (recent-auto-save-p)
                        (= (file-attribute-size (file-attributes save)) (buffer-size)))
             (error "Expected an auto-save of the synthetic ASCII buffer")))
-        (jit-lock-fontify-now (line-beginning-position) (line-end-position))
+        (unless prettytex-typing-jit-on-redisplay
+          (jit-lock-fontify-now (line-beginning-position) (line-end-position)))
         (setq menu nil at-window nil tracking t
               cpu (get-internal-run-time) painted (float-time))
         (redisplay t)
@@ -97,7 +103,7 @@ When provided, run PAUSE between bursts, outside per-key timings."
           (when (and (= gc gcs-done) (not saving))
             (push duration regular)
             (push (- edited begin) commands)
-            (push (- painted edited) fonts)
+            (unless prettytex-typing-jit-on-redisplay (push (- painted edited) fonts))
             (push draw draws)
             (when (>= draw 0.05) (cl-incf slow))
             (when menu (cl-incf menus))
@@ -202,7 +208,8 @@ edits with auto-save or GC.  Return aggregate statistics only."
   "Time edits on two disposable copies of local Org or LaTeX BUFFER.
 No file name, project, undo history or text is returned.  SETUP
 may enable local editing modes in the copies.  COUNT must be a
-positive multiple of 48.  Include a script when one is available."
+positive multiple of 48.  Include a script when one is available.
+Bind `prettytex-typing-jit-on-redisplay' to include JIT in redisplay."
   (let ((orgp (with-current-buffer buffer (derived-mode-p 'org-mode))))
     (unless (or orgp (with-current-buffer buffer (derived-mode-p 'LaTeX-mode)))
       (error "Use an Org or AUCTeX source buffer"))

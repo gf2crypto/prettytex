@@ -412,11 +412,20 @@ in different orders.  Reuse both hits and gaps in the scanned span."
 (defun prettytex-latex--word-edit-p (beg end)
   "Recognize letters and spaces following a word on a simple line.
 An unchanged letter keeps the line nonempty.  A preceding command
-might introduce verbatim text with an arbitrary delimiter."
+might introduce verbatim text with an arbitrary delimiter.  Inside
+an open inline formula we can start after its known delimiter."
   (goto-char beg)
   (skip-chars-backward " \t")
   (and (not (bolp)) (eq (char-syntax (char-before)) ?w)
-       (not (search-backward "\\" (line-beginning-position) t))
+       ;; A local syntax table can treat hyphens as word constituents.
+       (not (eq (char-before) ?-))
+       (let ((start (line-beginning-position))
+             (open (car prettytex--current)))
+         (when (and open (<= start open) (< (1+ open) (point) (cdr prettytex--current)))
+           (cond ((eq (char-after open) ?$) (setq start (1+ open)))
+                 ((and (eq (char-after open) ?\\) (eq (char-after (1+ open)) ?\())
+                  (setq start (+ open 2)))))
+         (not (search-backward "\\" start t)))
        (progn (goto-char beg) (skip-chars-forward "[:alpha:] \t" end) (= (point) end))))
 
 (defun prettytex-latex--before-change (beg end)
