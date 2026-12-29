@@ -24,9 +24,10 @@
     (prettytex--move))
   (recenter)
   (redisplay t)
-  (let ((start (point)) samples regular collections saves writes commands fonts draws
-        (conses (car (memory-use-counts))))
+  (let ((start (point)) samples regular worst collections saves writes commands fonts draws
+        conses)
     (garbage-collect)
+    (setq conses (car (memory-use-counts)))
     (dotimes (i count)
       (let* ((deleting (>= (% i 48) 24))
              (this-command (if deleting 'delete-backward-char 'self-insert-command))
@@ -48,6 +49,9 @@
         (setq painted (float-time))
         (redisplay t)
         (let* ((finish (float-time)) (duration (- finish begin)))
+          (when (or (null worst) (> duration (car worst)))
+            (setq worst (list duration (- edited begin) (- painted edited)
+                              (- finish painted) (- gc-elapsed elapsed))))
           (push duration samples)
           (when saving (push duration saves))
           (when (/= gc gcs-done) (push (- gc-elapsed elapsed) collections))
@@ -58,6 +62,7 @@
             (push (- finish painted) draws)))))
     (unless (= start (point)) (error "Input site shifted"))
     (list (if math 'math 'text) (prettytex-typing--stats samples)
+          :worst-ms (mapcar (lambda (x) (/ (round (* x 1e6)) 1000.0)) worst)
           :ordinary (prettytex-typing--stats regular)
           :input (prettytex-typing--stats commands)
           :jit (prettytex-typing--stats fonts)
@@ -121,6 +126,48 @@ edits with auto-save or GC.  Return aggregate statistics only."
                                               mode count (and dir (expand-file-name "#main.tex#" dir))))
                     '(nil t)))
         (when dir (delete-directory dir t))))))
+
+(defun prettytex-typing-live (count &optional setup)
+  "Measure COUNT edits per site in a temporary AUCTeX buffer, off and on.
+SETUP may enable local editing modes in both passes.  Skip global
+command hooks and file services.  The :worst-ms row gives total,
+input, fontification, redisplay and overlapping GC for the slowest
+edit.  Other timing triples give median, p95 and maximum in ms."
+  (unless (and (integerp count) (> count 0) (zerop (% count 48)))
+    (error "Use a positive multiple of 48"))
+  (let ((inhibit-message t) (auto-save-default nil)
+        (TeX-parse-self nil) (TeX-auto-save nil) (TeX-mode-hook nil)
+        (LaTeX-mode-hook nil) (prettytex-auto-preview nil)
+        (prettytex-idle-delay nil)
+        (line "The next term is $a_i+b_i$ and its square is $x^2$. Compare with $y^2$.\n\n"))
+    (save-window-excursion
+      (mapcar
+       (lambda (enabled)
+         (with-temp-buffer
+           (switch-to-buffer (current-buffer))
+           (LaTeX-mode)
+           (dotimes (_ 400) (insert line))
+           (visual-line-mode 1)
+           (font-lock-mode 1)
+           (unless (memq #'font-lock-fontify-region jit-lock-functions)
+             (font-lock-set-defaults)
+             (jit-lock-register #'font-lock-fontify-region))
+           (prettytex-typography-mode 1)
+           (when setup (funcall setup))
+           (when enabled
+             (prettytex-set-display 'pretty)
+             (prettytex-latex-appearance-mode 1))
+           (dolist (hook '(pre-command-hook post-command-hook))
+             (let ((local (and (local-variable-p hook) (symbol-value hook))))
+               (set (make-local-variable hook) (remq t (copy-sequence local)))))
+           (buffer-enable-undo)
+           (let* ((source (buffer-substring-no-properties 1 (point-max)))
+                  (text (prettytex-typing--series nil count nil))
+                  (math (prettytex-typing--series t count nil)))
+             (unless (equal source (buffer-substring-no-properties 1 (point-max)))
+               (error "Unexpected edit"))
+             (list (if enabled 'pretty 'auctex) text math))))
+       '(nil t)))))
 
 (provide 'typing-bench)
 ;;; typing-bench.el ends here
