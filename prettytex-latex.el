@@ -599,6 +599,7 @@ Keep the original report on an unfamiliar format or a source mismatch."
 ;; text.  Its commands can run after we have already rendered the formula.
 (defconst prettytex-latex--handlers
   '((LaTeX-flymake prettytex-latex--flymake :around)
+    (LaTeX-fill-region-as-paragraph prettytex--fill-source :around)
     (TeX-fold-make-overlay prettytex-latex--yield :after)
     (TeX-fold-remove-overlays prettytex-latex--unfold :before)
     (preview-toggle prettytex-latex--preview-changed :after)

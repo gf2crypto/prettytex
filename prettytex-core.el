@@ -49,6 +49,8 @@ is the original grid length used by click targets in the display.")
 (defvar-local prettytex--idle-timer nil)
 (defvar-local prettytex--idle-overlay nil)
 (defvar-local prettytex--pending nil)
+(defvar-local prettytex--pending-tail nil
+  "Last list cell of the pending ranges, for forward bulk edits.")
 (defvar-local prettytex--resume-timer nil)
 (defvar-local prettytex--scroll-timer nil)
 
@@ -584,19 +586,30 @@ Unless LOCAL-ONLY, offer unsupported syntax to the preview adapter."
 (defun prettytex--queue-region (beg end)
   "Recheck math in BEG..END independently of the JIT fontified flag."
   (when (< beg end)
-    ;; Repeated edits to the same line can arrive before the timer runs.
-    (let ((next (car prettytex--pending)))
-      (unless (and next (<= (car next) beg) (<= end (cdr next)))
-        (push (cons (copy-marker beg) (copy-marker end t))
-              prettytex--pending)))
+    ;; Forward replacements and JIT both visit lines in buffer order.
+    ;; Keep a continuation before later edits without sorting the queue.
+    (let ((first (car prettytex--pending))
+          (last (car prettytex--pending-tail)))
+      (unless (or (and first (<= (car first) beg end (cdr first)))
+                  (and last (<= (car last) beg end (cdr last))))
+        (let ((cell (list (cons (copy-marker beg) (copy-marker end t)))))
+          (cond ((null first) (setq prettytex--pending cell prettytex--pending-tail cell))
+                ((and last (>= beg (cdr last)))
+                 (setcdr prettytex--pending-tail cell)
+                 (setq prettytex--pending-tail cell))
+                (t (setcdr cell prettytex--pending) (setq prettytex--pending cell))))))
     (prettytex--schedule)))
+
+(defun prettytex--pop-range ()
+  (prog1 (pop prettytex--pending)
+    (unless prettytex--pending (setq prettytex--pending-tail nil))))
 
 (defun prettytex--resume (buffer)
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
       (setq prettytex--resume-timer nil)
       (when (and prettytex--adapter prettytex--pending (not (input-pending-p)))
-        (let* ((range (pop prettytex--pending))
+        (let* ((range (prettytex--pop-range))
                (beg (max (point-min) (car range)))
                (end (min (point-max) (cdr range))))
           (when (< beg end)
@@ -909,9 +922,9 @@ DISCARD skips measurement during cleanup or a programmatic edit."
                 (funcall rewind))))
           ;; An ordinary JIT pass usually gets here first.  Retire the
           ;; covered request now and queue only the unfinished tail below.
-          (when-let* ((next (car prettytex--pending))
-                      ((<= (point) (car next) (cdr next) end)))
-            (pop prettytex--pending))
+          (while (and prettytex--pending
+                      (<= (point) (caar prettytex--pending) (cdar prettytex--pending) end))
+            (prettytex--pop-range))
           ;; A complete formula may also extend past the requested end.
           (while (and (< (point) end)
                       (re-search-forward (prettytex-adapter-regexp prettytex--adapter) end t))
@@ -1122,6 +1135,16 @@ For a spanning cell, enter the first column of its span."
             (setq prettytex--current (cons (car old) (+ (cdr old) (- end beg old-length)))))
         (prettytex--clear-edit-space)
         (setq prettytex--current nil)
+        ;; A paste, replacement or secondary cursor can edit another
+        ;; paragraph before post-command has restored the open formula.
+        (when (and old (or (<= (+ beg old-length) (car old))
+                           (>= beg (cdr old))))
+          (let* ((shift (if (>= beg (cdr old)) 0 (- end beg old-length)))
+                 (a (max (point-min) (+ (car old) shift)))
+                 (b (min (point-max) (+ (cdr old) shift))))
+            (when (< a b)
+              (jit-lock-refontify a b)
+              (prettytex--queue-region a b))))
         (prettytex--invalidate-edit beg end)))))
 
 (defun prettytex--clear (&optional keep-previews)
@@ -1135,7 +1158,7 @@ For a spanning cell, enter the first column of its span."
   (when prettytex--scroll-timer (cancel-timer prettytex--scroll-timer))
   (setq prettytex--scroll-timer nil)
   (when prettytex--resume-timer (cancel-timer prettytex--resume-timer))
-  (setq prettytex--pending nil prettytex--resume-timer nil)
+  (setq prettytex--pending nil prettytex--pending-tail nil prettytex--resume-timer nil)
   (setq prettytex--current nil)
   (when prettytex--flow-overlays (clrhash prettytex--flow-overlays))
   (save-restriction
@@ -1245,8 +1268,23 @@ functions, including advice pending on an unloaded AUCTeX library."
     (pcase-dolist (`(,target ,fn ,where) (symbol-value group))
       (if where (advice-add target where fn) (add-hook target fn)))))
 
+(defun prettytex--fill-source (fn beg end &rest args)
+  "Let FN measure the original math in BEG..END when filling a paragraph."
+  (if (not (and prettytex--adapter (memq prettytex-display '(pretty hybrid))))
+      (apply fn beg end args)
+    (prettytex--resume-editing t)
+    (prettytex-edit--uncover)
+    (prettytex--clear-cell-edit)
+    (let ((prettytex-edit--exposed nil))
+      (prettytex-edit--expose beg end)
+      (unwind-protect
+          ;; Changes during fill must not restore the surrounding overlays.
+          (let ((prettytex-edit--exposed nil)) (apply fn beg end args))
+        (prettytex-edit--restore)))))
+
 (defconst prettytex--core-handlers
-  '((prettytex--rules-changed-hook prettytex--rules-changed)))
+  '((prettytex--rules-changed-hook prettytex--rules-changed)
+    (fill-region-as-paragraph prettytex--fill-source :around)))
 
 (defun prettytex-core-stop ()
   "Detach the current adapter and discard only this buffer's display state."
