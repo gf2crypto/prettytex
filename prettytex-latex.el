@@ -195,7 +195,19 @@ ALLOW-PREAMBLE admits metadata, still excluding definitions and literal text."
 (defvar-local prettytex-latex--through nil)
 (defvar-local prettytex-latex--through-bounds nil)
 (defvar-local prettytex-latex--limit nil)
-(defvar-local prettytex-latex--last nil)
+(defvar-local prettytex-latex--scan-start nil)
+(defvar-local prettytex-latex--fragments nil
+  "Recent fragments in reverse order, including their original source.
+The gaps between SCAN-START and THROUGH are known non-math positions.")
+
+(defvar-local prettytex-latex--prefix nil
+  "Complete pairs preceding the current line, pending a paragraph check.")
+(defvar-local prettytex-latex--block-seen nil)
+
+(defun prettytex-latex--reset-scan ()
+  "Forget all positions on an edit or a change of notation."
+  (setq prettytex-latex--through nil prettytex-latex--fragments nil
+        prettytex-latex--prefix nil))
 
 (defun prettytex-latex--start ()
   (if (re-search-backward prettytex-latex--paragraph nil t)
@@ -291,7 +303,16 @@ On failure leave point after TOKEN so the usual inline scan continues."
       (setq prettytex-latex--limit (save-excursion (prettytex-latex--finish))
             prettytex-latex--through (prettytex-latex--start)
             prettytex-latex--through-bounds (cons (point-min) (point-max))
-            prettytex-latex--last nil))
+            prettytex-latex--block-seen nil
+            prettytex-latex--fragments nil)
+      ;; Only resume after a complete delimiter pair in the same paragraph.
+      ;; Recompute both paragraph boundaries even for a whitespace edit.
+      (let ((start prettytex-latex--through))
+        (when (and prettytex-latex--prefix (= start prettytex-latex--scan-start)
+                   (<= (prettytex-fragment-end (car prettytex-latex--prefix)) pos))
+          (setq prettytex-latex--fragments prettytex-latex--prefix
+                prettytex-latex--through (prettytex-fragment-end (car prettytex-latex--prefix))))
+        (setq prettytex-latex--prefix nil prettytex-latex--scan-start start)))
     (goto-char prettytex-latex--through)
     (while (and (<= (point) pos)
                 (re-search-forward (rx (any "$\\")) (min (point-max) (1+ pos)) t))
@@ -303,34 +324,45 @@ On failure leave point after TOKEN so the usual inline scan continues."
                 (drawing (match-beginning 3))
                 (name (match-string-no-properties 2)) (action (match-string 1)))
             (goto-char (match-end 0))
-            (cond
-             ((or drawing (and (equal action "begin") (equal name "tikzpicture")))
-              (setq prettytex-latex--last (prettytex-latex--drawing beg token)))
-             ((and (equal action "begin") (member name '("tabular" "tabularx" "longtable" "algorithm" "algorithm*" "pchstack"))
-                   (not (prettytex-latex--protected-p beg)))
-              (setq prettytex-latex--last (prettytex-latex--block beg token name prettytex-latex--limit)))
-             ((and (or (and (equal action "begin")
-                            (member name prettytex-latex--math-environments))
-                       (member token '("$" "$$" "\\(" "\\[")))
-                   (not (prettytex-latex--protected-p beg)))
-              (setq prettytex-latex--last
-                    (prettytex-latex--pair beg token name prettytex-latex--limit))))))))
-    (setq prettytex-latex--through (point))))
-
-(defun prettytex-latex--cached (pos)
-  (when (and prettytex-latex--last
-             (<= (prettytex-fragment-beg prettytex-latex--last) pos)
-             (< pos (prettytex-fragment-end prettytex-latex--last)))
-    prettytex-latex--last))
+            (when-let* ((item
+                         (cond
+                          ((or drawing (and (equal action "begin") (equal name "tikzpicture")))
+                           (prettytex-latex--drawing beg token))
+                          ((and (equal action "begin")
+                                (member name '("tabular" "tabularx" "longtable"
+                                               "algorithm" "algorithm*" "pchstack"))
+                                (not (prettytex-latex--protected-p beg)))
+                           (prettytex-latex--block beg token name prettytex-latex--limit))
+                          ((and (or (and (equal action "begin")
+                                         (member name prettytex-latex--math-environments))
+                                    (member token '("$" "$$" "\\(" "\\[")))
+                                (not (prettytex-latex--protected-p beg)))
+                           (prettytex-latex--pair beg token name prettytex-latex--limit)))))
+              ;; Bound both retention and backward lookups on a long line.
+              (when (length> prettytex-latex--fragments 31)
+                (setq prettytex-latex--fragments nil
+                      prettytex-latex--scan-start beg))
+              (push item prettytex-latex--fragments))))))
+    ;; On an unsuccessful search point stays after the last delimiter.
+    ;; Everything through POS has still been examined.
+    (setq prettytex-latex--through (max (point) (min (point-max) (1+ pos))))))
 
 (defun prettytex-latex--at (pos)
-  "Return the whole math fragment containing POS, if any."
-  (unless (and (equal (car prettytex-latex--through-bounds) (point-min))
-               (equal (cdr prettytex-latex--through-bounds) (point-max)))
-    (setq prettytex-latex--through nil prettytex-latex--last nil))
-  (or (prettytex-latex--cached pos)
-      (progn (save-excursion (prettytex-latex--scan-to pos))
-             (prettytex-latex--cached pos))))
+  "Return the whole math fragment containing POS, if any.
+Math, punctuation and command fontifiers may revisit the same line
+in different orders.  Reuse both hits and gaps in the scanned span."
+  (when (and prettytex-latex--through
+             (or (/= (car prettytex-latex--through-bounds) (point-min))
+                 (/= (cdr prettytex-latex--through-bounds) (point-max))))
+    (prettytex-latex--reset-scan))
+  (unless (and prettytex-latex--through
+               (<= prettytex-latex--scan-start pos) (< pos prettytex-latex--through))
+    (save-excursion (prettytex-latex--scan-to pos)))
+  (let ((items prettytex-latex--fragments))
+    (while (and items (> (prettytex-fragment-beg (car items)) pos))
+      (setq items (cdr items)))
+    (when (and items (< pos (prettytex-fragment-end (car items))))
+      (car items))))
 
 (defun prettytex-latex--fragment (beg)
   (when-let* ((item (prettytex-latex--at beg))
@@ -379,12 +411,25 @@ On failure leave point after TOKEN so the usual inline scan continues."
 (defun prettytex-latex--before-change (beg end)
   (save-excursion
     (save-match-data
-      (setq prettytex-latex--through nil prettytex-latex--last nil
-            prettytex-latex--delimiter-changed (prettytex-latex--delimiter-edit-p beg end)
+      (setq prettytex-latex--delimiter-changed (prettytex-latex--delimiter-edit-p beg end)
             prettytex-latex--structure-changed
             (prettytex-latex--structural-edit-p
              (progn (goto-char beg) (line-beginning-position))
              (progn (goto-char end) (line-end-position)) beg end))
+      (setq prettytex-latex--prefix
+            (when (and prettytex-latex--through (not prettytex-latex--block-seen)
+                       (not prettytex-latex--delimiter-changed)
+                       (not prettytex-latex--structure-changed)
+                       (= (point-min) (car prettytex-latex--through-bounds))
+                       (= (point-max) (cdr prettytex-latex--through-bounds))
+                       (<= prettytex-latex--scan-start beg end prettytex-latex--limit))
+              (goto-char beg)
+              (let ((line (line-beginning-position))
+                    (items prettytex-latex--fragments))
+                (while (and items (> (prettytex-fragment-end (car items)) line))
+                  (setq items (cdr items)))
+                items))
+            prettytex-latex--through nil prettytex-latex--fragments nil)
       (when (eq prettytex-display 'source) (setq prettytex-latex--excluded nil)))))
 
 (defun prettytex-latex--after-change (beg end _old-length)
@@ -396,6 +441,9 @@ The core defers math repair for that formula until point leaves it."
             (new (prettytex-latex--structural-edit-p
                   (progn (goto-char beg) (line-beginning-position))
                   (progn (goto-char end) (line-end-position)) beg end)))
+        (when (and prettytex-latex--prefix
+                   (or old new (prettytex-latex--delimiter-edit-p beg end)))
+          (setq prettytex-latex--prefix nil))
         (when (or old new)
           (setq prettytex-latex--excluded nil
                 prettytex-latex--structure-changed
@@ -583,14 +631,16 @@ Keep the original report on an unfamiliar format or a source mismatch."
     (prettytex-latex-appearance-mode -1))
   (prettytex--master-stop)
   (remove-function (local 'font-lock-fontify-region-function) #'prettytex-latex--fontified)
+  (remove-hook 'prettytex--before-refresh-hook #'prettytex-latex--reset-scan t)
   (remove-hook 'before-change-functions #'prettytex-latex--before-change t)
   (remove-hook 'after-change-functions #'prettytex-latex--after-change t)
   (remove-hook 'change-major-mode-hook #'prettytex-latex--disable t)
   (prettytex-core-stop)
   (prettytex--preview-disable)
-  (setq prettytex-latex--pairs [] prettytex-latex--excluded nil prettytex-latex--last nil
+  (prettytex-latex--reset-scan)
+  (setq prettytex-latex--pairs [] prettytex-latex--excluded nil
         prettytex-latex--preamble-end nil prettytex-latex--preamble nil
-        prettytex-latex--through nil prettytex-latex--structure-changed nil))
+        prettytex-latex--structure-changed nil))
 
 ;;;###autoload
 (define-minor-mode prettytex-latex-mode
@@ -614,6 +664,7 @@ Use `prettytex-set-display' to switch between Pretty, Hybrid and Source."
     (prettytex--preview-enable prettytex-latex--backend)
     (prettytex--use-handlers 'prettytex-latex--handlers)
     (add-function :after (local 'font-lock-fontify-region-function) #'prettytex-latex--fontified)
+    (add-hook 'prettytex--before-refresh-hook #'prettytex-latex--reset-scan nil t)
     (add-hook 'before-change-functions #'prettytex-latex--before-change nil t)
     (add-hook 'after-change-functions #'prettytex-latex--after-change -5 t)
     (add-hook 'change-major-mode-hook #'prettytex-latex--disable nil t)

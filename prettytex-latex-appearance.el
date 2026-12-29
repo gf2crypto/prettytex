@@ -1069,7 +1069,8 @@ An incomplete inner environment can also break an enclosing pair."
     (when (memq 'references prettytex-latex-appearance-features)
       (add-hook 'reftex-mode-hook #'prettytex--reftex-groups nil t)
       (prettytex--reftex-groups))
-    (setq prettytex-latex--excluded nil prettytex-latex--through nil prettytex-latex--last nil
+    (prettytex-latex--reset-scan)
+    (setq prettytex-latex--excluded nil
           prettytex--algorithm-number-function #'prettytex--algorithm-number
           prettytex--build-files-function #'prettytex--read-references)
     (add-hook 'prettytex--fold-render-hook #'prettytex-latex--render-fold nil t)
@@ -1098,8 +1099,8 @@ An incomplete inner environment can also break an enclosing pair."
     (prettytex--release-handlers 'prettytex--structure-handlers)
     (remove-hook 'before-change-functions #'prettytex--structure-before-change t)
     (prettytex--drawings-clear)
-    (setq prettytex-latex--pairs [] prettytex-latex--excluded nil
-          prettytex-latex--through nil prettytex-latex--last nil)
+    (prettytex-latex--reset-scan)
+    (setq prettytex-latex--pairs [] prettytex-latex--excluded nil)
     (remove-hook 'prettytex--before-refresh-hook #'prettytex--structure-clear t)
     (remove-hook 'prettytex--references-changed-hook #'prettytex--invalidate-numbers t)
     (remove-hook 'prettytex--environment-shown-hook #'prettytex--track-numbered-block t)

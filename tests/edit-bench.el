@@ -28,7 +28,7 @@
     (prettytex-typography-mode 1)
     (prettytex-set-font-size 14)
     (when enabled
-      (prettytex-set-display 'hybrid)
+      (prettytex-set-display (if (eq enabled 'pretty) 'pretty 'hybrid))
       (prettytex-latex-appearance-mode 1))))
 
 (defun prettytex-edit--measure (count fn)
