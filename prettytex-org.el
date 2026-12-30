@@ -10,6 +10,7 @@
 
 (defvar org-fragtog-ignore-predicates)
 (defvar prettytex-org-mode)
+(declare-function org-element--cache-sync "org-element" (buffer &optional threshold future-change offset force))
 (defun prettytex-org--make-fragment (beg end kind body)
   (make-prettytex-fragment
    :beg beg :end end :kind kind :body body
@@ -80,28 +81,36 @@
                        'display 'inline)
            (and (<= (length value) 4100) (substring-no-properties value n (- n))))))))))
 
-(defvar-local prettytex-org--paragraph-start nil
-  "One verified paragraph start that cannot be inside earlier math.")
+(defvar-local prettytex-org--checked-line nil
+  "One line start where Org found no math continuing from above.")
 
-(defvar-local prettytex-org--paragraph-tick nil)
+(defvar-local prettytex-org--checked-tick nil)
 
 (defun prettytex-org--rewind ()
   "Find a fragment spanning the beginning of a JIT region."
-  (unless (and (eq (point) prettytex-org--paragraph-start)
-               (eq (buffer-chars-modified-tick) prettytex-org--paragraph-tick)
-               (not (buffer-narrowed-p)))
-    (let* ((item (save-excursion
-                   (when (looking-at-p (rx (* blank) (or "\\]" "$$") (* blank) eol))
-                     (forward-line -1))
+  (if (and (eq (point) prettytex-org--checked-line)
+           (eq (buffer-chars-modified-tick) prettytex-org--checked-tick)
+           (not (buffer-narrowed-p)))
+      ;; For graphical redisplay keep the synchronization normally done by
+      ;; org-element-at-point before parsing.  In batch this creates extra
+      ;; work for each edit without saving any time drawing the window.
+      (when (and (display-graphic-p) org-element-use-cache
+                 (fboundp 'org-element--cache-sync))
+        (org-element--cache-sync (current-buffer) (point)))
+    (let* ((closing (looking-at-p (rx (* blank) (or "\\]" "$$") (* blank) eol)))
+           (item (save-excursion
+                   (when closing (forward-line -1))
                    (org-element-context)))
            (beg (pcase (org-element-type item)
                   ('latex-environment (org-element-property :post-affiliated item))
                   ('latex-fragment (org-element-property :begin item)))))
-      (setq prettytex-org--paragraph-start
-            (and (eq (org-element-type item) 'paragraph)
-                 (eq (point) (org-element-property :contents-begin item))
+      (setq prettytex-org--checked-line
+            ;; Cache only the decision to stay on this line.  In particular,
+            ;; never remember the look-behind for a display's closing line.
+            (and (not closing)
+                 (memq (org-element-type item) '(paragraph headline plain-list))
                  (not (buffer-narrowed-p)) (point))
-            prettytex-org--paragraph-tick (buffer-chars-modified-tick))
+            prettytex-org--checked-tick (buffer-chars-modified-tick))
       (when (and beg (<= (point-min) beg) (<= beg (point)))
         (goto-char beg)
         (when (and (eq (org-element-type item) 'latex-environment)
@@ -221,6 +230,18 @@ turn the intervening prose into verbatim text before Org fontifies LaTeX."
               (skip-chars-forward "[:alpha:] \t" end)
               (= (point) end))))
 
+(defun prettytex-org--prose-start-p (limit)
+  "Look back to the line start or a displayed formula before plain words."
+  (skip-chars-backward "[:alpha:] \t" limit)
+  (or (bolp)
+      ;; Leave a separator intact.  A change immediately after a dollar
+      ;; can invalidate the delimiter and must recheck the whole line.
+      (when (memq (char-after) '(?\s ?\t))
+        (when (memq (char-before) '(?, ?. ?\; ?: ?! ??)) (backward-char))
+        (and (> (point) limit)
+             (get-char-property (1- (point)) 'prettytex-math)
+             (not (get-char-property (point) 'prettytex-math))))))
+
 (defun prettytex-org--local-edit (beg end)
   "Classify edits with an unchanged letter to the left of BEG."
   (when (prettytex-org--letters-p beg end)
@@ -233,18 +254,22 @@ turn the intervening prose into verbatim text before Org fontifies LaTeX."
          ;; a control word or an environment name.
          ((and prettytex--current (< (car prettytex--current) beg)
                (< end (cdr prettytex--current)) (> (point) limit)
-               (memq (char-before) '(?$ ?\( ?+ ?- ?= ?\s ?\t)))
+               (or (memq (char-before) '(?$ ?\( ?+ ?- ?= ?\s ?\t))
+                   ;; A script may be exposed alone or with the whole
+                   ;; formula when point was already there at JIT time.
+                   (and (eq (char-before) ?{)
+                        (> (point) (1+ (car prettytex--current)))
+                        (memq (char-before (1- (point))) '(?_ ?^)))))
           'math)
-         ;; Preserve the boundary before the first markup on this line.
-         ((and (progn (skip-chars-backward "[:alpha:] \t" limit) (bolp))
+         ((and (prettytex-org--prose-start-p limit)
                (progn (goto-char end)
                       (skip-chars-forward "[:alpha:]" (min (point-max) (+ end 512)))
-                      (memq (char-after) '(?\s ?\t))))
+                      (or (eolp) (memq (char-after) '(?\s ?\t)))))
           'prose))))))
 
 (defun prettytex-org--before-change (beg end)
-  (unless (eq (buffer-chars-modified-tick) prettytex-org--paragraph-tick)
-    (setq prettytex-org--paragraph-start nil))
+  (unless (eq (buffer-chars-modified-tick) prettytex-org--checked-tick)
+    (setq prettytex-org--checked-line nil))
   (setq prettytex-org--word-edit (save-excursion (prettytex-org--local-edit beg end))))
 
 (defun prettytex-org--after-change (beg end _old-length)
@@ -252,11 +277,11 @@ turn the intervening prose into verbatim text before Org fontifies LaTeX."
   (save-excursion
     (unless (and prettytex-org--word-edit (prettytex-org--letters-p beg end))
       (setq prettytex-org--word-edit nil))
-    (if (and prettytex-org--word-edit prettytex-org--paragraph-start
+    (if (and prettytex-org--word-edit prettytex-org--checked-line
              (not (buffer-narrowed-p))
-             (= prettytex-org--paragraph-start (line-beginning-position)))
-        (setq prettytex-org--paragraph-tick (buffer-chars-modified-tick))
-      (setq prettytex-org--paragraph-start nil))))
+             (= prettytex-org--checked-line (line-beginning-position)))
+        (setq prettytex-org--checked-tick (buffer-chars-modified-tick))
+      (setq prettytex-org--checked-line nil))))
 
 (defun prettytex-org--change-region (_from _to beg end)
   "Keep neighboring displays during plain prose edits."
@@ -285,8 +310,8 @@ turn the intervening prose into verbatim text before Org fontifies LaTeX."
   (remove-hook 'prettytex--inline-shown-hook #'prettytex-org--table-math t)
   (remove-hook 'before-change-functions #'prettytex-org--before-change t)
   (remove-hook 'after-change-functions #'prettytex-org--after-change t)
-  (setq prettytex-org--word-edit nil prettytex-org--paragraph-start nil
-        prettytex-org--paragraph-tick nil)
+  (setq prettytex-org--word-edit nil prettytex-org--checked-line nil
+        prettytex-org--checked-tick nil)
   (remove-hook 'before-change-functions #'prettytex-org--preview-invalidate t)
   (remove-hook 'after-change-functions #'prettytex-org--preview-invalidate t)
   (remove-hook 'change-major-mode-hook #'prettytex-org--disable t)
