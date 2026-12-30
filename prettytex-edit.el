@@ -79,7 +79,7 @@ The renderer retains its normal grouping rules.  No marker enters the buffer."
 (defun prettytex-edit--side (beg end text)
   (let ((ov (make-overlay beg end nil t nil)))
     (overlay-put ov 'prettytex-edit-side (- end beg))
-    (overlay-put ov 'face 'default)
+    (overlay-put ov 'face (if (display-graphic-p) (prettytex--prepare-glyphs text) 'default))
     (overlay-put ov 'display text)
     ov))
 

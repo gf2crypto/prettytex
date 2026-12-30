@@ -258,12 +258,6 @@ alignment rows, paragraph math and indivisible terms alone."
 (defun prettytex--formula-space (ov width)
   (prettytex--center-space (+ (/ width 2) (or (overlay-get ov 'prettytex-shift) 0))))
 
-(defconst prettytex--math-base-face (list (list :font (font-spec)) 'default)
-  "Use the remapped default attributes without a concrete source font.
-Changing slant or size on a realized font makes Emacs copy its font
-specification for each run on every redisplay.  An empty specification
-lets glyph faces select fonts from the current attributes instead.")
-
 (defun prettytex--row-faces (text)
   "Prepare ordinary glyphs on a newly assembled row string for redisplay.
 An overlay's before-string does not inherit its base face.  Supply the
@@ -473,27 +467,25 @@ A different font may require several rows for a formerly composed fraction."
       (overlay-put ov 'after-string (car (last rows))))))
 
 (defun prettytex--render-for-display (tree graphical standalone)
-  "Render TREE and drop redundant unit scales on inline glyphs.
-Layout needs explicit heights for measuring and composing scripts.
-Once complete, leave ordinary glyphs to their named faces so Emacs
-need not merge relative height attributes on every redisplay."
+  "Render TREE for layout, simplifying inline faces after composition."
   (let ((text (prettytex--render tree graphical (if standalone 'display t))))
     (when (and text graphical (not standalone))
-      (let ((i 0) (end (length text)))
-        (while (< i end)
-          (let ((face (get-text-property i 'face text))
-                (next (next-single-property-change i 'face text end)))
-            (when (and (equal (car-safe face) '(:height 1.0))
-                       (consp (cdr face)) (null (cddr face))
-                       (memq (cadr face) '(prettytex-variable-face prettytex-operator-face
-                                           prettytex-number-face prettytex-symbol-face)))
-              (put-text-property i next 'face (cdr face) text))
-            (setq i next)))))
+      (prettytex--drop-unit-scales text))
     text))
+
+(defun prettytex--equation-face (tree text)
+  "Prepare a standalone equation after layout and return its base face.
+Keep grids and alignment rows intact for subsequent column measurement."
+  (if (or (memq (caar tree) '(rows grid-expression))
+          (string-search "\n" text))
+      'default
+    (prettytex--prepare-glyphs text)))
 
 (defun prettytex--refit-math (ov tree)
   "Recalculate glyph positions in OV from TREE after a font change."
   (when-let* ((text (prettytex--render-for-display tree t (overlay-get ov 'prettytex-standalone))))
+    (when (overlay-get ov 'prettytex-standalone)
+      (overlay-put ov 'face (prettytex--equation-face tree text)))
     (overlay-put ov 'display text)
     (when (overlay-get ov 'prettytex-row-spec)
       (overlay-put ov 'prettytex-row-heights (get-text-property 0 'prettytex-row-heights text)))
@@ -589,12 +581,12 @@ Unless LOCAL-ONLY, offer unsupported syntax to the preview adapter."
             ;; Delimiters can have a different font and line height in each
             ;; major mode.  The visible formula starts from the body face.
             (overlay-put ov 'face
-                         (if (and (eq (prettytex-fragment-kind fragment) 'inline)
-                                  (display-graphic-p)
-                                  ;; Compositions are fitted to one concrete font.
-                                  (not (text-property-not-all 0 (length text) 'composition nil text)))
-                             prettytex--math-base-face
-                           'default))
+                         (cond ((not (display-graphic-p)) 'default)
+                               (standalone (prettytex--equation-face tree text))
+                               ((and (eq (prettytex-fragment-kind fragment) 'inline)
+                                     (not (text-property-not-all 0 (length text) 'composition nil text)))
+                                prettytex--math-base-face)
+                               (t 'default)))
             (overlay-put ov 'display text)
             (when (and (eq (prettytex-fragment-kind fragment) 'inline)
                        (string-search "{" body))

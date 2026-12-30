@@ -143,6 +143,38 @@ Nil preserves the source to distinguish mathscr from mathcal."
 (defface prettytex-alert-face '((t :inherit warning :weight bold))
   "Emphasis in Beamer math.")
 
+(defvar prettytex--metric-candidate nil
+  "Bound to `check' by the overlay owner to detect font-dependent math.")
+
+(defconst prettytex--math-base-face (list (list :font (font-spec)) 'default)
+  "Use the remapped default attributes without a concrete source font.
+Changing slant or size on a realized font makes Emacs copy its font
+specification for each run on every redisplay.  An empty specification
+lets glyph faces select fonts from the current attributes instead.")
+
+(defun prettytex--drop-unit-scales (text)
+  "Remove redundant unit heights from ordinary glyphs in freshly rendered TEXT.
+Keep explicit scales during layout and measurement.  Once complete, leave
+these glyphs to their named faces on subsequent redisplays."
+  (let ((i 0) (end (length text)))
+    (while (< i end)
+      (let ((face (get-text-property i 'face text))
+            (next (next-single-property-change i 'face text end)))
+        (when (and (equal (car-safe face) '(:height 1.0))
+                   (consp (cdr face)) (null (cddr face))
+                   (memq (cadr face) '(prettytex-variable-face prettytex-operator-face
+                                       prettytex-number-face prettytex-symbol-face)))
+          (put-text-property i next 'face (cdr face) text))
+        (setq i next)))))
+
+(defun prettytex--prepare-glyphs (text)
+  "Simplify a finished graphical string TEXT and return its overlay face.
+Compositions are fitted to one concrete font and must keep it."
+  (if (text-property-not-all 0 (length text) 'composition nil text)
+      'default
+    (prettytex--drop-unit-scales text)
+    prettytex--math-base-face))
+
 (defconst prettytex--alphabets
   '(("mathbb" #x1D538 #x1D552 "ℂℍℕℙℚℝℤ" "CHNPQRZ")
     ("mathcal" #x1D49C #x1D4B6 "ℬℰℱℋℐℒℳℛℯℊℴ" "BEFHILMRego")
@@ -1529,9 +1561,6 @@ each raise relative to the font of the glyph being displayed."
     (let ((child (prettytex--script-size (1+ depth))))
       (unless (> child 0) (throw 'unsupported nil))
       (* (+ offset prettytex-superscript-raise) (/ (float size) child))))))
-
-(defvar prettytex--metric-candidate nil
-  "Bound to `check' by the overlay owner to detect font-dependent math.")
 
 (defun prettytex--script-glyphs (text height)
   "Return glyph characters for a flat script TEXT of uniform HEIGHT.
