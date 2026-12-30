@@ -46,6 +46,8 @@
       (should (equal (mapcar #'car (cdr mode)) '(text math)))
       (dolist (item (cdr mode))
         (should (apply #'<= (cadr item)))
+        (dolist (metric '(:conses :vector-cells))
+          (should (natnump (plist-get (cddr item) metric))))
         (should (= 1 (plist-get (cddr item) :save-keys)))
         (should (length= (plist-get (cddr item) :write) 3))))
     (should-error (prettytex-typing-report nil nil 49))))

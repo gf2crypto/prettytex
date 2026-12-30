@@ -468,9 +468,13 @@ A different font may require several rows for a formerly composed fraction."
 
 (defun prettytex--render-for-display (tree graphical standalone)
   "Render TREE for layout, simplifying inline faces after composition."
-  (let ((text (prettytex--render tree graphical (if standalone 'display t))))
+  ;; On leaving an edited formula there may be no surrounding JIT pass.
+  (let* ((prettytex--pass-metrics (or prettytex--pass-metrics (list (current-buffer))))
+         (text (prettytex--render tree graphical (if standalone 'display t))))
     (when (and text graphical (not standalone))
-      (prettytex--drop-unit-scales text))
+      (prettytex--drop-unit-scales text (and (display-graphic-p)
+                                            (= prettytex-scale 1.0)
+                                            (not (memq (caar tree) '(rows grid-expression))))))
     text))
 
 (defun prettytex--equation-face (tree text)

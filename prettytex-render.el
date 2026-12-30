@@ -152,19 +152,56 @@ Changing slant or size on a realized font makes Emacs copy its font
 specification for each run on every redisplay.  An empty specification
 lets glyph faces select fonts from the current attributes instead.")
 
-(defun prettytex--drop-unit-scales (text)
-  "Remove redundant unit heights from ordinary glyphs in freshly rendered TEXT.
-Keep explicit scales during layout and measurement.  Once complete, leave
-these glyphs to their named faces on subsequent redisplays."
+(defun prettytex--plain-fixed-pitch-p ()
+  "Whether fixed-pitch only supplies a family in this buffer."
+  (and (not (assq 'fixed-pitch face-remapping-alist))
+       (cl-every (lambda (item)
+                   (or (eq (car item) :family) (eq (cdr item) 'unspecified)))
+                 (face-all-attributes 'fixed-pitch))))
+
+(defun prettytex--inline-space-face (face)
+  "Resolve FACE's relative blank size once per graphical layout pass.
+The replacement inherits the remapped default face of the overlay.
+Store a font specification, never an open font tied to one frame.
+A zoom refits the spacing from the tree."
+  (let ((cache (prettytex--pass-cache))
+        (height (cadar face)))
+    (or (and cache (gethash height cache))
+        (let ((result face))
+          (when-let* (((prettytex--plain-fixed-pitch-p))
+                      (sample (propertize " " 'face (append face '(default))))
+                      (font (font-at 0 nil sample))
+                      (size (font-get font :size))
+                      ((and (integerp size) (> size 0)))
+                      (family (font-get font :family))
+                      (spec (list :font (font-spec :family family :size size)))
+                      (probe (propertize " " 'face (list spec 'default)))
+                      (match (font-at 0 nil probe))
+                      ((or (eq font match) (equal (font-info font) (font-info match)))))
+            (setq result spec))
+          (when cache (puthash height result cache))
+          result))))
+
+(defun prettytex--drop-unit-scales (text &optional inline)
+  "Simplify ordinary faces in freshly rendered TEXT after layout.
+For INLINE math, retain the pixel width of baseline gaps without
+selecting a different font size for each blank at every redisplay."
   (let ((i 0) (end (length text)))
     (while (< i end)
       (let ((face (get-text-property i 'face text))
             (next (next-single-property-change i 'face text end)))
-        (when (and (equal (car-safe face) '(:height 1.0))
-                   (consp (cdr face)) (null (cddr face))
-                   (memq (cadr face) '(prettytex-variable-face prettytex-operator-face
-                                       prettytex-number-face prettytex-symbol-face)))
-          (put-text-property i next 'face (cdr face) text))
+        (when (and (consp face) (consp (cdr face)) (null (cddr face)))
+          (cond
+           ((and (equal (car face) '(:height 1.0))
+                 (memq (cadr face) '(prettytex-variable-face prettytex-operator-face
+                                     prettytex-number-face prettytex-symbol-face)))
+            (put-text-property i next 'face (cdr face) text))
+           ((and inline (eq (cadr face) 'fixed-pitch)
+                 (eq (car-safe (car face)) :height) (length= (car face) 2)
+                 (cl-loop for pos from i below next always (eq (aref text pos) ?\s))
+                 (not (text-property-not-all i next 'display nil text))
+                 (not (text-property-not-all i next 'composition nil text)))
+            (put-text-property i next 'face (prettytex--inline-space-face face) text))))
         (setq i next)))))
 
 (defun prettytex--prepare-glyphs (text)

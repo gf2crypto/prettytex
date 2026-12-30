@@ -24,7 +24,9 @@ JIT work and the separate :jit timings are omitted.")
 
 (defun prettytex-typing--series (math count save &optional pause site)
   "Type and erase 24 characters at a time, keeping each site intact.
-When provided, run PAUSE between bursts, outside per-key timings."
+When provided, run PAUSE between bursts, outside per-key timings.
+:conses and :vector-cells count allocations per edit across the series,
+including any work done in PAUSE."
   (when (and site prettytex--adapter)
     (goto-char (point-min))
     (prettytex--move)
@@ -62,9 +64,9 @@ When provided, run PAUSE between bursts, outside per-key timings."
                     (setq at-window (float-time))))
                 pre-redisplay-functions))
          samples regular worst collections idle-gcs saves writes commands fonts draws
-         conses slowest)
+         before after slowest)
     (garbage-collect)
-    (setq conses (car (memory-use-counts)))
+    (setq before (memory-use-counts))
     (dotimes (i count)
       (when (and pause (> i 0) (zerop (% i 48)))
         (let ((gc gcs-done) (elapsed gc-elapsed))
@@ -116,6 +118,7 @@ When provided, run PAUSE between bursts, outside per-key timings."
                                               (prettytex-typing--ms (- at-window painted)))
                           :menu menu :focus (frame-focus-state)
                           :visible (frame-visible-p (selected-frame)))))))))
+    (setq after (memory-use-counts))
     (unless (= start (point)) (error "Input site shifted"))
     (list (if math 'math 'text) (prettytex-typing--stats samples)
           :worst-ms (mapcar #'prettytex-typing--ms worst)
@@ -128,7 +131,8 @@ When provided, run PAUSE between bursts, outside per-key timings."
           :idle-gcs (length idle-gcs) :idle-ms (prettytex-typing--stats idle-gcs)
           :save-keys (length saves) :save (prettytex-typing--stats saves)
           :write (prettytex-typing--stats writes)
-          :conses (/ (- (car (memory-use-counts)) conses) count))))
+          :conses (/ (- (car after) (car before)) count)
+          :vector-cells (/ (- (nth 2 after) (nth 2 before)) count))))
 
 (defun prettytex-typing--pass (master chapter enabled count save)
   (save-window-excursion
