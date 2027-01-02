@@ -853,24 +853,37 @@ The anchor may name a shared counter rather than the environment."
               (prettytex--structure-reference beg 'cite keys citation)))
            (t (prettytex--structure-text beg name props)))))))))
 
+(defun prettytex-latex--prose-group-p (open)
+  "Allow parentheses in prose, but check each enclosing TeX argument."
+  (goto-char open)
+  (or (eq (char-after) ?\()
+      (let ((bracket (eq (char-after) ?\[)) end name)
+        (skip-chars-backward " \t\r\n")
+        ;; A citation's postnote can follow a separate prenote.
+        (when (and bracket (eq (char-before) ?\]))
+          (when-let* ((prev (nth 1 (syntax-ppss (1- (point)))))
+                      ((eq (char-after prev) ?\[)))
+            (goto-char prev)
+            (skip-chars-backward " \t\r\n")))
+        (skip-chars-backward " \t*")
+        (setq end (point))
+        (skip-chars-backward "a-zA-Z")
+        (setq name (buffer-substring-no-properties (point) end))
+        (and (eq (char-before) ?\\)
+             (not (TeX-escaped-p (1- (point))))
+             (if (and bracket (string-match-p prettytex--citation-regexp name))
+                 (progn (goto-char end) (prettytex--citation-read name))
+               (when-let* ((entry (assoc name prettytex--text-commands)))
+                 (and (not (equal name "texttt"))
+                      (memq (plist-get (cdr entry) :kind) '(nil heading footnote caption)))))))))
+
 (defun prettytex-latex--prose-context-p (beg)
   "Allow plain text and known prose arguments, excluding keys and paths."
   (save-excursion
     (goto-char beg)
     (and (not (prettytex-latex--protected-p beg))
          (not (prettytex-latex--at beg))
-         (cl-every
-          (lambda (open)
-            (goto-char open)
-            (skip-chars-backward " \t*")
-            (let ((end (point)))
-              (skip-chars-backward "a-zA-Z")
-              (and (eq (char-before) ?\\)
-                   (let* ((name (buffer-substring-no-properties (point) end))
-                          (entry (assoc name prettytex--text-commands)))
-                     (and entry (not (equal name "texttt"))
-                          (memq (plist-get (cdr entry) :kind) '(nil heading footnote caption)))))))
-          (nth 9 (syntax-ppss beg))))))
+         (cl-every #'prettytex-latex--prose-group-p (nth 9 (syntax-ppss beg))))))
 
 (defun prettytex-latex--prose (end)
   "Typeset ties and dashes up to END, leaving reference-owned ties alone."

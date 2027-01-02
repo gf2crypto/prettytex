@@ -82,6 +82,22 @@
       (should-not (buffer-modified-p))
       (should (equal source (buffer-string))))))
 
+(ert-deftest prettytex-structure-prose-in-parentheses-and-citation-notes ()
+  (prettytex-test-latex
+      (concat "See (Fig.~\\ref{fig:x}, \\emph{(pp.~2--3)}).\n"
+              "(See~\\cite[\\S~2, p.~5]{book}) and \\autocite[cf.][p.~6]{other}.\n"
+              "\\texttt{(a~b)} \\input{(a~b)} \\ref{a~b} \\cite{a~b}\n"
+              "\\unknown[(a~b)]{x} $(a~b)$ \\verb|(a~b)| % (a~b)\n")
+    (prettytex-latex-appearance-mode 1)
+    (should (equal (prettytex-test-markup 'punctuation)
+                   '("\u00a0" "\u00a0" "–" "\u00a0" "\u00a0" "\u00a0" "\u00a0")))
+    (search-forward "Fig.")
+    (prettytex--structure-move)
+    (should-not (get-char-property (point) 'display))
+    (forward-char)
+    (prettytex--structure-move)
+    (should (equal (get-char-property (1- (point)) 'display) "\u00a0"))))
+
 (ert-deftest prettytex-structure-word-edit-local ()
   (prettytex-test-latex
       "Text here -- p.~2 and \\(a+b\\) with $x_{ij}$ at the end.\n"
